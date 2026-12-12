@@ -1989,18 +1989,24 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             const TextItem& ex = pg.texts[i];
             const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
             const double exBaseY = ex.pos.y() + exFm.ascent();
-            if (std::abs(exBaseY - rl.baselineY) > std::max(14.0, std::max(fontSize, ex.fontSize) * 0.85)) {
+            const double lineYTol = std::clamp(std::min(fontSize, ex.fontSize) * 0.30, 4.5, 8.5);
+            if (std::abs(exBaseY - rl.baselineY) > lineYTol) {
                 continue;
             }
-            sameLineIdx = i;
+            const QRectF exBox = textItemBounds(ex, pg.width);
+            if (std::abs(rx0 - exBox.right()) <= std::max(40.0, ex.fontSize * 3.5) ||
+                std::abs(exBox.left() - rx1) <= std::max(40.0, ex.fontSize * 3.5) ||
+                (rx1 >= exBox.left() && rx0 <= exBox.right())) {
+                sameLineIdx = i;
+            }
             if (ex.text.contains(QLatin1Char('\n'))) {
                 continue;
             }
 
-            const QRectF exBox = textItemBounds(ex, pg.width);
-            const double sameWordThreshold = std::clamp(ex.fontSize * 0.82, 11.0, 22.0);
-            const double nextWordThreshold = std::max(34.0, ex.fontSize * 2.6);
-            const double overlapMargin = std::max(4.0, ex.fontSize * 0.35);
+            // Tight proximity thresholds: only glue to a word when written literally right next to it.
+            const double sameWordThreshold = std::clamp(ex.fontSize * 0.34, 4.0, 8.5);
+            const double nextWordThreshold = std::clamp(ex.fontSize * 1.15, 14.0, 26.0);
+            const double overlapMargin = std::clamp(ex.fontSize * 0.25, 3.0, 6.5);
 
             const double gapRight = rx0 - exBox.right();
             const double gapLeft = exBox.left() - rx1;
@@ -2067,11 +2073,11 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
                 fontSize = ex.fontSize;
                 targetTopY = exBaseY - fontSize * ascentRatio;
             } else {
-                targetTopY = std::round(targetTopY / 4.0) * 4.0;
+                targetTopY = std::round(targetTopY / 2.0) * 2.0;
                 for (const auto& ex : pg.texts) {
-                    if (std::abs(ex.pos.x() - targetX) < 16.0 &&
-                        std::abs(ex.pos.y() - targetTopY) >= fontSize * 0.9 &&
-                        std::abs(ex.pos.y() - targetTopY) < fontSize * 3.0) {
+                    if (std::abs(ex.pos.x() - targetX) < 6.0 &&
+                        std::abs(ex.pos.y() - targetTopY) >= fontSize * 1.05 &&
+                        std::abs(ex.pos.y() - targetTopY) < fontSize * 2.4) {
                         targetX = ex.pos.x();
                         break;
                     }

@@ -419,6 +419,35 @@ static void testSurgicalEraserWordJoinAndAutoFit() {
     REQUIRE(nb.pages[0].texts[0].text.startsWith(QStringLiteral("HOL")));
     REQUIRE(!nb.pages[0].texts[0].text.contains(QLatin1Char(' ')));
 
+    // 3b) Far away text horizontally MUST remain separate, and writing between two vertical lines stays in the middle.
+    addAStroke(holRight + 60.0);
+    canvas.convertHandwritingToText();
+    REQUIRE(nb.pages[0].texts.size() == 2);
+
+    nb.pages[0].texts.clear();
+    nb.pages[0].strokes.clear();
+    TextItem topWord = hol;
+    topWord.pos = QPointF(100, 100);
+    topWord.text = QStringLiteral("Arriba");
+    TextItem botWord = hol;
+    botWord.id = nextItemId();
+    botWord.pos = QPointF(100, 148);
+    botWord.text = QStringLiteral("Abajo");
+    nb.pages[0].texts = {topWord, botWord};
+
+    const double midBaseY = 124.0 + fm24.ascent();
+    Stroke mid1;
+    mid1.id = nextItemId();
+    mid1.points = {{120, midBaseY, 0.6f}, {127, midBaseY - 14.0, 0.6f}, {134, midBaseY, 0.6f}};
+    Stroke mid2;
+    mid2.id = nextItemId();
+    mid2.points = {{123, midBaseY - 6.0, 0.6f}, {131, midBaseY - 6.0, 0.6f}};
+    nb.pages[0].strokes = {mid1, mid2};
+    canvas.convertHandwritingToText();
+    REQUIRE(nb.pages[0].texts.size() == 3);
+    REQUIRE(nb.pages[0].texts[2].pos.y() > topWord.pos.y() + 10.0);
+    REQUIRE(nb.pages[0].texts[2].pos.y() < botWord.pos.y() - 10.0);
+
     // 4) Auto-fit zoom scales cleanly to fill viewport without overflow scrollbars.
     canvas.setZoomMode(CanvasWidget::ZoomMode::FitPage, QSize(900, 760));
     const double smallFitZoom = canvas.zoom();

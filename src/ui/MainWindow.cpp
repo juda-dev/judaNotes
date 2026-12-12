@@ -1,0 +1,915 @@
+#include "ui/MainWindow.h"
+
+#include "io/NotebookIO.h"
+#include "ui/CanvasWidget.h"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFileSystemModel>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QToolBar>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+namespace judanotes {
+
+MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindow(parent) {
+    setWindowTitle(QStringLiteral("JuDa Notes"));
+    resize(1320, 760);
+
+    QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    const QString defaultDocs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    m_workspaceDir = settings.value(QStringLiteral("workspaceDir"), defaultDocs + QStringLiteral("/JuDaNotes")).toString();
+    QDir().mkpath(m_workspaceDir);
+    QDir().mkpath(m_workspaceDir + QStringLiteral("/General"));
+
+    initRecognizer();
+    setupUi();
+    setupMenuAndToolbars();
+    setupSidebar();
+
+    loadOrCreateInitialNotebook(initialFile);
+
+    m_autosaveTimer.setInterval(30000);
+    connect(&m_autosaveTimer, &QTimer::timeout, this, [this]() {
+        if (m_dirty && !m_currentFilePath.isEmpty()) {
+            onSaveNotebook();
+        }
+    });
+    m_autosaveTimer.start();
+
+    m_thumbRefreshTimer.setSingleShot(true);
+    m_thumbRefreshTimer.setInterval(450);
+    connect(&m_thumbRefreshTimer, &QTimer::timeout, this, &MainWindow::refreshThumbnails);
+}
+
+MainWindow::~MainWindow() = default;
+
+void MainWindow::initRecognizer() {
+    const QStringList modelDirs = {
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../share/judanotes/models"),
+        QStringLiteral(JUDANOTES_INSTALL_DATADIR "/models"),
+        QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models"),
+    };
+    for (const QString& dir : modelDirs) {
+        const QString modelPath = dir + QStringLiteral("/latin_ppocrv5_rec.onnx");
+        const QString dictPath = dir + QStringLiteral("/latin_ppocrv5_dict.txt");
+        if (QFileInfo::exists(modelPath) && QFileInfo::exists(dictPath)) {
+            if (m_recognizer.initialize(modelPath, dictPath)) {
+                return;
+            }
+        }
+    }
+}
+
+void MainWindow::setupUi() {
+    m_scrollArea = new QScrollArea(this);
+    m_scrollArea->setWidgetResizable(false);
+    m_scrollArea->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background: #2c3038; border: none; }"));
+
+    m_canvas = new CanvasWidget(m_scrollArea);
+    m_canvas->setRecognizer(&m_recognizer);
+    m_scrollArea->setWidget(m_canvas);
+    setCentralWidget(m_scrollArea);
+
+    connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::onScrollBarMoved);
+
+    connect(m_canvas, &CanvasWidget::documentModified, this, [this]() {
+        m_dirty = true;
+        updateWindowTitle();
+        m_thumbRefreshTimer.start();
+    });
+    connect(m_canvas, &CanvasWidget::currentPageChanged, this, [this](int) { syncPageInspector(); });
+    connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
+        syncPageInspector();
+        refreshThumbnails();
+    });
+    connect(m_canvas, &CanvasWidget::zoomChanged, this, [this](double z) {
+        m_updatingUi = true;
+        m_cmbZoom->setCurrentText(QStringLiteral("%1%").arg(qRound(z * 100.0)));
+        m_updatingUi = false;
+    });
+    connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
+    connect(m_canvas, &CanvasWidget::statusMessage, this, [this](const QString& msg) {
+        statusBar()->showMessage(msg, 4500);
+    });
+
+    const QString htrState = m_recognizer.isReady()
+        ? QStringLiteral("JuDa Notes listo: Pluma Escritura (1) pasa a fuente delgada; Pluma Libre (2) dibuja libremente.")
+        : QStringLiteral("Aviso: modelo HTR no encontrado; Pluma Libre y herramientas de dibujo activas.");
+    statusBar()->showMessage(htrState);
+}
+
+void MainWindow::setupMenuAndToolbars() {
+    auto* fileMenu = menuBar()->addMenu(QStringLiteral("&Archivo"));
+    auto* actNewNb = fileMenu->addAction(QStringLiteral("Nuevo cuaderno..."), QKeySequence::New, this, &MainWindow::onNewNotebook);
+    auto* actOpenNb = fileMenu->addAction(QStringLiteral("Abrir cuaderno (.jdnote)..."), QKeySequence::Open, this, &MainWindow::onOpenNotebookDialog);
+    fileMenu->addAction(QStringLiteral("Nueva materia (carpeta)..."), this, &MainWindow::onNewSubject);
+    auto* actSave = fileMenu->addAction(QStringLiteral("Guardar"), QKeySequence::Save, this, &MainWindow::onSaveNotebook);
+    fileMenu->addAction(QStringLiteral("Guardar como (.jdnote)..."), QKeySequence::SaveAs, this, &MainWindow::onSaveNotebookAs);
+    fileMenu->addSeparator();
+    auto* actInsertImg = fileMenu->addAction(QStringLiteral("Insertar imagen..."), this, &MainWindow::onInsertImageFromFile);
+    auto* actImportPdf = fileMenu->addAction(QStringLiteral("Insertar páginas de PDF..."), this, &MainWindow::onInsertPdfPages);
+    auto* actExportPdf = fileMenu->addAction(QStringLiteral("Exportar cuaderno a PDF..."), this, &MainWindow::onExportPdf);
+    fileMenu->addSeparator();
+    fileMenu->addAction(QStringLiteral("Salir"), QKeySequence::Quit, this, &QWidget::close);
+
+    auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edición"));
+    auto* actUndo = m_canvas->undoStack()->createUndoAction(this, QStringLiteral("Deshacer"));
+    actUndo->setShortcut(QKeySequence::Undo);
+    auto* actRedo = m_canvas->undoStack()->createRedoAction(this, QStringLiteral("Rehacer"));
+    actRedo->setShortcut(QKeySequence::Redo);
+    editMenu->addAction(actUndo);
+    editMenu->addAction(actRedo);
+    editMenu->addSeparator();
+    editMenu->addAction(QStringLiteral("Convertir trazos seleccionados/página a texto"), QKeySequence(QStringLiteral("Ctrl+B")), this, &MainWindow::onConvertTextClicked);
+    editMenu->addAction(QStringLiteral("Alinear trazos sin convertir a texto"), QKeySequence(QStringLiteral("Ctrl+L")), this, &MainWindow::onBeautifyInkClicked);
+    editMenu->addSeparator();
+    editMenu->addAction(QStringLiteral("Copiar selección"), QKeySequence::Copy, m_canvas, &CanvasWidget::copySelection);
+    editMenu->addAction(QStringLiteral("Pegar (selección o imagen)"), QKeySequence::Paste, m_canvas, &CanvasWidget::pasteClipboard);
+    editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
+
+    // Toolbar 1: File, Undo, Font, Images & PDF, Pages, Zoom.
+    auto* tbMain = addToolBar(QStringLiteral("Principal"));
+    tbMain->setMovable(false);
+    tbMain->addAction(actOpenNb);
+    tbMain->addAction(actNewNb);
+    tbMain->addAction(actSave);
+    tbMain->addSeparator();
+    tbMain->addAction(actInsertImg);
+    tbMain->addAction(actImportPdf);
+    tbMain->addAction(actExportPdf);
+    tbMain->addSeparator();
+    tbMain->addAction(actUndo);
+    tbMain->addAction(actRedo);
+    tbMain->addSeparator();
+
+    tbMain->addWidget(new QLabel(QStringLiteral(" Fuente: "), this));
+    auto* cmbFont = new QComboBox(this);
+    cmbFont->setToolTip(QStringLiteral("Tipo de letra para Pluma Escritura y cajas de texto"));
+    cmbFont->addItem(QStringLiteral("Caveat (Manuscrita fina)"), QStringLiteral("Caveat"));
+    cmbFont->addItem(QStringLiteral("Annie (Imprenta delgada)"), QStringLiteral("Annie Use Your Telescope"));
+    cmbFont->addItem(QStringLiteral("Kalam Light (Natural)"), QStringLiteral("Kalam"));
+    cmbFont->addItem(QStringLiteral("Shadows (Limpieza)"), QStringLiteral("Shadows Into Light Two"));
+    cmbFont->addItem(QStringLiteral("DejaVu Sans (Estándar)"), QStringLiteral("DejaVu Sans"));
+    connect(cmbFont, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbFont](int idx) {
+        m_canvas->setTextFontFamily(cmbFont->itemData(idx).toString());
+    });
+    tbMain->addWidget(cmbFont);
+
+    tbMain->addSeparator();
+    tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
+    tbMain->addAction(QStringLiteral("- Hoja"), this, &MainWindow::onDeletePage);
+
+    tbMain->addWidget(new QLabel(QStringLiteral(" Pág: "), this));
+    m_spinPage = new QSpinBox(this);
+    m_spinPage->setMinimum(1);
+    m_spinPage->setMaximum(1);
+    connect(m_spinPage, qOverload<int>(&QSpinBox::valueChanged), this, &MainWindow::onPageJumpSpinChanged);
+    tbMain->addWidget(m_spinPage);
+    m_lblPageTotal = new QLabel(QStringLiteral(" / 1 "), this);
+    tbMain->addWidget(m_lblPageTotal);
+
+    tbMain->addSeparator();
+    tbMain->addAction(QStringLiteral("−"), this, [this]() { m_canvas->setZoom(m_canvas->zoom() / 1.15); });
+    m_cmbZoom = new QComboBox(this);
+    m_cmbZoom->setEditable(true);
+    m_cmbZoom->setMinimumWidth(72);
+    for (int pct : {75, 100, 135, 165, 200, 250}) {
+        m_cmbZoom->addItem(QStringLiteral("%1%").arg(pct), pct / 100.0);
+    }
+    m_cmbZoom->setCurrentText(QStringLiteral("135%"));
+    connect(m_cmbZoom, &QComboBox::currentTextChanged, this, [this](const QString& txt) {
+        if (m_updatingUi) {
+            return;
+        }
+        const QString clean = txt.section('%', 0, 0).trimmed();
+        bool ok = false;
+        const double val = clean.toDouble(&ok);
+        if (ok && val >= 40.0 && val <= 400.0) {
+            m_canvas->setZoom(val / 100.0);
+        }
+    });
+    tbMain->addWidget(m_cmbZoom);
+    tbMain->addAction(QStringLiteral("+"), this, [this]() { m_canvas->setZoom(m_canvas->zoom() * 1.15); });
+
+    addToolBarBreak();
+
+    // Toolbar 2: Dual Pens, Dual Highlighters, Shapes, Patches, Planes, Colors.
+    auto* tbTools = addToolBar(QStringLiteral("Herramientas"));
+    tbTools->setMovable(false);
+    m_toolGroup = new QActionGroup(this);
+    m_toolGroup->setExclusive(true);
+
+    auto addToolBtn = [&](const QString& label, ToolKind kind, const QString& tip, const QString& shortcut = QString()) -> QAction* {
+        QAction* act = tbTools->addAction(label);
+        act->setCheckable(true);
+        act->setToolTip(tip);
+        if (!shortcut.isEmpty()) {
+            act->setShortcut(QKeySequence(shortcut));
+        }
+        m_toolGroup->addAction(act);
+        m_toolActions.insert(static_cast<int>(kind), act);
+        connect(act, &QAction::triggered, this, [this, kind]() { m_canvas->setTool(kind); });
+        return act;
+    };
+
+    auto* actWritingPen = addToolBtn(QStringLiteral("✍ Pluma Escritura"), ToolKind::WritingPen,
+                                     QStringLiteral("Escribe con tu tableta y se pasa automáticamente a texto alineado (1)"), QStringLiteral("1"));
+    actWritingPen->setChecked(true);
+    addToolBtn(QStringLiteral("✒ Pluma Libre"), ToolKind::FreePen,
+               QStringLiteral("Pluma libre para dibujar, fórmulas o esquemas sin convertir a texto (2)"), QStringLiteral("2"));
+    addToolBtn(QStringLiteral("🏷 Resaltar Palabra"), ToolKind::WordHighlighter,
+               QStringLiteral("Clic o desliza sobre un título o palabra para resaltarla recto (3)"), QStringLiteral("3"));
+    addToolBtn(QStringLiteral("🖍 Resaltar Libre"), ToolKind::Highlighter,
+               QStringLiteral("Resaltador libre debajo del texto (4)"), QStringLiteral("4"));
+    addToolBtn(QStringLiteral("⌫ Borrar"), ToolKind::Eraser,
+               QStringLiteral("Borrador por trazo (5). Alt+clic borra imágenes o cuadrículas pegadas"), QStringLiteral("5"));
+    addToolBtn(QStringLiteral("⬚ Seleccionar"), ToolKind::Lasso,
+               QStringLiteral("Seleccionar trazos, textos o imágenes para mover, escalar o cambiar color (6)"), QStringLiteral("6"));
+    addToolBtn(QStringLiteral("✋ Mover"), ToolKind::Hand, QStringLiteral("Mover hoja (7)"), QStringLiteral("7"));
+    addToolBtn(QStringLiteral("T Texto"), ToolKind::Text, QStringLiteral("Escribir o editar texto con teclado (8)"), QStringLiteral("8"));
+
+    tbTools->addSeparator();
+    addToolBtn(QStringLiteral("╱ Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = ángulos de 15°)"));
+    addToolBtn(QStringLiteral("➔ Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"));
+    addToolBtn(QStringLiteral("↔ Flecha 2"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"));
+    addToolBtn(QStringLiteral("▭ Rect"), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"));
+    addToolBtn(QStringLiteral("◯ Elipse"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo perfecto)"));
+    addToolBtn(QStringLiteral("▦ Isométrico"), ToolKind::IsoPatch, QStringLiteral("Coloca un pedacito de cuadrícula isométrica en hoja blanca"));
+    addToolBtn(QStringLiteral("⊞ Cuadriculado"), ToolKind::GridPatch, QStringLiteral("Coloca un pedacito de cuadrícula 2D en hoja blanca"));
+
+    tbTools->addSeparator();
+    tbTools->addAction(QStringLiteral("✚ Plano 2D"), this, [this]() {
+        m_canvas->insertCartesian2D();
+        syncToolButton(ToolKind::Lasso);
+        m_canvas->setTool(ToolKind::Lasso);
+    });
+    tbTools->addAction(QStringLiteral("❖ Plano 3D"), this, [this]() {
+        m_canvas->insertCartesian3D();
+        syncToolButton(ToolKind::Lasso);
+        m_canvas->setTool(ToolKind::Lasso);
+    });
+
+    auto* chkSnap = new QCheckBox(QStringLiteral("Imán"), this);
+    chkSnap->setToolTip(QStringLiteral("Ajusta figuras y líneas a cuadrícula de 18 pt"));
+    connect(chkSnap, &QCheckBox::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
+    tbTools->addWidget(chkSnap);
+
+    tbTools->addSeparator();
+    m_lblActiveColor = new QLabel(this);
+    m_lblActiveColor->setFixedSize(22, 22);
+    m_lblActiveColor->setToolTip(QStringLiteral("Color activo"));
+    tbTools->addWidget(m_lblActiveColor);
+
+    const QList<QPair<QString, QColor>> palette = {
+        {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
+        {QStringLiteral("Azul marino"), QColor(30, 58, 138)},
+        {QStringLiteral("Azul rey"), QColor(37, 99, 235)},
+        {QStringLiteral("Rojo"), QColor(220, 38, 38)},
+        {QStringLiteral("Verde"), QColor(22, 163, 74)},
+        {QStringLiteral("Morado"), QColor(126, 34, 206)},
+        {QStringLiteral("Naranja"), QColor(234, 88, 12)},
+        {QStringLiteral("Café"), QColor(120, 53, 15)},
+        {QStringLiteral("Gris"), QColor(100, 116, 139)},
+        {QStringLiteral("Amarillo resaltador"), QColor(253, 224, 71)},
+    };
+    for (const auto& entry : palette) {
+        auto* btnColor = new QToolButton(this);
+        btnColor->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
+        btnColor->setFixedSize(18, 18);
+        btnColor->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid #475569; border-radius: 9px; margin: 1px; }")
+                                    .arg(entry.second.name()));
+        connect(btnColor, &QToolButton::clicked, this, [this, c = entry.second]() { applySelectedColor(c); });
+        tbTools->addWidget(btnColor);
+    }
+    auto* btnCustomColor = tbTools->addAction(QStringLiteral("+Color"), this, [this]() {
+        const QColor c = QColorDialog::getColor(m_canvas->color(), this, QStringLiteral("Elegir cualquier color"));
+        if (c.isValid()) {
+            applySelectedColor(c);
+        }
+    });
+    btnCustomColor->setToolTip(QStringLiteral("Elegir cualquier color personalizado"));
+
+    applySelectedColor(QColor(18, 22, 32));
+
+    tbTools->addSeparator();
+    auto* cmbWidth = new QComboBox(this);
+    cmbWidth->addItem(QStringLiteral("Fino"), 1.2);
+    cmbWidth->addItem(QStringLiteral("Medio"), 1.55);
+    cmbWidth->addItem(QStringLiteral("Grueso"), 2.4);
+    cmbWidth->setCurrentIndex(1);
+    connect(cmbWidth, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbWidth](int idx) {
+        m_canvas->setStrokeWidth(cmbWidth->itemData(idx).toDouble());
+    });
+    tbTools->addWidget(cmbWidth);
+}
+
+void MainWindow::applySelectedColor(const QColor& c) {
+    m_canvas->setColor(c);
+    m_canvas->recolorSelection(c);
+    if (m_lblActiveColor) {
+        m_lblActiveColor->setStyleSheet(
+            QStringLiteral("QLabel { background: %1; border: 2px solid #f8fafc; border-radius: 4px; margin-right: 4px; }")
+                .arg(c.name()));
+    }
+}
+
+void MainWindow::syncToolButton(ToolKind kind) {
+    if (auto* act = m_toolActions.value(static_cast<int>(kind), nullptr)) {
+        act->setChecked(true);
+    }
+}
+
+void MainWindow::setupSidebar() {
+    auto* dock = new QDockWidget(QStringLiteral("Organizador"), this);
+    dock->setMinimumWidth(245);
+    dock->setMaximumWidth(340);
+
+    m_sidebarTabs = new QTabWidget(dock);
+
+    // Tab 1: Notebooks per Subject.
+    auto* tabNotebooks = new QWidget(m_sidebarTabs);
+    auto* nbLayout = new QVBoxLayout(tabNotebooks);
+    nbLayout->setContentsMargins(6, 6, 6, 6);
+
+    auto* rowFolder = new QHBoxLayout();
+    auto* lblWs = new QLabel(QFileInfo(m_workspaceDir).fileName(), tabNotebooks);
+    lblWs->setToolTip(m_workspaceDir);
+    auto* btnFolder = new QPushButton(QStringLiteral("Carpeta..."), tabNotebooks);
+    connect(btnFolder, &QPushButton::clicked, this, [this, lblWs]() {
+        const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Elegir carpeta de materias"), m_workspaceDir);
+        if (!dir.isEmpty()) {
+            m_workspaceDir = dir;
+            QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("workspaceDir"), dir);
+            m_fsModel->setRootPath(dir);
+            m_treeView->setRootIndex(m_fsModel->index(dir));
+            lblWs->setText(QFileInfo(dir).fileName());
+            lblWs->setToolTip(dir);
+        }
+    });
+    rowFolder->addWidget(lblWs, 1);
+    rowFolder->addWidget(btnFolder);
+    nbLayout->addLayout(rowFolder);
+
+    auto* rowNbBtns = new QHBoxLayout();
+    auto* btnSub = new QPushButton(QStringLiteral("+ Materia"), tabNotebooks);
+    auto* btnNb = new QPushButton(QStringLiteral("+ Cuaderno"), tabNotebooks);
+    connect(btnSub, &QPushButton::clicked, this, &MainWindow::onNewSubject);
+    connect(btnNb, &QPushButton::clicked, this, &MainWindow::onNewNotebook);
+    rowNbBtns->addWidget(btnSub);
+    rowNbBtns->addWidget(btnNb);
+    nbLayout->addLayout(rowNbBtns);
+
+    m_fsModel = new QFileSystemModel(this);
+    m_fsModel->setNameFilters({QStringLiteral("*.jdnote"), QStringLiteral("*.tnota")});
+    m_fsModel->setNameFilterDisables(false);
+    m_fsModel->setRootPath(m_workspaceDir);
+
+    m_treeView = new QTreeView(tabNotebooks);
+    m_treeView->setModel(m_fsModel);
+    m_treeView->setRootIndex(m_fsModel->index(m_workspaceDir));
+    for (int col = 1; col < 4; ++col) {
+        m_treeView->hideColumn(col);
+    }
+    m_treeView->setHeaderHidden(true);
+    connect(m_treeView, &QTreeView::doubleClicked, this, [this](const QModelIndex& idx) {
+        const QString p = m_fsModel->filePath(idx);
+        if (QFileInfo(p).isFile() && (p.endsWith(QStringLiteral(".jdnote")) || p.endsWith(QStringLiteral(".tnota")))) {
+            openNotebookFile(p);
+        }
+    });
+    nbLayout->addWidget(m_treeView, 1);
+    m_sidebarTabs->addTab(tabNotebooks, QStringLiteral("Materias"));
+
+    // Tab 2: Page Thumbnails & Background.
+    auto* tabPages = new QWidget(m_sidebarTabs);
+    auto* pgLayout = new QVBoxLayout(tabPages);
+    pgLayout->setContentsMargins(6, 6, 6, 6);
+
+    auto* rowBg = new QHBoxLayout();
+    rowBg->addWidget(new QLabel(QStringLiteral("Hoja:"), tabPages));
+    m_cmbBg = new QComboBox(tabPages);
+    m_cmbBg->addItem(QStringLiteral("Carta Blanca"), static_cast<int>(BackgroundKind::Blank));
+    m_cmbBg->addItem(QStringLiteral("Carta Cuadriculada"), static_cast<int>(BackgroundKind::Grid));
+    m_cmbBg->addItem(QStringLiteral("Carta Rayada"), static_cast<int>(BackgroundKind::Ruled));
+    m_cmbBg->addItem(QStringLiteral("Carta Isométrica"), static_cast<int>(BackgroundKind::Isometric));
+    connect(m_cmbBg, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::onChangePageBackground);
+    rowBg->addWidget(m_cmbBg, 1);
+    pgLayout->addLayout(rowBg);
+
+    auto* rowPgBtns = new QHBoxLayout();
+    auto* btnAddPg = new QPushButton(QStringLiteral("+ Hoja"), tabPages);
+    auto* btnDelPg = new QPushButton(QStringLiteral("Eliminar"), tabPages);
+    connect(btnAddPg, &QPushButton::clicked, this, &MainWindow::onAddPage);
+    connect(btnDelPg, &QPushButton::clicked, this, &MainWindow::onDeletePage);
+    rowPgBtns->addWidget(btnAddPg);
+    rowPgBtns->addWidget(btnDelPg);
+    pgLayout->addLayout(rowPgBtns);
+
+    m_thumbList = new QListWidget(tabPages);
+    m_thumbList->setIconSize(QSize(130, 168));
+    m_thumbList->setViewMode(QListView::IconMode);
+    m_thumbList->setResizeMode(QListView::Adjust);
+    m_thumbList->setMovement(QListView::Static);
+    m_thumbList->setSpacing(8);
+    connect(m_thumbList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const int idx = item->data(Qt::UserRole).toInt();
+        m_canvas->jumpToPage(idx);
+    });
+    pgLayout->addWidget(m_thumbList, 1);
+    m_sidebarTabs->addTab(tabPages, QStringLiteral("Páginas"));
+
+    // Tab 3: Bookmarks, Tags & Search.
+    auto* tabSearch = new QWidget(m_sidebarTabs);
+    auto* sLayout = new QVBoxLayout(tabSearch);
+    sLayout->setContentsMargins(6, 6, 6, 6);
+
+    sLayout->addWidget(new QLabel(QStringLiteral("<b>Página actual:</b>"), tabSearch));
+    m_chkBookmarked = new QCheckBox(QStringLiteral("★ Marcar esta página"), tabSearch);
+    sLayout->addWidget(m_chkBookmarked);
+
+    m_editBookmarkTitle = new QLineEdit(tabSearch);
+    m_editBookmarkTitle->setPlaceholderText(QStringLiteral("Título del marcador (ej. Teorema Stokes)"));
+    sLayout->addWidget(m_editBookmarkTitle);
+
+    m_editPageTags = new QLineEdit(tabSearch);
+    m_editPageTags->setPlaceholderText(QStringLiteral("Etiquetas: #parcial, #formula"));
+    sLayout->addWidget(m_editPageTags);
+
+    auto* btnSaveMarks = new QPushButton(QStringLiteral("Guardar marca y etiquetas"), tabSearch);
+    connect(btnSaveMarks, &QPushButton::clicked, this, &MainWindow::onUpdateCurrentBookmark);
+    sLayout->addWidget(btnSaveMarks);
+
+    sLayout->addSpacing(8);
+    sLayout->addWidget(new QLabel(QStringLiteral("<b>Buscar en todas las materias:</b>"), tabSearch));
+    auto* rowSearch = new QHBoxLayout();
+    m_editSearch = new QLineEdit(tabSearch);
+    m_editSearch->setPlaceholderText(QStringLiteral("Ej: #parcial o palabra..."));
+    connect(m_editSearch, &QLineEdit::returnPressed, this, &MainWindow::onRunSearch);
+    auto* btnSearch = new QPushButton(QStringLiteral("Buscar"), tabSearch);
+    connect(btnSearch, &QPushButton::clicked, this, &MainWindow::onRunSearch);
+    rowSearch->addWidget(m_editSearch, 1);
+    rowSearch->addWidget(btnSearch);
+    sLayout->addLayout(rowSearch);
+
+    m_searchResults = new QListWidget(tabSearch);
+    connect(m_searchResults, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        const QString path = item->data(Qt::UserRole).toString();
+        const int pgIdx = item->data(Qt::UserRole + 1).toInt();
+        if (openNotebookFile(path)) {
+            m_canvas->jumpToPage(pgIdx);
+        }
+    });
+    connect(m_searchResults, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const QString path = item->data(Qt::UserRole).toString();
+        const int pgIdx = item->data(Qt::UserRole + 1).toInt();
+        if (path == m_currentFilePath) {
+            m_canvas->jumpToPage(pgIdx);
+        }
+    });
+    sLayout->addWidget(m_searchResults, 1);
+    m_sidebarTabs->addTab(tabSearch, QStringLiteral("Marcas"));
+
+    dock->setWidget(m_sidebarTabs);
+    addDockWidget(Qt::LeftDockWidgetArea, dock);
+
+    auto* viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
+    auto* actToggleSidebar = dock->toggleViewAction();
+    actToggleSidebar->setText(QStringLiteral("Mostrar panel organizador"));
+    actToggleSidebar->setShortcut(QKeySequence(QStringLiteral("F9")));
+    viewMenu->addAction(actToggleSidebar);
+}
+
+void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
+    if (!initialFile.isEmpty() && openNotebookFile(initialFile)) {
+        return;
+    }
+    const QString lastFile = QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).value(QStringLiteral("lastFile")).toString();
+    if (!lastFile.isEmpty() && QFileInfo::exists(lastFile) && openNotebookFile(lastFile)) {
+        return;
+    }
+    const QString starterPath = m_workspaceDir + QStringLiteral("/General/Apuntes_1.jdnote");
+    if (QFileInfo::exists(starterPath) && openNotebookFile(starterPath)) {
+        return;
+    }
+
+    m_notebook = Notebook{};
+    m_notebook.title = QStringLiteral("Apuntes 1");
+    Page starter;
+    starter.background = BackgroundKind::Blank;
+    m_notebook.pages = {starter};
+    m_currentFilePath = starterPath;
+    NotebookIO::saveNotebook(m_currentFilePath, m_notebook);
+    m_dirty = false;
+    m_canvas->setNotebook(&m_notebook);
+    refreshThumbnails();
+    syncPageInspector();
+    updateWindowTitle();
+}
+
+bool MainWindow::openNotebookFile(const QString& path) {
+    if (path == m_currentFilePath) {
+        return true;
+    }
+    if (!maybeSaveCurrent()) {
+        return false;
+    }
+    Notebook loaded;
+    QString err;
+    if (!NotebookIO::loadNotebook(path, loaded, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Error al abrir"), err);
+        return false;
+    }
+    m_notebook = std::move(loaded);
+    m_currentFilePath = path;
+    m_dirty = false;
+    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
+    m_canvas->setNotebook(&m_notebook);
+    refreshThumbnails();
+    syncPageInspector();
+    updateWindowTitle();
+    return true;
+}
+
+bool MainWindow::maybeSaveCurrent() {
+    if (!m_dirty || m_currentFilePath.isEmpty()) {
+        return true;
+    }
+    onSaveNotebook();
+    return true;
+}
+
+void MainWindow::onNewSubject() {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("Nueva materia"),
+                                                QStringLiteral("Nombre de la materia (carpeta):"), QLineEdit::Normal, {}, &ok).trimmed();
+    if (!ok || name.isEmpty()) {
+        return;
+    }
+    QDir(m_workspaceDir).mkpath(name);
+    statusBar()->showMessage(QStringLiteral("Materia '%1' creada.").arg(name), 3000);
+}
+
+void MainWindow::onNewNotebook() {
+    QString targetDir = m_workspaceDir + QStringLiteral("/General");
+    const QModelIndex sel = m_treeView->currentIndex();
+    if (sel.isValid()) {
+        const QString selPath = m_fsModel->filePath(sel);
+        const QFileInfo fi(selPath);
+        targetDir = fi.isDir() ? selPath : fi.absolutePath();
+    }
+
+    bool ok = false;
+    const QString title = QInputDialog::getText(this, QStringLiteral("Nuevo cuaderno Carta"),
+                                                 QStringLiteral("Nombre del cuaderno:"), QLineEdit::Normal, {}, &ok).trimmed();
+    if (!ok || title.isEmpty()) {
+        return;
+    }
+    if (!maybeSaveCurrent()) {
+        return;
+    }
+
+    QString safeName = title;
+    safeName.replace('/', '_');
+    const QString path = targetDir + QStringLiteral("/") + safeName + QStringLiteral(".jdnote");
+    m_notebook = Notebook{};
+    m_notebook.title = title;
+    Page first;
+    first.background = BackgroundKind::Blank;
+    m_notebook.pages = {first};
+    m_currentFilePath = path;
+    NotebookIO::saveNotebook(path, m_notebook);
+    m_dirty = false;
+    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
+    m_canvas->setNotebook(&m_notebook);
+    refreshThumbnails();
+    syncPageInspector();
+    updateWindowTitle();
+}
+
+void MainWindow::onOpenNotebookDialog() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Abrir cuaderno editable"),
+        m_workspaceDir, QStringLiteral("Cuadernos JuDa Notes (*.jdnote *.tnota)"));
+    if (!path.isEmpty()) {
+        openNotebookFile(path);
+    }
+}
+
+void MainWindow::onSaveNotebook() {
+    if (m_currentFilePath.isEmpty()) {
+        onSaveNotebookAs();
+        return;
+    }
+    QString err;
+    if (NotebookIO::saveNotebook(m_currentFilePath, m_notebook, &err)) {
+        m_dirty = false;
+        updateWindowTitle();
+        statusBar()->showMessage(QStringLiteral("Guardado en %1").arg(QFileInfo(m_currentFilePath).fileName()), 2500);
+    } else {
+        QMessageBox::warning(this, QStringLiteral("Error al guardar"), err);
+    }
+}
+
+void MainWindow::onSaveNotebookAs() {
+    QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Guardar cuaderno editable"),
+        m_currentFilePath.isEmpty() ? m_workspaceDir : m_currentFilePath,
+        QStringLiteral("JuDa Notes (*.jdnote)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (!path.endsWith(QStringLiteral(".jdnote"))) {
+        path += QStringLiteral(".jdnote");
+    }
+    m_currentFilePath = path;
+    m_notebook.title = QFileInfo(path).completeBaseName();
+    onSaveNotebook();
+    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
+}
+
+void MainWindow::onInsertImageFromFile() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Insertar imagen en la hoja"),
+        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+        QStringLiteral("Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.svg)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QImage img(path);
+    if (img.isNull()) {
+        QMessageBox::warning(this, QStringLiteral("Error"), QStringLiteral("No se pudo cargar esa imagen."));
+        return;
+    }
+    m_canvas->insertImage(img);
+}
+
+void MainWindow::onInsertPdfPages() {
+    const QString pdfPath = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Insertar páginas desde PDF"),
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+        QStringLiteral("PDF (*.pdf)"));
+    if (pdfPath.isEmpty()) {
+        return;
+    }
+
+    const int totalPdfPages = NotebookIO::pdfPageCount(pdfPath);
+    if (totalPdfPages <= 0) {
+        QMessageBox::warning(this, QStringLiteral("Error"), QStringLiteral("No se pudo leer el PDF."));
+        return;
+    }
+
+    QVector<int> chosen;
+    if (totalPdfPages > 1) {
+        bool ok = false;
+        const QString spec = QInputDialog::getText(
+            this, QStringLiteral("Elegir páginas del PDF"),
+            QStringLiteral("Este PDF tiene %1 páginas.\nIndica cuáles insertar (ej: 1, 3-5) o deja vacío para todas:").arg(totalPdfPages),
+            QLineEdit::Normal, QString(), &ok);
+        if (!ok) {
+            return;
+        }
+        bool valid = false;
+        chosen = NotebookIO::parsePageRange(spec, totalPdfPages, &valid);
+        if (!valid) {
+            QMessageBox::warning(this, QStringLiteral("Rango inválido"),
+                                 QStringLiteral("Usa números entre 1 y %1 (ej: 2 o 1, 3-5).").arg(totalPdfPages));
+            return;
+        }
+    }
+
+    QVector<Page> imported;
+    QString err;
+    if (!NotebookIO::importPdfPages(pdfPath, imported, chosen, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Error al importar PDF"), err);
+        return;
+    }
+
+    const int insertPos = std::clamp(m_canvas->currentPageIndex() + 1, 0, static_cast<int>(m_notebook.pages.size()));
+    for (int i = 0; i < imported.size(); ++i) {
+        m_notebook.pages.insert(insertPos + i, std::move(imported[i]));
+    }
+    m_dirty = true;
+    m_canvas->refreshAllPages();
+    m_canvas->jumpToPage(insertPos);
+    updateWindowTitle();
+    statusBar()->showMessage(QStringLiteral("Insertadas %1 página(s) del PDF después de la hoja actual.").arg(imported.size()), 4500);
+}
+
+void MainWindow::onExportPdf() {
+    const QString base = QFileInfo(m_currentFilePath).completeBaseName();
+    const QString outPdf = QFileDialog::getSaveFileName(this, QStringLiteral("Exportar a PDF"),
+                                                        m_workspaceDir + QStringLiteral("/") + base + QStringLiteral(".pdf"),
+                                                        QStringLiteral("PDF (*.pdf)"));
+    if (outPdf.isEmpty()) {
+        return;
+    }
+    QString err;
+    if (NotebookIO::exportPdf(outPdf, m_notebook, &err)) {
+        statusBar()->showMessage(QStringLiteral("PDF exportado correctamente."), 3500);
+    } else {
+        QMessageBox::warning(this, QStringLiteral("Error al exportar PDF"), err);
+    }
+}
+
+void MainWindow::onAddPage() {
+    Page pg;
+    pg.background = BackgroundKind::Blank;
+    if (!m_notebook.pages.isEmpty()) {
+        const int cur = std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(m_notebook.pages.size()) - 1);
+        pg.background = m_notebook.pages[cur].background;
+    }
+    m_notebook.pages.push_back(std::move(pg));
+    m_dirty = true;
+    m_canvas->refreshAllPages();
+    m_canvas->jumpToPage(m_notebook.pages.size() - 1);
+    updateWindowTitle();
+}
+
+void MainWindow::onDeletePage() {
+    if (m_notebook.pages.size() <= 1) {
+        QMessageBox::information(this, QStringLiteral("Aviso"), QStringLiteral("El cuaderno debe tener al menos una hoja."));
+        return;
+    }
+    const int idx = m_canvas->currentPageIndex();
+    if (idx < 0 || idx >= m_notebook.pages.size()) {
+        return;
+    }
+    m_notebook.pages.removeAt(idx);
+    m_dirty = true;
+    m_canvas->refreshAllPages();
+    m_canvas->jumpToPage(std::min(idx, static_cast<int>(m_notebook.pages.size()) - 1));
+    updateWindowTitle();
+}
+
+void MainWindow::onChangePageBackground(int idx) {
+    if (m_updatingUi) {
+        return;
+    }
+    const int pgIdx = m_canvas->currentPageIndex();
+    if (pgIdx < 0 || pgIdx >= m_notebook.pages.size()) {
+        return;
+    }
+    m_notebook.pages[pgIdx].background = static_cast<BackgroundKind>(m_cmbBg->itemData(idx).toInt());
+    m_dirty = true;
+    m_canvas->invalidatePageCache(pgIdx);
+    m_canvas->update();
+    refreshThumbnails();
+    updateWindowTitle();
+}
+
+void MainWindow::onConvertTextClicked() {
+    m_canvas->convertHandwritingToText();
+}
+
+void MainWindow::onBeautifyInkClicked() {
+    BeautifyOptions opts;
+    opts.alignToGrid = true;
+    opts.levelBaseline = true;
+    opts.smoothCurves = true;
+    opts.normalizeSlant = true;
+    opts.smoothingPasses = 3;
+    m_canvas->beautifySelectionOrPage(opts);
+}
+
+void MainWindow::onUpdateCurrentBookmark() {
+    const int pgIdx = m_canvas->currentPageIndex();
+    if (pgIdx < 0 || pgIdx >= m_notebook.pages.size()) {
+        return;
+    }
+    Page& pg = m_notebook.pages[pgIdx];
+    pg.bookmarked = m_chkBookmarked->isChecked();
+    pg.bookmarkTitle = m_editBookmarkTitle->text().trimmed();
+
+    pg.tags.clear();
+    for (QString part : m_editPageTags->text().split(',', Qt::SkipEmptyParts)) {
+        part = part.trimmed();
+        if (!part.isEmpty()) {
+            if (!part.startsWith('#')) {
+                part.prepend('#');
+            }
+            pg.tags.append(part);
+        }
+    }
+    m_dirty = true;
+    onSaveNotebook();
+    refreshThumbnails();
+    onRunSearch();
+    statusBar()->showMessage(QStringLiteral("Marca y etiquetas guardadas en página %1.").arg(pgIdx + 1), 3000);
+}
+
+void MainWindow::onRunSearch() {
+    if (m_dirty && !m_currentFilePath.isEmpty()) {
+        NotebookIO::saveNotebook(m_currentFilePath, m_notebook);
+        m_dirty = false;
+        updateWindowTitle();
+    }
+    m_searchResults->clear();
+    const QVector<SearchMatch> matches = NotebookIO::searchNotebooks(m_workspaceDir, m_editSearch->text());
+    for (const auto& m : matches) {
+        QString label = QStringLiteral("%1 — Pág %2").arg(m.notebookTitle).arg(m.pageIndex + 1);
+        if (m.bookmarked) {
+            label.prepend(QStringLiteral("★ "));
+        }
+        if (!m.bookmarkTitle.isEmpty()) {
+            label += QStringLiteral(" · %1").arg(m.bookmarkTitle);
+        }
+        if (!m.tags.isEmpty()) {
+            label += QStringLiteral(" [%1]").arg(m.tags.join(QStringLiteral(" ")));
+        }
+        if (!m.snippet.isEmpty()) {
+            label += QStringLiteral(" — \"%1\"").arg(m.snippet);
+        }
+        auto* item = new QListWidgetItem(label, m_searchResults);
+        item->setData(Qt::UserRole, m.filePath);
+        item->setData(Qt::UserRole + 1, m.pageIndex);
+    }
+}
+
+void MainWindow::onPageJumpSpinChanged(int pageOneBased) {
+    if (m_updatingUi) {
+        return;
+    }
+    m_canvas->jumpToPage(pageOneBased - 1);
+}
+
+void MainWindow::onScrollBarMoved() {
+    if (!m_notebook.pages.isEmpty()) {
+        m_canvas->syncCurrentPageToViewport();
+    }
+}
+
+void MainWindow::refreshThumbnails() {
+    m_thumbList->clear();
+    for (int i = 0; i < m_notebook.pages.size(); ++i) {
+        const Page& pg = m_notebook.pages[i];
+        QString title = QStringLiteral("Pág %1").arg(i + 1);
+        if (pg.bookmarked) {
+            title.prepend(QStringLiteral("★ "));
+        }
+        if (!pg.tags.isEmpty()) {
+            title += QStringLiteral("\n") + pg.tags.join(' ');
+        }
+        auto* item = new QListWidgetItem(QIcon(m_canvas->renderThumbnail(i, QSize(128, 165))), title, m_thumbList);
+        item->setData(Qt::UserRole, i);
+    }
+}
+
+void MainWindow::syncPageInspector() {
+    m_updatingUi = true;
+    const int total = std::max(1, static_cast<int>(m_notebook.pages.size()));
+    const int cur = std::clamp(m_canvas->currentPageIndex(), 0, total - 1);
+    m_spinPage->setMaximum(total);
+    m_spinPage->setValue(cur + 1);
+    m_lblPageTotal->setText(QStringLiteral(" / %1 ").arg(total));
+
+    if (cur < m_notebook.pages.size()) {
+        const Page& pg = m_notebook.pages[cur];
+        const int bgIdx = m_cmbBg->findData(static_cast<int>(pg.background));
+        if (bgIdx >= 0) {
+            m_cmbBg->setCurrentIndex(bgIdx);
+        }
+        m_chkBookmarked->setChecked(pg.bookmarked);
+        m_editBookmarkTitle->setText(pg.bookmarkTitle);
+        m_editPageTags->setText(pg.tags.join(QStringLiteral(", ")));
+    }
+    m_updatingUi = false;
+}
+
+void MainWindow::updateWindowTitle() {
+    setWindowTitle(QStringLiteral("%1%2 — JuDa Notes").arg(m_notebook.title, m_dirty ? QStringLiteral(" *") : QString()));
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    maybeSaveCurrent();
+    event->accept();
+}
+
+}  // namespace judanotes

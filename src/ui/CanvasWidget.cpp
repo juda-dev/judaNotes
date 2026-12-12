@@ -2694,7 +2694,7 @@ void CanvasWidget::commitInlineTextEdit() {
     }
     QTextEdit* ed = m_inlineEditor;
     m_inlineEditor = nullptr;
-    const QString txt = ed->toPlainText();
+    const QString txt = ed->toPlainText().normalized(QString::NormalizationForm_C);
     ed->setObjectName(QString());
     ed->removeEventFilter(this);
     ed->hide();
@@ -3052,8 +3052,79 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             }
         }
 
-        QString textToApply = Beautifier::normalizeHandwrittenCase(rl.text);
+        QString textToApply = Beautifier::normalizeHandwrittenCase(rl.text).normalized(QString::NormalizationForm_C);
         const QString trimmedToken = textToApply.trimmed();
+
+        // Allow adding a handwritten tilde (~ / ¯ / -) directly above an existing 'n'/'N' to turn it into 'ñ'/'Ñ'.
+        const bool isTildeMark =
+            (rl.strokeIds.size() <= 2 && drawnNetH <= 9.0 && drawnNetW >= 4.0 && drawnNetW <= 34.0 &&
+             (trimmedToken == QStringLiteral("-") || trimmedToken == QStringLiteral("—") ||
+              trimmedToken == QStringLiteral("~") || trimmedToken == QStringLiteral("_") ||
+              trimmedToken == QStringLiteral("¯") || trimmedToken == QStringLiteral("^") ||
+              trimmedToken == QStringLiteral("=") || trimmedToken == QStringLiteral("'") ||
+              (rl.confidence < 0.60f && trimmedToken.size() <= 2)));
+        if (isTildeMark) {
+            bool upgradedN = false;
+            for (TextItem& ex : pg.texts) {
+                const QRectF exBox = textItemBounds(ex, pg.width);
+                const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
+                const double exBaseY = ex.pos.y() + exFm.ascent();
+                if (rl.bounds.center().x() < exBox.left() - 3.0 || rl.bounds.center().x() > exBox.right() + 3.0 ||
+                    rl.bounds.center().y() > exBaseY - exFm.xHeight() * 0.40 ||
+                    rl.bounds.bottom() < ex.pos.y() - 12.0) {
+                    continue;
+                }
+                const QFont f = makeFontInPageCoords(ex.fontFamily, ex.fontSize);
+                const double maxW = std::max(40.0, pg.width - ex.pos.x() - 16.0);
+                const double lineSpacing = exFm.lineSpacing();
+                const QStringList paras = ex.text.split(QLatin1Char('\n'));
+                double curY = ex.pos.y();
+                int globalOffset = 0;
+                int bestIdx = -1;
+                double bestDx = 1e9;
+                for (int pi = 0; pi < paras.size(); ++pi) {
+                    const QString& para = paras[pi];
+                    QTextLayout tl(para, f, &dpi72ReferenceDevice());
+                    tl.beginLayout();
+                    while (true) {
+                        QTextLine ln = tl.createLine();
+                        if (!ln.isValid()) break;
+                        ln.setLineWidth(maxW);
+                        const double lineTop = curY;
+                        curY += lineSpacing;
+                        if (rl.bounds.center().y() >= lineTop - 12.0 && rl.bounds.center().y() <= lineTop + lineSpacing * 0.72) {
+                            for (int c = ln.textStart(); c < ln.textStart() + ln.textLength(); ++c) {
+                                const QChar ch = para.at(c);
+                                if (ch != QLatin1Char('n') && ch != QLatin1Char('N')) continue;
+                                const double cMidX = ex.pos.x() + 0.5 * (ln.cursorToX(c) + ln.cursorToX(c + 1));
+                                const double dx = std::abs(cMidX - rl.bounds.center().x());
+                                if (dx < bestDx && dx <= std::max(8.0, ex.fontSize * 0.65)) {
+                                    bestDx = dx;
+                                    bestIdx = globalOffset + c;
+                                }
+                            }
+                        }
+                    }
+                    tl.endLayout();
+                    if (para.isEmpty()) curY += lineSpacing;
+                    globalOffset += para.size() + 1;
+                }
+                if (bestIdx >= 0 && bestIdx < ex.text.size()) {
+                    ex.text[bestIdx] = (ex.text.at(bestIdx) == QLatin1Char('N')) ? QChar(0x00D1) : QChar(0x00F1);
+                    upgradedN = true;
+                    break;
+                }
+            }
+            if (upgradedN) {
+                for (uint64_t id : rl.strokeIds) {
+                    if (!limitToIds || limitToIds->contains(id)) {
+                        consumedIds.insert(id);
+                    }
+                }
+                ++convertedCount;
+                continue;
+            }
+        }
         const bool verticalBarAmbiguous =
             (trimmedToken == QStringLiteral("1") || trimmedToken == QStringLiteral("l") ||
              trimmedToken == QStringLiteral("I") || trimmedToken == QStringLiteral("|") ||

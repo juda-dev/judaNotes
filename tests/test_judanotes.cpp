@@ -18,6 +18,7 @@
 #include <QTextLayout>
 #include <QPainterPath>
 #include <QPdfWriter>
+#include <QRawFont>
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <cmath>
@@ -1500,6 +1501,118 @@ static void testSelectionHighlightsTablesAndRulers() {
     std::cout << "[PASS] testSelectionHighlightsTablesAndRulers\n";
 }
 
+static void testSpanishNtildeFontAndHandwriting() {
+    // 1) Verify ComingSoon-Regular.ttf natively supports ñ (U+00F1), Ñ (U+00D1), and combining tilde (U+0303)
+    // and renders distinct glyphs from 'n' in both QRawFont and WordHighlight contour paths.
+    const int csId = QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+    REQUIRE(csId >= 0);
+    QFont csFont(QStringLiteral("Coming Soon"));
+    csFont.setPointSizeF(18.0);
+    csFont.setWeight(QFont::Light);
+    const QRawFont rf = QRawFont::fromFont(csFont);
+    REQUIRE(rf.supportsCharacter(QChar(0x00F1)));  // ñ
+    REQUIRE(rf.supportsCharacter(QChar(0x00D1)));  // Ñ
+    REQUIRE(rf.supportsCharacter(QChar(0x0303)));  // combining tilde
+
+    const QVector<quint32> nG = rf.glyphIndexesForString(QStringLiteral("n"));
+    const QVector<quint32> ntG = rf.glyphIndexesForString(QStringLiteral("ñ"));
+    const QVector<quint32> NTG = rf.glyphIndexesForString(QStringLiteral("Ñ"));
+    REQUIRE(nG.size() == 1 && ntG.size() == 1 && NTG.size() == 1);
+    REQUIRE(ntG[0] != 0 && NTG[0] != 0 && ntG[0] != nG[0]);
+
+    WordHighlight wh{nextItemId(), QPointF(40, 40), QStringLiteral("España"), QStringLiteral("Coming Soon"), 18.0, QColor(255, 240, 51), 9.0};
+    REQUIRE(!Beautifier::buildWordHighlightContour(wh).isEmpty());
+
+    // 2) HandwritingRecognizer: "tamaño" with high floating tilde groups into 1 word, and isolated ñ recognizes as "ñ".
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    {
+        QVector<Stroke> ss;
+        auto addS = [&](std::initializer_list<QPointF> pts) {
+            Stroke s; s.id = nextItemId();
+            for (auto pt : pts) s.points.push_back({pt.x(), pt.y(), 0.55f});
+            ss.push_back(s);
+        };
+        addS({{45, 105}, {45, 130}, {49, 130}});
+        addS({{40, 114}, {50, 114}});
+        addS({{62, 117}, {56, 118}, {55, 125}, {58, 130}, {63, 127}, {63, 117}, {64, 130}});
+        addS({{70, 130}, {70, 117}, {74, 117}, {76, 128}, {77, 117}, {82, 117}, {83, 130}});
+        addS({{95, 117}, {89, 118}, {88, 125}, {91, 130}, {96, 127}, {96, 117}, {97, 130}});
+        addS({{103, 130}, {103, 117}, {106, 119}, {112, 117}, {114, 121}, {114, 130}});
+        addS({{102, 102}, {106, 99}, {111, 103}, {115, 100}});  // high floating tilde
+        addS({{125, 117}, {120, 120}, {120, 127}, {125, 130}, {130, 126}, {130, 120}, {125, 117}});
+        const auto res = rec.recognizeStrokes(ss);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].text == QStringLiteral("tamaño"));
+    }
+    {
+        QVector<Stroke> ss;
+        Stroke nS; nS.id = nextItemId();
+        nS.points = {{100, 130}, {100, 115}, {102, 118}, {108, 115}, {112, 118}, {112, 130}};
+        Stroke tS; tS.id = nextItemId();
+        tS.points = {{99, 109}, {103, 106}, {108, 110}, {113, 107}};
+        ss << nS << tS;
+        const auto res = rec.recognizeStrokes(ss);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].text == QStringLiteral("ñ"));
+    }
+
+    // 3) Drawing ~ above existing 'n' in TextItem("manana") upgrades first 'n' to 'ñ' ("mañana"), and inline Text normalizes NFD->NFC.
+    {
+        Notebook nb;
+        Page pg;
+        TextItem word{nextItemId(), QPointF(80.0, 120.0), QStringLiteral("manana"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        pg.texts.push_back(word);
+
+        QImage dpi72(16, 16, QImage::Format_ARGB32);
+        dpi72.setDotsPerMeterX(qRound(72.0 / 0.0254));
+        dpi72.setDotsPerMeterY(qRound(72.0 / 0.0254));
+        QFont f(QStringLiteral("Coming Soon"));
+        f.setPointSizeF(15.0);
+        const QFontMetricsF fm(f, &dpi72);
+        QTextLayout tl(word.text, f, &dpi72);
+        tl.beginLayout();
+        QTextLine ln = tl.createLine();
+        ln.setLineWidth(2000.0);
+        tl.endLayout();
+        // Position ~ directly over the first 'n' (index 2 in "manana").
+        const double nx0 = word.pos.x() + ln.cursorToX(2);
+        const double nx1 = word.pos.x() + ln.cursorToX(3);
+        const double topY = word.pos.y() + fm.ascent() - fm.xHeight() - 5.0;
+        Stroke tilde;
+        tilde.id = nextItemId();
+        tilde.points = {{nx0, topY + 1.0}, {nx0 + 0.35 * (nx1 - nx0), topY - 1.5}, {nx0 + 0.70 * (nx1 - nx0), topY + 1.5}, {nx1, topY - 1.0}};
+        pg.strokes.push_back(tilde);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setRecognizer(&rec);
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("mañana"));
+
+        // Inline Text NFC normalization check: "ni" + "n" + U+0303 + "o" -> "niño"
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+        canvas.setTool(ToolKind::Text);
+        const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + 120.0, 28.0 + 200.0);
+        QMouseEvent clickEv(QEvent::MouseButtonPress, wPos, wPos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&canvas, &clickEv);
+        auto* editor = canvas.findChild<QTextEdit*>(QStringLiteral("inlineTextEditor"));
+        REQUIRE(editor != nullptr);
+        editor->setPlainText(QString::fromUtf8("nin\u0303o"));
+        canvas.commitInlineTextEdit();
+        REQUIRE(nb.pages[0].texts.size() == 2);
+        REQUIRE(nb.pages[0].texts[1].text == QStringLiteral("niño"));
+    }
+
+    std::cout << "[PASS] testSpanishNtildeFontAndHandwriting\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1516,5 +1629,6 @@ int main(int argc, char* argv[]) {
     testTinySingleLetterEraserAndBridge();
     testCommaCaseInlineTextAndFontSizePresets();
     testSelectionHighlightsTablesAndRulers();
+    testSpanishNtildeFontAndHandwriting();
     return 0;
 }

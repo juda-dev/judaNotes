@@ -91,6 +91,41 @@ QVector<LineGroup> groupStrokesIntoLines(const QVector<Stroke>& input) {
         }
     }
 
+    // Merge small floating diacritics (~, accents, i-dots) back into the base letter/word beneath them.
+    for (int i = groups.size() - 1; i >= 0; --i) {
+        const QRectF& sb = groups[i].bounds;
+        if (groups[i].strokes.size() > 2 || sb.height() > 12.0 || sb.width() > 30.0) {
+            continue;
+        }
+        int targetIdx = -1;
+        double bestVertGap = 1e9;
+        for (int j = 0; j < groups.size(); ++j) {
+            if (i == j) {
+                continue;
+            }
+            const QRectF& gb = groups[j].bounds;
+            if (gb.height() < 8.0 || gb.center().y() <= sb.center().y()) {
+                continue;
+            }
+            if (sb.center().x() < gb.left() - 6.0 || sb.center().x() > gb.right() + 6.0) {
+                continue;
+            }
+            const double vGap = gb.top() - sb.bottom();
+            const double maxGap = std::max(15.0, gb.height() * 0.72);
+            if (vGap >= -10.0 && vGap <= maxGap && vGap < bestVertGap) {
+                bestVertGap = vGap;
+                targetIdx = j;
+            }
+        }
+        if (targetIdx >= 0) {
+            for (const auto& s : groups[i].strokes) {
+                groups[targetIdx].strokes.push_back(s);
+            }
+            groups[targetIdx].bounds = groups[targetIdx].bounds.united(sb);
+            groups.removeAt(i);
+        }
+    }
+
     std::sort(groups.begin(), groups.end(), [](const LineGroup& a, const LineGroup& b) {
         return a.bounds.center().y() < b.bounds.center().y();
     });
@@ -100,7 +135,8 @@ QVector<LineGroup> groupStrokesIntoLines(const QVector<Stroke>& input) {
         QVector<double> heights;
         for (const auto& s : g.strokes) {
             const QRectF b = s.boundingBox();
-            if (b.height() >= 5.0 || b.width() >= 5.0) {
+            const bool isTopDiacritic = (b.height() <= 10.5 && b.bottom() <= g.bounds.top() + g.bounds.height() * 0.42);
+            if (!isTopDiacritic && (b.height() >= 5.0 || b.width() >= 5.0)) {
                 bottoms.push_back(b.bottom());
                 heights.push_back(b.height());
             }
@@ -308,9 +344,58 @@ QVector<RecognizedLine> HandwritingRecognizer::recognizeStrokes(const QVector<St
     const auto groups = groupStrokesIntoLines(strokes);
     for (const auto& g : groups) {
         float conf = 0.0f;
-        const QString text = recognizeSingleLine(g.strokes, &conf);
+        QString text = recognizeSingleLine(g.strokes, &conf).normalized(QString::NormalizationForm_C);
         if (text.isEmpty()) {
             continue;
+        }
+        // Recover isolated handwritten 'ñ'/'Ñ' when sequence OCR reads a lone tilde+n as 'n' or low-confidence noise.
+        if (g.strokes.size() >= 2 && g.strokes.size() <= 4) {
+            auto rawSpan = [](const Stroke& st) {
+                QRectF r;
+                if (st.points.isEmpty()) return r;
+                double x0 = st.points[0].x, x1 = x0, y0 = st.points[0].y, y1 = y0;
+                for (const auto& pt : st.points) {
+                    x0 = std::min(x0, pt.x); x1 = std::max(x1, pt.x);
+                    y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y);
+                }
+                return QRectF(x0, y0, x1 - x0, y1 - y0);
+            };
+            double maxBot = -1e18;
+            for (const auto& s : g.strokes) {
+                maxBot = std::max(maxBot, rawSpan(s).bottom());
+            }
+            QVector<Stroke> baseStrokes;
+            QVector<Stroke> topStrokes;
+            QRectF baseRect;
+            QRectF topRect;
+            for (const auto& s : g.strokes) {
+                const QRectF rs = rawSpan(s);
+                if (rs.bottom() >= maxBot - 4.0) {
+                    baseStrokes.push_back(s);
+                    baseRect = baseRect.isNull() ? rs : baseRect.united(rs);
+                } else {
+                    topStrokes.push_back(s);
+                    topRect = topRect.isNull() ? rs : topRect.united(rs);
+                }
+            }
+            if (topStrokes.size() == 1 && !baseStrokes.isEmpty() && !baseRect.isNull() &&
+                topRect.height() <= std::max(8.0, baseRect.height() * 0.55) &&
+                topRect.width() >= std::max(4.0, baseRect.width() * 0.42) &&
+                topRect.bottom() <= baseRect.top() + baseRect.height() * 0.35 &&
+                topRect.center().x() >= baseRect.left() - 6.0 &&
+                topRect.center().x() <= baseRect.right() + 6.0) {
+                const bool exactN = (text == QStringLiteral("n") || text == QStringLiteral("N"));
+                if (exactN) {
+                    text = (text == QStringLiteral("N")) ? QStringLiteral("Ñ") : QStringLiteral("ñ");
+                } else if (conf < 0.72f && text.size() <= 2) {
+                    float baseConf = 0.0f;
+                    const QString baseText = recognizeSingleLine(baseStrokes, &baseConf).normalized(QString::NormalizationForm_C);
+                    if ((baseText == QStringLiteral("n") || baseText == QStringLiteral("N")) && baseConf >= 0.45f) {
+                        text = (baseText == QStringLiteral("N")) ? QStringLiteral("Ñ") : QStringLiteral("ñ");
+                        conf = baseConf;
+                    }
+                }
+            }
         }
         RecognizedLine rl;
         rl.text = Beautifier::normalizeHandwrittenCase(text);

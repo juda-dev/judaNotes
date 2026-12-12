@@ -748,7 +748,7 @@ QString Beautifier::normalizeHandwrittenCase(const QString& text) {
     if (text.isEmpty()) {
         return text;
     }
-    QString out = text;
+    QString out = text.normalized(QString::NormalizationForm_C);
     int i = 0;
     while (i < out.size()) {
         while (i < out.size() && !out.at(i).isLetter()) {

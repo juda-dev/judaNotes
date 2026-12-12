@@ -5,10 +5,21 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QVector>
 
 class QPainter;
 
 namespace judanotes {
+
+struct MathSlotTarget {
+    QRectF rect;
+    int srcStart = 0;
+    int srcEnd = 0;
+    bool isSlot = false;
+    bool isMainOperator = false;
+    int removeWrapperStart = -1;
+    int removeWrapperEnd = -1;
+};
 
 /// Recursive 2D LaTeX parser and layout/rendering engine that draws math
 /// expressions (integrals with limits, fractions, roots, matrices, scripts,
@@ -23,7 +34,18 @@ public:
     static QRectF bounds(const MathItem& item);
 
     /// Renders `item` cleanly onto `p` (supports screen QPixmap, thumbnails, and 72-DPI QPdfWriter).
-    static void render(QPainter& p, const MathItem& item);
+    static void render(QPainter& p, const MathItem& item, bool showSlots = true);
+
+    /// Returns 2D page-coordinate hit boxes and LaTeX source spans for every editable token/slot.
+    static QVector<MathSlotTarget> hitTargets(const MathItem& item);
+
+    /// Surgically erases ONLY the sub-part(s) of `item` touched by `(pagePos, radius)`.
+    /// Replaces erased token/limit with a `\slot` placeholder (or deletes empty slot when `allowDeleteSlot` is true).
+    /// Sets `removeItemOut = true` when no meaningful expression remains.
+    static bool eraseAt(MathItem& item, QPointF pagePos, double radius, bool allowDeleteSlot, bool& removeItemOut);
+
+    /// Inserts or replaces LaTeX (`replacementLatex`) into an existing `\slot` (or empty limit / close edge) near `targetBounds`.
+    static bool fillSlotNear(MathItem& item, const QRectF& targetBounds, const QString& replacementLatex);
 
     /// Estimates a clean plain-text search snippet from a LaTeX expression.
     static QString toSearchableText(const QString& latex);

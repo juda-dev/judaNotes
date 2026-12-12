@@ -1385,7 +1385,7 @@ void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     const Page& pg = m_notebook->pages[pgIdx];
     for (int i = 0; i < pg.maths.size(); ++i) {
         if (MathLayout::bounds(pg.maths[i]).adjusted(-6, -6, 6, 6).contains(pt)) {
-            editMathItem(pgIdx, i);
+            editMathItem(pgIdx, i, pt);
             return;
         }
     }
@@ -1451,7 +1451,7 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     if (effectiveTool == ToolKind::Eraser) {
         m_beforeEditSnapshot = pg;
         m_drawing = true;
-        m_eraseDirty = eraseAt(pageIdx, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
+        m_eraseDirty = eraseAt(pageIdx, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier, true);
         return;
     }
 
@@ -1537,7 +1537,7 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
     Page& pg = m_notebook->pages[m_activePage];
 
     if (m_activeEffectiveTool == ToolKind::Eraser) {
-        m_eraseDirty |= eraseAt(m_activePage, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
+        m_eraseDirty |= eraseAt(m_activePage, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier, false);
         return;
     }
 
@@ -1837,12 +1837,12 @@ void CanvasWidget::eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includ
         return;
     }
     Page before = m_notebook->pages[pageIdx];
-    if (eraseAt(pageIdx, pagePos, includeLayer0AndImages)) {
+    if (eraseAt(pageIdx, pagePos, includeLayer0AndImages, true)) {
         pushPageSnapshot(pageIdx, QStringLiteral("Borrar"), before);
     }
 }
 
-bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages) {
+bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages, bool allowDeleteSlot) {
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return false;
     }
@@ -1883,8 +1883,14 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     }
 
     for (int i = pg.maths.size() - 1; i >= 0; --i) {
-        if (rectHitsCircle(MathLayout::bounds(pg.maths[i]), pagePos, radius)) {
-            pg.maths.removeAt(i);
+        if (!rectHitsCircle(MathLayout::bounds(pg.maths[i]).adjusted(-6.0, -6.0, 6.0, 6.0), pagePos, radius)) {
+            continue;
+        }
+        bool removeItem = false;
+        if (MathLayout::eraseAt(pg.maths[i], pagePos, radius, allowDeleteSlot, removeItem)) {
+            if (removeItem) {
+                pg.maths.removeAt(i);
+            }
             changed = true;
         }
     }
@@ -1945,7 +1951,7 @@ void CanvasWidget::editOrCreateText(int pageIdx, const QPointF& pagePos) {
     pushPageSnapshot(pageIdx, QStringLiteral("Texto"), before);
 }
 
-void CanvasWidget::editMathItem(int pageIdx, int mathIdx) {
+void CanvasWidget::editMathItem(int pageIdx, int mathIdx, const QPointF& pagePos) {
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
@@ -1953,6 +1959,32 @@ void CanvasWidget::editMathItem(int pageIdx, int mathIdx) {
     if (mathIdx < 0 || mathIdx >= pg.maths.size()) {
         return;
     }
+
+    if (!pagePos.isNull()) {
+        const auto targets = MathLayout::hitTargets(pg.maths[mathIdx]);
+        for (const auto& t : targets) {
+            if (t.isSlot && t.rect.adjusted(-6.0, -6.0, 6.0, 6.0).contains(pagePos)) {
+                bool slotOk = false;
+                const QString fill = QInputDialog::getText(
+                    this, QStringLiteral("Completar espacio en fórmula"),
+                    QStringLiteral("Escribe el número, símbolo o expresión para este espacio (ej. 5, n+1, \\infty):"),
+                    QLineEdit::Normal, QString(), &slotOk);
+                if (!slotOk) {
+                    return;
+                }
+                const QString cleaned = MathLayout::normalizeLatex(fill);
+                if (cleaned.isEmpty()) {
+                    return;
+                }
+                Page before = pg;
+                if (MathLayout::fillSlotNear(pg.maths[mathIdx], t.rect, cleaned)) {
+                    pushPageSnapshot(pageIdx, QStringLiteral("Completar fórmula"), before);
+                }
+                return;
+            }
+        }
+    }
+
     bool ok = false;
     const QString edited = QInputDialog::getMultiLineText(
         this, QStringLiteral("Editar fórmula matemática (LaTeX)"),
@@ -2054,6 +2086,42 @@ QRectF CanvasWidget::selectionBounds(int pageIdx) const {
     return box;
 }
 
+bool CanvasWidget::tryFillMathSlot(Page& pg,
+                                   const QRectF& targetBounds,
+                                   const QString& replacementLatex,
+                                   double expandMargin) {
+    const QString rep = MathLayout::normalizeLatex(replacementLatex);
+    if (rep.isEmpty() || rep == QStringLiteral("\\slot") || pg.maths.isEmpty()) {
+        return false;
+    }
+    int bestMathIdx = -1;
+    double bestDist = 1e18;
+    const QPointF tc = targetBounds.center();
+    const QRectF probe = targetBounds.adjusted(-expandMargin, -expandMargin, expandMargin, expandMargin);
+
+    for (int i = 0; i < pg.maths.size(); ++i) {
+        const auto targets = MathLayout::hitTargets(pg.maths[i]);
+        for (const auto& t : targets) {
+            if (!t.isSlot || !t.rect.intersects(probe)) {
+                continue;
+            }
+            const QPointF sc = t.rect.center();
+            double d = std::hypot(sc.x() - tc.x(), sc.y() - tc.y());
+            if (t.rect.intersects(targetBounds)) {
+                d -= 8.0;
+            }
+            if (d < bestDist) {
+                bestDist = d;
+                bestMathIdx = i;
+            }
+        }
+    }
+    if (bestMathIdx < 0) {
+        return false;
+    }
+    return MathLayout::fillSlotNear(pg.maths[bestMathIdx], targetBounds, rep);
+}
+
 int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<RecognizedLine>& lines, const QSet<uint64_t>* limitToIds) {
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size() || lines.isEmpty()) {
         return 0;
@@ -2068,6 +2136,15 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
 
     for (const auto& rl : lines) {
         if (rl.text.isEmpty()) {
+            continue;
+        }
+        if (tryFillMathSlot(pg, rl.bounds, rl.text, 12.0)) {
+            for (uint64_t id : rl.strokeIds) {
+                if (!limitToIds || limitToIds->contains(id)) {
+                    consumedIds.insert(id);
+                }
+            }
+            ++convertedCount;
             continue;
         }
         QColor inkColor = m_color;
@@ -2322,20 +2399,22 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             continue;
         }
 
-        MathItem mi;
-        mi.id = nextItemId();
-        mi.latex = rm.latex;
-        mi.color = inkColor;
-        mi.fontSize = rm.estimatedFontSize;
-        mi.fontFamily = m_textFontFamily;
-        mi.pos = QPointF(std::max(12.0, rm.bounds.left()), std::max(12.0, rm.bounds.top()));
+        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0)) {
+            MathItem mi;
+            mi.id = nextItemId();
+            mi.latex = rm.latex;
+            mi.color = inkColor;
+            mi.fontSize = rm.estimatedFontSize;
+            mi.fontFamily = m_textFontFamily;
+            mi.pos = QPointF(std::max(12.0, rm.bounds.left()), std::max(12.0, rm.bounds.top()));
 
-        // Center vertically relative to the handwritten equation box if rendered height differs slightly.
-        const QRectF b = MathLayout::bounds(mi);
-        const double dy = rm.bounds.center().y() - b.center().y();
-        mi.pos.setY(std::clamp(mi.pos.y() + dy * 0.55, 12.0, std::max(12.0, pg.height - b.height() - 12.0)));
+            // Center vertically relative to the handwritten equation box if rendered height differs slightly.
+            const QRectF b = MathLayout::bounds(mi);
+            const double dy = rm.bounds.center().y() - b.center().y();
+            mi.pos.setY(std::clamp(mi.pos.y() + dy * 0.55, 12.0, std::max(12.0, pg.height - b.height() - 12.0)));
 
-        pg.maths.push_back(std::move(mi));
+            pg.maths.push_back(std::move(mi));
+        }
         for (uint64_t id : rm.strokeIds) {
             if (!limitToIds || limitToIds->contains(id)) {
                 consumedIds.insert(id);
@@ -2385,9 +2464,31 @@ void CanvasWidget::commitPendingMath() {
         QVector<RecognizedMath> maths = recognizer->recognizeStrokes(subset);
         QMetaObject::invokeMethod(
             qApp,
-            [self, maths = std::move(maths), pendingSet, pgIdx, gen]() {
+            [self, maths = std::move(maths), pendingSet, pgIdx, gen]() mutable {
                 if (!self || gen != self->m_mathGeneration.load() || !self->m_notebook ||
-                    pgIdx < 0 || pgIdx >= self->m_notebook->pages.size() || maths.isEmpty()) {
+                    pgIdx < 0 || pgIdx >= self->m_notebook->pages.size()) {
+                    return;
+                }
+                if (maths.isEmpty() && self->m_recognizer && self->m_recognizer->isReady()) {
+                    QVector<Stroke> liveSubset;
+                    for (const auto& s : self->m_notebook->pages[pgIdx].strokes) {
+                        if (pendingSet.contains(s.id)) {
+                            liveSubset.push_back(s);
+                        }
+                    }
+                    const auto lines = self->m_recognizer->recognizeStrokes(liveSubset);
+                    for (const auto& rl : lines) {
+                        RecognizedMath rm;
+                        rm.latex = MathLayout::normalizeLatex(rl.text);
+                        rm.bounds = rl.bounds;
+                        rm.estimatedFontSize = std::clamp(rl.estimatedCapHeight / 0.68, 13.0, 28.0);
+                        rm.strokeIds = rl.strokeIds;
+                        if (!rm.latex.isEmpty()) {
+                            maths.push_back(std::move(rm));
+                        }
+                    }
+                }
+                if (maths.isEmpty()) {
                     return;
                 }
                 Page before = self->m_notebook->pages[pgIdx];
@@ -2431,7 +2532,20 @@ void CanvasWidget::convertHandwritingToMath() {
         return;
     }
 
-    const auto maths = m_mathRecognizer->recognizeStrokes(targetStrokes);
+    QVector<RecognizedMath> maths = m_mathRecognizer->recognizeStrokes(targetStrokes);
+    if (maths.isEmpty() && m_recognizer && m_recognizer->isReady()) {
+        const auto lines = m_recognizer->recognizeStrokes(targetStrokes);
+        for (const auto& rl : lines) {
+            RecognizedMath rm;
+            rm.latex = MathLayout::normalizeLatex(rl.text);
+            rm.bounds = rl.bounds;
+            rm.estimatedFontSize = std::clamp(rl.estimatedCapHeight / 0.68, 13.0, 28.0);
+            rm.strokeIds = rl.strokeIds;
+            if (!rm.latex.isEmpty()) {
+                maths.push_back(std::move(rm));
+            }
+        }
+    }
     if (maths.isEmpty()) {
         emit statusMessage(QStringLiteral("No se detectó una expresión matemática."));
         return;

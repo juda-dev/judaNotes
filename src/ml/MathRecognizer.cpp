@@ -92,7 +92,8 @@ QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box
     }
 
     const double usable = kModelInputSize - 44.0;
-    const double scale = std::min(usable / std::max(8.0, box.width()), usable / std::max(8.0, box.height()));
+    // Cap upscaling so tiny single digits/symbols aren't blown up into 340px thin boxes.
+    const double scale = std::min({2.2, usable / std::max(8.0, box.width()), usable / std::max(8.0, box.height())});
     const double drawW = box.width() * scale;
     const double drawH = box.height() * scale;
     const double offX = 0.5 * (kModelInputSize - drawW) - box.left() * scale;
@@ -315,7 +316,11 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         raw.replace(QString::fromUtf8("\xC4\x8A"), QStringLiteral("\n"));
 
         const QString cleanLatex = MathLayout::normalizeLatex(raw);
-        if (!cleanLatex.isEmpty()) {
+        const bool isGarbageBox = cleanLatex.contains(QStringLiteral("\\boxed")) ||
+                                  cleanLatex.contains(QStringLiteral("\\fbox")) ||
+                                  cleanLatex.contains(QStringLiteral("\\vphantom")) ||
+                                  cleanLatex.contains(QStringLiteral("\\unitlength"));
+        if (!cleanLatex.isEmpty() && !isGarbageBox) {
             RecognizedMath rm;
             rm.latex = cleanLatex;
             rm.bounds = box;

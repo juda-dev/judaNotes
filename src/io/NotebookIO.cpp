@@ -512,7 +512,7 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
                              Qt::TextWordWrap, t.text);
         }
         for (const auto& m : pg.maths) {
-            MathLayout::render(painter, m);
+            MathLayout::render(painter, m, false);
         }
     }
     painter.end();

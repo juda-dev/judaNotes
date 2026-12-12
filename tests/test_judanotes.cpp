@@ -570,6 +570,177 @@ static void testMathLayoutAndOnnxRecognizer() {
     QFile::remove(pdfPath);
 }
 
+void testSurgicalMathEraserAndSlotFill() {
+    // 1) AST surgical erase on integral limits, exponents, and fractions + slot replacement & cleanup.
+    MathItem mi;
+    mi.id = nextItemId();
+    mi.pos = QPointF(80.0, 120.0);
+    mi.latex = QStringLiteral("\\int_{0}^{1} x^{2} dx");
+    mi.fontFamily = QStringLiteral("Caveat");
+    mi.fontSize = 22.0;
+
+    const auto t0 = MathLayout::hitTargets(mi);
+    REQUIRE(!t0.isEmpty());
+    QPointF upperLimCenter;
+    bool foundOne = false;
+    for (const auto& t : t0) {
+        if (!t.isSlot && !t.isMainOperator &&
+            mi.latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("1")) {
+            upperLimCenter = t.rect.center();
+            foundOne = true;
+            break;
+        }
+    }
+    REQUIRE(foundOne);
+
+    bool rem = false;
+    REQUIRE(MathLayout::eraseAt(mi, upperLimCenter, 9.0, true, rem));
+    REQUIRE(!rem);
+    REQUIRE(mi.latex == QStringLiteral("\\int_{0}^{\\slot} x^{2} dx"));
+
+    // Simulate drag continuation over the newly created slot: allowDeleteSlot=false protects \slot.
+    REQUIRE(!MathLayout::eraseAt(mi, upperLimCenter, 9.0, false, rem));
+    REQUIRE(!rem);
+    REQUIRE(mi.latex == QStringLiteral("\\int_{0}^{\\slot} x^{2} dx"));
+
+    // Verify slot rect exists in hitTargets and can be filled in place.
+    const auto t1 = MathLayout::hitTargets(mi);
+    QRectF slotRect;
+    bool foundSlot = false;
+    for (const auto& t : t1) {
+        if (t.isSlot) {
+            slotRect = t.rect;
+            foundSlot = true;
+            break;
+        }
+    }
+    REQUIRE(foundSlot);
+    REQUIRE(MathLayout::fillSlotNear(mi, slotRect.adjusted(-4, -4, 4, 4), QStringLiteral("5")));
+    REQUIRE(mi.latex == QStringLiteral("\\int_{0}^{5} x^{2} dx"));
+
+    // Second-tap (allowDeleteSlot=true) removes \slot and its ^{...} wrapper cleanly.
+    REQUIRE(MathLayout::eraseAt(mi, upperLimCenter, 9.0, true, rem));
+    REQUIRE(mi.latex == QStringLiteral("\\int_{0}^{\\slot} x^{2} dx"));
+    const auto t2 = MathLayout::hitTargets(mi);
+    QPointF slotCenter;
+    for (const auto& t : t2) {
+        if (t.isSlot) {
+            slotCenter = t.rect.center();
+            break;
+        }
+    }
+    REQUIRE(MathLayout::eraseAt(mi, slotCenter, 9.0, true, rem));
+    REQUIRE(!rem);
+    REQUIRE(mi.latex == QStringLiteral("\\int_{0} x^{2} dx"));
+
+    // Unbraced exponent surgical erase -> multi-char fill preserves braces cleanly (x^{15}).
+    MathItem expItem;
+    expItem.id = nextItemId();
+    expItem.pos = QPointF(100.0, 200.0);
+    expItem.latex = QStringLiteral("x^2 + y");
+    expItem.fontFamily = QStringLiteral("Caveat");
+    expItem.fontSize = 20.0;
+    const auto expTargets = MathLayout::hitTargets(expItem);
+    QPointF exp2Center;
+    for (const auto& t : expTargets) {
+        if (expItem.latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("2")) {
+            exp2Center = t.rect.center();
+            break;
+        }
+    }
+    REQUIRE(MathLayout::eraseAt(expItem, exp2Center, 8.0, true, rem));
+    REQUIRE(expItem.latex == QStringLiteral("x^{\\slot} + y"));
+    QRectF expSlotRect;
+    for (const auto& t : MathLayout::hitTargets(expItem)) {
+        if (t.isSlot) {
+            expSlotRect = t.rect;
+            break;
+        }
+    }
+    REQUIRE(MathLayout::fillSlotNear(expItem, expSlotRect, QStringLiteral("15")));
+    REQUIRE(expItem.latex == QStringLiteral("x^{15} + y"));
+
+    // 2) CanvasWidget integration: eraseAtPoint + Undo/Redo + isolated handwritten '5' slot replacement.
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    Notebook nb;
+    nb.title = QStringLiteral("MatesQuirurgico");
+    Page pg;
+    MathItem eq;
+    eq.id = nextItemId();
+    eq.pos = QPointF(140.0, 160.0);
+    eq.latex = QStringLiteral("\\int_{0}^{1} x^{2} dx");
+    eq.fontFamily = QStringLiteral("Caveat");
+    eq.fontSize = 24.0;
+    pg.maths.push_back(eq);
+    nb.pages.push_back(pg);
+
+    QPointF eqOneCenter;
+    for (const auto& t : MathLayout::hitTargets(eq)) {
+        if (eq.latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("1")) {
+            eqOneCenter = t.rect.center();
+            break;
+        }
+    }
+    REQUIRE(!eqOneCenter.isNull());
+
+    CanvasWidget canvas;
+    canvas.setMathRecognizer(&mathRec);
+    canvas.setTextFontFamily(QStringLiteral("Caveat"));
+    canvas.setNotebook(&nb);
+    canvas.eraseAtPoint(0, eqOneCenter, true);
+
+    REQUIRE(nb.pages[0].maths.size() == 1);
+    REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("\\int_{0}^{\\slot} x^{2} dx"));
+
+    canvas.undoStack()->undo();
+    REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("\\int_{0}^{1} x^{2} dx"));
+    canvas.undoStack()->redo();
+    REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("\\int_{0}^{\\slot} x^{2} dx"));
+
+    // Find slot box and hand-draw a clear digit '5' directly over it.
+    QRectF eqSlotRect;
+    for (const auto& t : MathLayout::hitTargets(nb.pages[0].maths[0])) {
+        if (t.isSlot) {
+            eqSlotRect = t.rect;
+            break;
+        }
+    }
+    REQUIRE(!eqSlotRect.isNull());
+
+    const double sx = eqSlotRect.left();
+    const double sy = eqSlotRect.top();
+    const double sw = std::max(14.0, eqSlotRect.width() + 6.0);
+    const double sh = std::max(20.0, eqSlotRect.height() + 8.0);
+    auto addS = [&](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        s.color = QColor(18, 22, 32);
+        s.baseWidth = 1.6;
+        for (auto pt : pts) s.points.push_back({pt.x(), pt.y(), 0.6f});
+        nb.pages[0].strokes.push_back(std::move(s));
+    };
+    addS({{sx + sw * 0.85, sy}, {sx + sw * 0.15, sy}});
+    addS({{sx + sw * 0.15, sy}, {sx + sw * 0.15, sy + sh * 0.45},
+          {sx + sw * 0.75, sy + sh * 0.48}, {sx + sw * 0.90, sy + sh * 0.72},
+          {sx + sw * 0.68, sy + sh * 0.95}, {sx + sw * 0.12, sy + sh * 0.90}});
+
+    // Verify isolated '5' recognition directly first, then through CanvasWidget slot fill.
+    const auto singleRes = mathRec.recognizeStrokes(nb.pages[0].strokes);
+    REQUIRE(singleRes.size() == 1);
+    REQUIRE(singleRes[0].latex == QStringLiteral("5"));
+
+    canvas.convertHandwritingToMath();
+    REQUIRE(nb.pages[0].strokes.isEmpty());
+    REQUIRE(nb.pages[0].maths.size() == 1);
+    REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("\\int_{0}^{5} x^{2} dx"));
+
+    std::cout << "[PASS] testSurgicalMathEraserAndSlotFill\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -581,5 +752,6 @@ int main(int argc, char* argv[]) {
     testCanvasIntegrationDualPenImageAndRecolor();
     testSurgicalEraserWordJoinAndAutoFit();
     testMathLayoutAndOnnxRecognizer();
+    testSurgicalMathEraserAndSlotFill();
     return 0;
 }

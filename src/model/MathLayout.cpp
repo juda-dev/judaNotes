@@ -210,6 +210,7 @@ struct Node {
     enum class Kind {
         Row,
         Text,
+        Slot,
         Fraction,
         Sqrt,
         Script,
@@ -231,6 +232,14 @@ struct Node {
     NodePtr b;  // den / sqrt index / sub
     NodePtr c;  // sup
     QVector<QVector<NodePtr>> grid;
+
+    // Source span [srcStart, srcEnd) inside normalized LaTeX string.
+    int srcStart = 0;
+    int srcEnd = 0;
+    int subWrapStart = -1;
+    int subWrapEnd = -1;
+    int supWrapStart = -1;
+    int supWrapEnd = -1;
 
     // Measured geometry in page coords relative to node origin (left, baseline).
     double width = 0.0;
@@ -318,13 +327,21 @@ private:
     NodePtr parseRequiredArg() {
         skipWs();
         if (m_pos >= m_src.size()) {
-            return std::make_shared<Node>();
+            auto empty = std::make_shared<Node>();
+            empty->srcStart = m_pos;
+            empty->srcEnd = m_pos;
+            return empty;
         }
         if (m_src.at(m_pos) == QLatin1Char('{')) {
+            const int openPos = m_pos;
             ++m_pos;
             NodePtr inner = parseUntil({QStringLiteral("}")});
             if (m_pos < m_src.size() && m_src.at(m_pos) == QLatin1Char('}')) {
                 ++m_pos;
+            }
+            if (inner->kind == Node::Kind::Row && inner->children.isEmpty()) {
+                inner->srcStart = openPos;
+                inner->srcEnd = m_pos;
             }
             return inner;
         }
@@ -347,6 +364,7 @@ private:
     NodePtr parseMatrix(const QString& env) {
         auto mat = std::make_shared<Node>();
         mat->kind = Node::Kind::Matrix;
+        const int matStart = m_pos;
         if (env == QStringLiteral("pmatrix")) {
             mat->leftDelim = QStringLiteral("(");
             mat->rightDelim = QStringLiteral(")");
@@ -393,6 +411,8 @@ private:
         if (!currentRow.isEmpty()) {
             mat->grid.push_back(currentRow);
         }
+        mat->srcStart = matStart;
+        mat->srcEnd = m_pos;
         return mat;
     }
 
@@ -401,6 +421,7 @@ private:
         if (m_pos >= m_src.size()) {
             return nullptr;
         }
+        const int atomStart = m_pos;
         const QChar ch = m_src.at(m_pos);
 
         if (ch == QLatin1Char('{')) {
@@ -409,6 +430,10 @@ private:
             if (m_pos < m_src.size() && m_src.at(m_pos) == QLatin1Char('}')) {
                 ++m_pos;
             }
+            if (inner->kind == Node::Kind::Row && inner->children.isEmpty()) {
+                inner->srcStart = atomStart;
+                inner->srcEnd = m_pos;
+            }
             return inner;
         }
 
@@ -416,11 +441,21 @@ private:
             ++m_pos;
             const QString cmd = readCommandName();
 
+            if (cmd == QStringLiteral("slot")) {
+                auto sl = std::make_shared<Node>();
+                sl->kind = Node::Kind::Slot;
+                sl->srcStart = atomStart;
+                sl->srcEnd = m_pos;
+                return sl;
+            }
+
             if (cmd == QStringLiteral("frac") || cmd == QStringLiteral("dfrac") || cmd == QStringLiteral("tfrac")) {
                 auto fn = std::make_shared<Node>();
                 fn->kind = Node::Kind::Fraction;
                 fn->a = parseRequiredArg();
                 fn->b = parseRequiredArg();
+                fn->srcStart = atomStart;
+                fn->srcEnd = m_pos;
                 return fn;
             }
             if (cmd == QStringLiteral("sqrt")) {
@@ -428,12 +463,16 @@ private:
                 sq->kind = Node::Kind::Sqrt;
                 sq->b = parseOptionalBracketArg();
                 sq->a = parseRequiredArg();
+                sq->srcStart = atomStart;
+                sq->srcEnd = m_pos;
                 return sq;
             }
             if (isBigOperator(cmd)) {
                 auto bo = std::make_shared<Node>();
                 bo->kind = Node::Kind::BigOp;
                 bo->op = cmd;
+                bo->srcStart = atomStart;
+                bo->srcEnd = m_pos;
                 return bo;
             }
             if (cmd == QStringLiteral("vec") || cmd == QStringLiteral("hat") || cmd == QStringLiteral("widehat") ||
@@ -444,6 +483,8 @@ private:
                 ac->kind = Node::Kind::Accent;
                 ac->op = cmd;
                 ac->a = parseRequiredArg();
+                ac->srcStart = atomStart;
+                ac->srcEnd = m_pos;
                 return ac;
             }
             if (cmd == QStringLiteral("left")) {
@@ -459,11 +500,16 @@ private:
                 del->leftDelim = ld;
                 del->rightDelim = rd;
                 del->a = inner;
+                del->srcStart = atomStart;
+                del->srcEnd = m_pos;
                 return del;
             }
             if (cmd == QStringLiteral("begin")) {
                 const QString env = readRawGroup().trimmed();
-                return parseMatrix(env);
+                NodePtr mat = parseMatrix(env);
+                mat->srcStart = atomStart;
+                mat->srcEnd = m_pos;
+                return mat;
             }
             if (cmd == QStringLiteral("mathbb")) {
                 const QString raw = readRawGroup().trimmed();
@@ -479,6 +525,8 @@ private:
                 auto tn = std::make_shared<Node>();
                 tn->kind = Node::Kind::Text;
                 tn->text = mapped;
+                tn->srcStart = atomStart;
+                tn->srcEnd = m_pos;
                 return tn;
             }
             if (cmd == QStringLiteral("text") || cmd == QStringLiteral("textrm") ||
@@ -494,6 +542,8 @@ private:
                 auto sp = std::make_shared<Node>();
                 sp->kind = Node::Kind::Text;
                 sp->text = (cmd == QStringLiteral("quad") || cmd == QStringLiteral("qquad")) ? QStringLiteral("  ") : QString();
+                sp->srcStart = atomStart;
+                sp->srcEnd = m_pos;
                 return sp;
             }
             if (isNamedFunction(cmd)) {
@@ -501,6 +551,8 @@ private:
                 tn->kind = Node::Kind::Text;
                 tn->text = cmd;
                 tn->spacedOperator = true;
+                tn->srcStart = atomStart;
+                tn->srcEnd = m_pos;
                 return tn;
             }
             const auto& symTbl = symbolTable();
@@ -518,6 +570,8 @@ private:
                 QStringLiteral("iff"), QStringLiteral("mapsto"),
             };
             tn->spacedOperator = spacedSym.contains(cmd);
+            tn->srcStart = atomStart;
+            tn->srcEnd = m_pos;
             return tn;
         }
 
@@ -529,32 +583,44 @@ private:
             tn->text = QString(ch);
             tn->spacedOperator = true;
             ++m_pos;
+            tn->srcStart = atomStart;
+            tn->srcEnd = m_pos;
             return tn;
         }
-        // Group consecutive digits or letters only if not followed immediately by ^ or _ on single char?
-        // Actually reading one character keeps x^2 vs xy^2 exact!
         tn->text = m_src.mid(m_pos++, 1);
+        tn->srcStart = atomStart;
+        tn->srcEnd = m_pos;
         return tn;
     }
 
     NodePtr parseScriptAtom() {
+        skipWs();
+        const int wholeStart = m_pos;
         NodePtr base = parseAtom();
         if (!base) {
             return nullptr;
         }
         NodePtr sub;
         NodePtr sup;
+        int subWStart = -1;
+        int subWEnd = -1;
+        int supWStart = -1;
+        int supWEnd = -1;
         while (true) {
             skipWs();
             if (m_pos >= m_src.size()) {
                 break;
             }
             if (m_src.at(m_pos) == QLatin1Char('_')) {
+                subWStart = m_pos;
                 ++m_pos;
                 sub = parseRequiredArg();
+                subWEnd = m_pos;
             } else if (m_src.at(m_pos) == QLatin1Char('^')) {
+                supWStart = m_pos;
                 ++m_pos;
                 sup = parseRequiredArg();
+                supWEnd = m_pos;
             } else {
                 break;
             }
@@ -563,6 +629,12 @@ private:
             if (base->kind == Node::Kind::BigOp) {
                 base->b = sub;
                 base->c = sup;
+                base->subWrapStart = subWStart;
+                base->subWrapEnd = subWEnd;
+                base->supWrapStart = supWStart;
+                base->supWrapEnd = supWEnd;
+                base->srcStart = wholeStart;
+                base->srcEnd = m_pos;
                 return base;
             }
             auto sc = std::make_shared<Node>();
@@ -570,6 +642,12 @@ private:
             sc->a = base;
             sc->b = sub;
             sc->c = sup;
+            sc->subWrapStart = subWStart;
+            sc->subWrapEnd = subWEnd;
+            sc->supWrapStart = supWStart;
+            sc->supWrapEnd = supWEnd;
+            sc->srcStart = wholeStart;
+            sc->srcEnd = m_pos;
             return sc;
         }
         return base;
@@ -587,6 +665,7 @@ private:
     NodePtr parseUntil(const QStringList& stops) {
         auto row = std::make_shared<Node>();
         row->kind = Node::Kind::Row;
+        const int rowStart = m_pos;
         while (m_pos < m_src.size()) {
             skipWs();
             if (m_pos >= m_src.size() || atStopToken(stops)) {
@@ -605,6 +684,8 @@ private:
             }
             row->children.push_back(child);
         }
+        row->srcStart = row->children.isEmpty() ? rowStart : row->children.first()->srcStart;
+        row->srcEnd = row->children.isEmpty() ? m_pos : row->children.last()->srcEnd;
         if (row->children.size() == 1) {
             return row->children.first();
         }
@@ -624,6 +705,13 @@ void measureNode(const NodePtr& node, const QString& family, double ptSize) {
     node->mathAxis = xH * 0.48;
 
     switch (node->kind) {
+        case Node::Kind::Slot: {
+            node->width = std::max(8.5, ptSize * 0.68);
+            node->ascent = std::max(8.5, fm.capHeight() * 1.05);
+            node->descent = std::max(1.5, ptSize * 0.14);
+            return;
+        }
+
         case Node::Kind::Text: {
             if (node->text.isEmpty()) {
                 node->width = 0.0;
@@ -917,7 +1005,7 @@ void drawIntegralGlyph(QPainter& p, double cx, double topY, double botY, double 
     p.restore();
 }
 
-void drawNode(QPainter& p, const NodePtr& node, const QString& family, double ptSize, double leftX, double baselineY) {
+void drawNode(QPainter& p, const NodePtr& node, const QString& family, double ptSize, double leftX, double baselineY, bool showSlots) {
     if (!node) {
         return;
     }
@@ -932,6 +1020,27 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             return;
         }
 
+        case Node::Kind::Slot: {
+            if (showSlots) {
+                p.save();
+                QColor c = p.pen().color();
+                QColor fill = c;
+                fill.setAlpha(20);
+                QColor stroke = c;
+                stroke.setAlpha(165);
+                QPen boxPen(stroke, std::max(0.85, ptSize * 0.065), Qt::DashLine, Qt::RoundCap, Qt::RoundJoin);
+                p.setPen(boxPen);
+                p.setBrush(fill);
+                const QRectF box(leftX + 1.0,
+                                 baselineY - node->ascent + 1.0,
+                                 std::max(6.0, node->width - 2.0),
+                                 std::max(6.0, node->ascent + node->descent * 0.4 - 2.0));
+                p.drawRoundedRect(box, 2.2, 2.2);
+                p.restore();
+            }
+            return;
+        }
+
         case Node::Kind::Row: {
             double x = leftX;
             for (int i = 0; i < node->children.size(); ++i) {
@@ -939,7 +1048,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 if (i > 0 && (ch->spacedOperator || node->children[i - 1]->spacedOperator)) {
                     x += ptSize * 0.12;
                 }
-                drawNode(p, ch, family, ptSize, x, baselineY);
+                drawNode(p, ch, family, ptSize, x, baselineY, showSlots);
                 x += ch->width;
             }
             return;
@@ -955,7 +1064,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             const double numX = leftX + 0.5 * (node->width - node->a->width);
             const double denX = leftX + 0.5 * (node->width - node->b->width);
 
-            drawNode(p, node->a, family, childPt, numX, numBaseY);
+            drawNode(p, node->a, family, childPt, numX, numBaseY, showSlots);
             p.save();
             QPen barPen = p.pen();
             barPen.setWidthF(std::max(0.9, penW));
@@ -963,7 +1072,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             p.setPen(barPen);
             p.drawLine(QPointF(leftX + ptSize * 0.08, barY), QPointF(leftX + node->width - ptSize * 0.08, barY));
             p.restore();
-            drawNode(p, node->b, family, childPt, denX, denBaseY);
+            drawNode(p, node->b, family, childPt, denX, denBaseY, showSlots);
             return;
         }
 
@@ -974,7 +1083,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             if (node->b) {
                 hookW = std::max(hookW, node->b->width + ptSize * 0.35);
                 const double idxPt = std::max(5.5, ptSize * 0.55);
-                drawNode(p, node->b, family, idxPt, leftX + 1.0, baselineY - node->mathAxis * 1.15);
+                drawNode(p, node->b, family, idxPt, leftX + 1.0, baselineY - node->mathAxis * 1.15, showSlots);
             }
             const double radStartX = leftX + hookW - ptSize * 0.12;
             p.save();
@@ -990,20 +1099,20 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             path.lineTo(leftX + node->width - 1.0, topY + 1.0);
             p.drawPath(path);
             p.restore();
-            drawNode(p, node->a, family, ptSize, radStartX + ptSize * 0.12, baselineY);
+            drawNode(p, node->a, family, ptSize, radStartX + ptSize * 0.12, baselineY, showSlots);
             return;
         }
 
         case Node::Kind::Script: {
-            drawNode(p, node->a, family, ptSize, leftX, baselineY);
+            drawNode(p, node->a, family, ptSize, leftX, baselineY, showSlots);
             const double scrPt = std::max(5.5, ptSize * 0.64);
             const double scrX = leftX + node->a->width + 1.0;
             if (node->b) {
-                drawNode(p, node->b, family, scrPt, scrX, baselineY + ptSize * 0.24);
+                drawNode(p, node->b, family, scrPt, scrX, baselineY + ptSize * 0.24, showSlots);
             }
             if (node->c) {
                 const double lift = std::max(node->a->ascent * 0.55, ptSize * 0.42);
-                drawNode(p, node->c, family, scrPt, scrX, baselineY - lift);
+                drawNode(p, node->c, family, scrPt, scrX, baselineY - lift, showSlots);
             }
             return;
         }
@@ -1025,10 +1134,10 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 }
                 const double symRight = leftX + ptSize * (0.58 + (intCount - 1) * 0.38);
                 if (node->c) {
-                    drawNode(p, node->c, family, limPt, symRight + 1.5, topY + node->c->ascent * 0.55);
+                    drawNode(p, node->c, family, limPt, symRight + 1.5, topY + node->c->ascent * 0.55, showSlots);
                 }
                 if (node->b) {
-                    drawNode(p, node->b, family, limPt, symRight - 1.5, botY + node->b->ascent * 0.45);
+                    drawNode(p, node->b, family, limPt, symRight - 1.5, botY + node->b->ascent * 0.45, showSlots);
                 }
             } else if (isLimText) {
                 const double txtW = measureMixedTextWidth(QStringLiteral("lim"), family, ptSize);
@@ -1037,7 +1146,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 if (node->b) {
                     const double limX = leftX + 0.5 * (node->width - node->b->width);
                     const double limBase = baselineY + ptSize * 0.25 + node->b->ascent;
-                    drawNode(p, node->b, family, limPt, limX, limBase);
+                    drawNode(p, node->b, family, limPt, limX, limBase, showSlots);
                 }
             } else {
                 // \sum, \prod, \bigcup, \bigcap
@@ -1074,10 +1183,10 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 }
                 p.restore();
                 if (node->c) {
-                    drawNode(p, node->c, family, limPt, cx - node->c->width * 0.5, topY - node->c->descent - 2.0);
+                    drawNode(p, node->c, family, limPt, cx - node->c->width * 0.5, topY - node->c->descent - 2.0, showSlots);
                 }
                 if (node->b) {
-                    drawNode(p, node->b, family, limPt, cx - node->b->width * 0.5, botY + node->b->ascent + 2.0);
+                    drawNode(p, node->b, family, limPt, cx - node->b->width * 0.5, botY + node->b->ascent + 2.0, showSlots);
                 }
             }
             return;
@@ -1085,7 +1194,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
 
         case Node::Kind::Accent: {
             const double bodyX = leftX + 0.5 * (node->width - node->a->width);
-            drawNode(p, node->a, family, ptSize, bodyX, baselineY);
+            drawNode(p, node->a, family, ptSize, bodyX, baselineY, showSlots);
             const double yAcc = baselineY - node->a->ascent * 0.86 - std::max(2.0, ptSize * 0.10);
             const double x0 = leftX + 1.0;
             const double x1 = leftX + node->width - 1.0;
@@ -1134,7 +1243,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 drawDelimiter(p, node->leftDelim, curX, topY, botY, ptSize);
                 curX += delimW;
             }
-            drawNode(p, node->a, family, ptSize, curX, baselineY);
+            drawNode(p, node->a, family, ptSize, curX, baselineY, showSlots);
             curX += node->a->width;
             if (node->rightDelim != QStringLiteral(".")) {
                 drawDelimiter(p, node->rightDelim, curX, topY, botY, ptSize);
@@ -1175,7 +1284,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 double cellX = curX;
                 for (int c = 0; c < node->grid[r].size(); ++c) {
                     const auto& cell = node->grid[r][c];
-                    drawNode(p, cell, family, cellPt, cellX + 0.5 * (colW[c] - cell->width), rBaseY);
+                    drawNode(p, cell, family, cellPt, cellX + 0.5 * (colW[c] - cell->width), rBaseY, showSlots);
                     cellX += colW[c] + colGap;
                 }
                 curY += rowAsc[r] + rowDesc[r] + rowGap;
@@ -1186,6 +1295,339 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             return;
         }
     }
+}
+
+void collectTargets(const NodePtr& node,
+                    double leftX,
+                    double baselineY,
+                    double ptSize,
+                    QVector<MathSlotTarget>& out,
+                    int wrapStart = -1,
+                    int wrapEnd = -1) {
+    if (!node) {
+        return;
+    }
+
+    switch (node->kind) {
+        case Node::Kind::Text: {
+            if (!node->text.isEmpty() && node->srcEnd > node->srcStart) {
+                MathSlotTarget t;
+                t.rect = QRectF(leftX, baselineY - node->ascent,
+                                std::max(6.0, node->width),
+                                std::max(8.0, node->ascent + node->descent));
+                t.srcStart = node->srcStart;
+                t.srcEnd = node->srcEnd;
+                t.isSlot = false;
+                t.removeWrapperStart = wrapStart;
+                t.removeWrapperEnd = wrapEnd;
+                out.push_back(t);
+            }
+            return;
+        }
+
+        case Node::Kind::Slot: {
+            if (node->srcEnd > node->srcStart) {
+                MathSlotTarget t;
+                t.rect = QRectF(leftX, baselineY - node->ascent,
+                                std::max(8.5, node->width),
+                                std::max(8.5, node->ascent + node->descent));
+                t.srcStart = node->srcStart;
+                t.srcEnd = node->srcEnd;
+                t.isSlot = true;
+                t.removeWrapperStart = wrapStart;
+                t.removeWrapperEnd = wrapEnd;
+                out.push_back(t);
+            }
+            return;
+        }
+
+        case Node::Kind::Row: {
+            double x = leftX;
+            const bool forwardWrap = (node->children.size() == 1);
+            for (int i = 0; i < node->children.size(); ++i) {
+                const auto& ch = node->children[i];
+                if (i > 0 && (ch->spacedOperator || node->children[i - 1]->spacedOperator)) {
+                    x += ptSize * 0.12;
+                }
+                collectTargets(ch, x, baselineY, ptSize, out,
+                               forwardWrap ? wrapStart : -1,
+                               forwardWrap ? wrapEnd : -1);
+                x += ch->width;
+            }
+            return;
+        }
+
+        case Node::Kind::Fraction: {
+            const double childPt = std::max(6.5, ptSize * 0.78);
+            const double barY = baselineY - node->mathAxis;
+            const double gap = std::max(2.2, ptSize * 0.14);
+            const double numBaseY = barY - gap - node->a->descent;
+            const double denBaseY = barY + gap + node->b->ascent;
+            const double numX = leftX + 0.5 * (node->width - node->a->width);
+            const double denX = leftX + 0.5 * (node->width - node->b->width);
+            collectTargets(node->a, numX, numBaseY, childPt, out);
+            collectTargets(node->b, denX, denBaseY, childPt, out);
+            if (node->srcEnd > node->srcStart) {
+                MathSlotTarget bar;
+                bar.rect = QRectF(leftX + ptSize * 0.08, barY - 2.0,
+                                  std::max(8.0, node->width - ptSize * 0.16), 4.0);
+                bar.srcStart = node->srcStart;
+                bar.srcEnd = node->srcEnd;
+                bar.isMainOperator = true;
+                out.push_back(bar);
+            }
+            return;
+        }
+
+        case Node::Kind::Sqrt: {
+            double hookW = std::max(8.0, ptSize * 0.62);
+            if (node->b) {
+                hookW = std::max(hookW, node->b->width + ptSize * 0.35);
+                const double idxPt = std::max(5.5, ptSize * 0.55);
+                collectTargets(node->b, leftX + 1.0, baselineY - node->mathAxis * 1.15, idxPt, out);
+            }
+            const double radStartX = leftX + hookW - ptSize * 0.12;
+            collectTargets(node->a, radStartX + ptSize * 0.12, baselineY, ptSize, out);
+            if (node->srcEnd > node->srcStart) {
+                MathSlotTarget rad;
+                rad.rect = QRectF(leftX, baselineY - node->ascent,
+                                  std::max(6.0, hookW * 0.8),
+                                  std::max(10.0, node->ascent + node->descent));
+                rad.srcStart = node->srcStart;
+                rad.srcEnd = node->srcEnd;
+                rad.isMainOperator = true;
+                out.push_back(rad);
+            }
+            return;
+        }
+
+        case Node::Kind::Script: {
+            collectTargets(node->a, leftX, baselineY, ptSize, out);
+            const double scrPt = std::max(5.5, ptSize * 0.64);
+            const double scrX = leftX + node->a->width + 1.0;
+            if (node->b) {
+                collectTargets(node->b, scrX, baselineY + ptSize * 0.24, scrPt, out,
+                               node->subWrapStart, node->subWrapEnd);
+            }
+            if (node->c) {
+                const double lift = std::max(node->a->ascent * 0.55, ptSize * 0.42);
+                collectTargets(node->c, scrX, baselineY - lift, scrPt, out,
+                               node->supWrapStart, node->supWrapEnd);
+            }
+            return;
+        }
+
+        case Node::Kind::BigOp: {
+            const double limPt = std::max(5.5, ptSize * 0.62);
+            const bool isIntegral = node->op.endsWith(QStringLiteral("int"));
+            const bool isLimText = (node->op == QStringLiteral("lim"));
+            QRectF opRect;
+            if (isIntegral) {
+                const int intCount = (node->op == QStringLiteral("iiint")) ? 3 :
+                                     (node->op == QStringLiteral("iint")) ? 2 : 1;
+                const double topY = baselineY - ptSize * 1.02;
+                const double botY = baselineY + ptSize * 0.54;
+                const double symW = ptSize * (0.58 + (intCount - 1) * 0.38);
+                const double symRight = leftX + symW;
+                opRect = QRectF(leftX, topY, symW, botY - topY);
+                if (node->c) {
+                    collectTargets(node->c, symRight + 1.5, topY + node->c->ascent * 0.55, limPt, out,
+                                   node->supWrapStart, node->supWrapEnd);
+                }
+                if (node->b) {
+                    collectTargets(node->b, symRight - 1.5, botY + node->b->ascent * 0.45, limPt, out,
+                                   node->subWrapStart, node->subWrapEnd);
+                }
+            } else if (isLimText) {
+                opRect = QRectF(leftX, baselineY - node->ascent, node->width, node->ascent + ptSize * 0.2);
+                if (node->b) {
+                    const double limX = leftX + 0.5 * (node->width - node->b->width);
+                    const double limBase = baselineY + ptSize * 0.25 + node->b->ascent;
+                    collectTargets(node->b, limX, limBase, limPt, out,
+                                   node->subWrapStart, node->subWrapEnd);
+                }
+            } else {
+                const double cx = leftX + node->width * 0.5;
+                const double topY = baselineY - ptSize * 0.85;
+                const double botY = baselineY + ptSize * 0.32;
+                const double halfW = ptSize * 0.38;
+                opRect = QRectF(cx - halfW, topY, halfW * 2.0, botY - topY);
+                if (node->c) {
+                    collectTargets(node->c, cx - node->c->width * 0.5, topY - node->c->descent - 2.0, limPt, out,
+                                   node->supWrapStart, node->supWrapEnd);
+                }
+                if (node->b) {
+                    collectTargets(node->b, cx - node->b->width * 0.5, botY + node->b->ascent + 2.0, limPt, out,
+                                   node->subWrapStart, node->subWrapEnd);
+                }
+            }
+            if (node->srcEnd > node->srcStart && !opRect.isEmpty()) {
+                MathSlotTarget opTarget;
+                opTarget.rect = opRect;
+                opTarget.srcStart = node->srcStart;
+                opTarget.srcEnd = node->srcEnd;
+                opTarget.isMainOperator = true;
+                out.push_back(opTarget);
+            }
+            return;
+        }
+
+        case Node::Kind::Accent: {
+            const double bodyX = leftX + 0.5 * (node->width - node->a->width);
+            collectTargets(node->a, bodyX, baselineY, ptSize, out);
+            return;
+        }
+
+        case Node::Kind::Delimited: {
+            const double delimW = std::max(4.5, ptSize * 0.32);
+            double curX = leftX;
+            if (node->leftDelim != QStringLiteral(".")) {
+                curX += delimW;
+            }
+            collectTargets(node->a, curX, baselineY, ptSize, out);
+            return;
+        }
+
+        case Node::Kind::Matrix: {
+            const double cellPt = std::max(6.5, ptSize * 0.86);
+            int maxCols = 0;
+            for (const auto& row : node->grid) {
+                maxCols = std::max(maxCols, static_cast<int>(row.size()));
+            }
+            QVector<double> colW(maxCols, 0.0);
+            QVector<double> rowAsc(node->grid.size(), cellPt * 0.7);
+            QVector<double> rowDesc(node->grid.size(), cellPt * 0.3);
+            for (int r = 0; r < node->grid.size(); ++r) {
+                for (int c = 0; c < node->grid[r].size(); ++c) {
+                    colW[c] = std::max(colW[c], node->grid[r][c]->width);
+                    rowAsc[r] = std::max(rowAsc[r], node->grid[r][c]->ascent);
+                    rowDesc[r] = std::max(rowDesc[r], node->grid[r][c]->descent);
+                }
+            }
+            const double colGap = ptSize * 0.55;
+            const double rowGap = ptSize * 0.30;
+            const double delimW = std::max(5.0, ptSize * 0.38);
+            const double topY = baselineY - node->ascent + 1.5;
+
+            double curX = leftX;
+            if (!node->leftDelim.isEmpty() && node->leftDelim != QStringLiteral(".")) {
+                curX += delimW;
+            }
+            double curY = topY + 2.0;
+            for (int r = 0; r < node->grid.size(); ++r) {
+                const double rBaseY = curY + rowAsc[r];
+                double cellX = curX;
+                for (int c = 0; c < node->grid[r].size(); ++c) {
+                    const auto& cell = node->grid[r][c];
+                    collectTargets(cell, cellX + 0.5 * (colW[c] - cell->width), rBaseY, cellPt, out);
+                    cellX += colW[c] + colGap;
+                }
+                curY += rowAsc[r] + rowDesc[r] + rowGap;
+            }
+            return;
+        }
+    }
+}
+
+bool rectHitsCircle(const QRectF& rect, QPointF center, double radius) {
+    const double cx = std::clamp(center.x(), rect.left(), rect.right());
+    const double cy = std::clamp(center.y(), rect.top(), rect.bottom());
+    const double dx = center.x() - cx;
+    const double dy = center.y() - cy;
+    return (dx * dx + dy * dy) <= (radius * radius + 1e-6);
+}
+
+bool readBalancedBraces(const QString& s, int pos, int& outEnd, QString& outInner) {
+    while (pos < s.size() && s.at(pos).isSpace()) {
+        ++pos;
+    }
+    if (pos >= s.size()) {
+        return false;
+    }
+    if (s.at(pos) != QLatin1Char('{')) {
+        outInner = s.mid(pos, 1);
+        outEnd = pos + 1;
+        return true;
+    }
+    int depth = 1;
+    int startInner = pos + 1;
+    int i = startInner;
+    while (i < s.size() && depth > 0) {
+        if (s.at(i) == QLatin1Char('{')) ++depth;
+        else if (s.at(i) == QLatin1Char('}')) --depth;
+        if (depth > 0) ++i;
+    }
+    outInner = s.mid(startInner, i - startInner);
+    outEnd = (i < s.size() && s.at(i) == QLatin1Char('}')) ? (i + 1) : i;
+    return true;
+}
+
+void unwrapEmptyFractions(QString& s) {
+    for (int pass = 0; pass < 6; ++pass) {
+        bool changed = false;
+        static const QRegularExpression reFrac(QStringLiteral("\\\\(?:dfrac|tfrac|frac)(?![a-zA-Z])"));
+        auto it = reFrac.globalMatch(s);
+        if (!it.hasNext()) {
+            break;
+        }
+        QRegularExpressionMatch m = it.next();
+        const int cmdStart = m.capturedStart();
+        int end1 = m.capturedEnd();
+        QString arg1;
+        if (!readBalancedBraces(s, end1, end1, arg1)) {
+            break;
+        }
+        int end2 = end1;
+        QString arg2;
+        if (!readBalancedBraces(s, end2, end2, arg2)) {
+            break;
+        }
+        const bool e1 = arg1.trimmed().isEmpty();
+        const bool e2 = arg2.trimmed().isEmpty();
+        if (e1 && e2) {
+            s.remove(cmdStart, end2 - cmdStart);
+            changed = true;
+        } else if (e1) {
+            s.replace(cmdStart, end2 - cmdStart, arg2.trimmed());
+            changed = true;
+        } else if (e2) {
+            s.replace(cmdStart, end2 - cmdStart, arg1.trimmed());
+            changed = true;
+        }
+        if (!changed) {
+            break;
+        }
+    }
+}
+
+QString cleanPostEraseLatex(QString s) {
+    while (true) {
+        QString next = s;
+        next.replace(QRegularExpression(QStringLiteral("\\\\slot\\s+\\\\slot(?![a-zA-Z])|\\\\slot\\\\slot(?![a-zA-Z])")),
+                     QStringLiteral("\\slot"));
+        if (next == s) {
+            break;
+        }
+        s = next;
+    }
+    s.replace(QRegularExpression(QStringLiteral("[_^]\\{\\s*\\}")), QString());
+    s.replace(QRegularExpression(QStringLiteral("\\\\sqrt(?:\\[[^\\]]*\\])?\\{\\s*\\}")), QString());
+    s.replace(QRegularExpression(QStringLiteral("\\\\(?:vec|hat|widehat|bar|overline|underline|tilde|widetilde|dot|ddot)\\{\\s*\\}")),
+              QString());
+    unwrapEmptyFractions(s);
+    s.replace(QRegularExpression(QStringLiteral("[_^](?=\\s*(?:$|\\}))")), QString());
+    return MathLayout::normalizeLatex(s);
+}
+
+void measureAndCollectTargets(const MathItem& item, const QString& norm, QVector<MathSlotTarget>& out) {
+    out.clear();
+    if (norm.isEmpty()) {
+        return;
+    }
+    Parser parser(norm);
+    const NodePtr root = parser.parseDocument();
+    measureNode(root, item.fontFamily, item.fontSize);
+    collectTargets(root, item.pos.x(), item.pos.y() + root->ascent, item.fontSize, out);
 }
 
 }  // namespace
@@ -1261,7 +1703,7 @@ QRectF MathLayout::bounds(const MathItem& item) {
     return QRectF(item.pos.x(), item.pos.y(), std::max(12.0, root->width), std::max(12.0, root->ascent + root->descent));
 }
 
-void MathLayout::render(QPainter& p, const MathItem& item) {
+void MathLayout::render(QPainter& p, const MathItem& item, bool showSlots) {
     const QString norm = normalizeLatex(item.latex);
     if (norm.isEmpty()) {
         return;
@@ -1272,12 +1714,181 @@ void MathLayout::render(QPainter& p, const MathItem& item) {
 
     p.save();
     p.setPen(item.color);
-    drawNode(p, root, item.fontFamily, item.fontSize, item.pos.x(), item.pos.y() + root->ascent);
+    drawNode(p, root, item.fontFamily, item.fontSize, item.pos.x(), item.pos.y() + root->ascent, showSlots);
     p.restore();
+}
+
+QVector<MathSlotTarget> MathLayout::hitTargets(const MathItem& item) {
+    QVector<MathSlotTarget> targets;
+    const QString norm = normalizeLatex(item.latex);
+    measureAndCollectTargets(item, norm, targets);
+    return targets;
+}
+
+bool MathLayout::eraseAt(MathItem& item, QPointF pagePos, double radius, bool allowDeleteSlot, bool& removeItemOut) {
+    removeItemOut = false;
+    const QString norm = normalizeLatex(item.latex);
+    if (norm.isEmpty()) {
+        removeItemOut = true;
+        return true;
+    }
+
+    QVector<MathSlotTarget> targets;
+    measureAndCollectTargets(item, norm, targets);
+    if (targets.isEmpty()) {
+        if (rectHitsCircle(bounds(item), pagePos, radius)) {
+            item.latex.clear();
+            removeItemOut = true;
+            return true;
+        }
+        return false;
+    }
+
+    auto distSqToRect = [&](const QRectF& r) {
+        const double cx = std::clamp(pagePos.x(), r.left(), r.right());
+        const double cy = std::clamp(pagePos.y(), r.top(), r.bottom());
+        const double dx = pagePos.x() - cx;
+        const double dy = pagePos.y() - cy;
+        return dx * dx + dy * dy;
+    };
+
+    const MathSlotTarget* bestLeaf = nullptr;
+    double bestLeafDist = 1e18;
+    const MathSlotTarget* bestOp = nullptr;
+    double bestOpDist = 1e18;
+    const double rLeafSq = radius * radius;
+    const double opRadius = std::min(radius * 0.78, 6.5);
+    const double rOpSq = opRadius * opRadius;
+
+    for (const auto& t : targets) {
+        const double dSq = distSqToRect(t.rect);
+        if (!t.isMainOperator) {
+            if (dSq <= rLeafSq + 1e-6 && dSq < bestLeafDist) {
+                bestLeafDist = dSq;
+                bestLeaf = &t;
+            }
+        } else {
+            if ((t.rect.contains(pagePos) || dSq <= rOpSq + 1e-6) && dSq < bestOpDist) {
+                bestOpDist = dSq;
+                bestOp = &t;
+            }
+        }
+    }
+
+    QString updated = norm;
+    if (bestLeaf) {
+        if (bestLeaf->isSlot) {
+            if (!allowDeleteSlot) {
+                return false;
+            }
+            const int remStart = (bestLeaf->removeWrapperStart >= 0) ? bestLeaf->removeWrapperStart : bestLeaf->srcStart;
+            const int remEnd = (bestLeaf->removeWrapperEnd > remStart) ? bestLeaf->removeWrapperEnd : bestLeaf->srcEnd;
+            if (remEnd > remStart && remEnd <= updated.size()) {
+                updated.remove(remStart, remEnd - remStart);
+            } else {
+                return false;
+            }
+        } else if (bestLeaf->srcEnd > bestLeaf->srcStart && bestLeaf->srcEnd <= updated.size()) {
+            const bool needSpaceAfter =
+                (bestLeaf->srcEnd < updated.size() && updated.at(bestLeaf->srcEnd).isLetter());
+            int k = bestLeaf->srcStart - 1;
+            while (k >= 0 && updated.at(k).isSpace()) {
+                --k;
+            }
+            const bool bareScript =
+                (k >= 0 && (updated.at(k) == QLatin1Char('_') || updated.at(k) == QLatin1Char('^')));
+            QString rep = QStringLiteral("\\slot");
+            if (bareScript) {
+                rep = QStringLiteral("{\\slot}");
+            } else if (needSpaceAfter) {
+                rep = QStringLiteral("\\slot ");
+            }
+            updated.replace(bestLeaf->srcStart, bestLeaf->srcEnd - bestLeaf->srcStart, rep);
+        } else {
+            return false;
+        }
+    } else if (bestOp) {
+        if (bestOp->srcEnd > bestOp->srcStart && bestOp->srcEnd <= updated.size()) {
+            updated.remove(bestOp->srcStart, bestOp->srcEnd - bestOp->srcStart);
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
+    updated = cleanPostEraseLatex(updated);
+    if (updated.isEmpty()) {
+        item.latex.clear();
+        removeItemOut = true;
+        return true;
+    }
+    if (updated == norm) {
+        return false;
+    }
+    item.latex = updated;
+    return true;
+}
+
+bool MathLayout::fillSlotNear(MathItem& item, const QRectF& targetBounds, const QString& replacementLatex) {
+    QString rep = normalizeLatex(replacementLatex);
+    if (rep.isEmpty() || rep == QStringLiteral("\\slot")) {
+        return false;
+    }
+    const QString norm = normalizeLatex(item.latex);
+    if (norm.isEmpty()) {
+        return false;
+    }
+    QVector<MathSlotTarget> targets;
+    measureAndCollectTargets(item, norm, targets);
+
+    const MathSlotTarget* bestSlot = nullptr;
+    double bestScore = 1e18;
+    const QPointF tc = targetBounds.center();
+    for (const auto& t : targets) {
+        if (!t.isSlot) {
+            continue;
+        }
+        if (!t.rect.adjusted(-28.0, -28.0, 28.0, 28.0).intersects(targetBounds)) {
+            continue;
+        }
+        const QPointF sc = t.rect.center();
+        double score = std::hypot(sc.x() - tc.x(), sc.y() - tc.y());
+        if (t.rect.intersects(targetBounds)) {
+            score -= 8.0;
+        }
+        if (score < bestScore) {
+            bestScore = score;
+            bestSlot = &t;
+        }
+    }
+    if (!bestSlot || bestSlot->srcEnd <= bestSlot->srcStart || bestSlot->srcEnd > norm.size()) {
+        return false;
+    }
+
+    int k = bestSlot->srcStart - 1;
+    while (k >= 0 && norm.at(k).isSpace()) {
+        --k;
+    }
+    const bool bareScript = (k >= 0 && (norm.at(k) == QLatin1Char('_') || norm.at(k) == QLatin1Char('^')));
+    if (bareScript && (rep.size() > 1 || rep.startsWith(QLatin1Char('\\')))) {
+        rep = QStringLiteral("{") + rep + QStringLiteral("}");
+    }
+    static const QRegularExpression reEndsWithCmd(QStringLiteral("\\\\[a-zA-Z]+$"));
+    if (reEndsWithCmd.match(rep).hasMatch() && bestSlot->srcEnd < norm.size() &&
+        norm.at(bestSlot->srcEnd).isLetter()) {
+        rep += QLatin1Char(' ');
+    }
+
+    QString updated = norm;
+    updated.replace(bestSlot->srcStart, bestSlot->srcEnd - bestSlot->srcStart, rep);
+    item.latex = normalizeLatex(updated);
+    return true;
 }
 
 QString MathLayout::toSearchableText(const QString& latex) {
     QString s = normalizeLatex(latex);
+    s.replace(QStringLiteral("\\slot"), QString());
     s.remove(QLatin1Char('{'));
     s.remove(QLatin1Char('}'));
     s.remove(QLatin1Char('\\'));

@@ -144,15 +144,16 @@ private:
     void movePointer(const QPointF& pagePos, float pressure);
     void endPointer();
 
-    bool eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages);
+    bool eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages, bool allowDeleteSlot = true);
     void editOrCreateText(int pageIdx, const QPointF& pagePos);
-    void editMathItem(int pageIdx, int mathIdx);
+    void editMathItem(int pageIdx, int mathIdx, const QPointF& pagePos = QPointF());
     void pushPageSnapshot(int pageIdx, const QString& label, const Page& beforeState);
     void updateHoverCursor(const QPointF& widgetPos, bool isEraser);
 
     QRectF selectionBounds(int pageIdx) const;
     void commitPendingWriting();
     void commitPendingMath();
+    bool tryFillMathSlot(Page& pg, const QRectF& targetBounds, const QString& replacementLatex, double expandMargin = 26.0);
     int applyRecognizedLinesToPage(int pageIdx, const QVector<RecognizedLine>& lines, const QSet<uint64_t>* limitToIds);
     int applyRecognizedMathsToPage(int pageIdx, const QVector<RecognizedMath>& maths, const QSet<uint64_t>* limitToIds);
 

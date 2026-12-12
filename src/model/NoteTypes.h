@@ -1,0 +1,125 @@
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QPointF>
+#include <QRectF>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <algorithm>
+#include <cstdint>
+
+namespace judanotes {
+
+// US Letter in PostScript points (1 pt = 1/72 inch): 8.5 x 11 inches = 612 x 792 pt.
+inline constexpr double kLetterWidthPt = 612.0;
+inline constexpr double kLetterHeightPt = 792.0;
+// 18 pt = 0.25 inch (~6.35 mm), crisp standard grid unit.
+inline constexpr double kDefaultGridPt = 18.0;
+
+enum class ToolKind {
+    WritingPen = 0,   // Pen that automatically converts handwriting to aligned text
+    FreePen,          // Freehand calligraphic drawing pen (never converts to text)
+    WordHighlighter,  // Click/swipe straight highlighter for words and titles
+    Highlighter,      // Freehand transparent highlighter
+    Eraser,
+    Lasso,
+    Hand,
+    Text,
+    Line,
+    Arrow,
+    DoubleArrow,
+    Rect,
+    Ellipse,
+    IsoPatch,
+    GridPatch
+};
+
+enum class BackgroundKind {
+    Blank = 0,
+    Grid,
+    Ruled,
+    Isometric
+};
+
+struct StrokePoint {
+    double x = 0.0;
+    double y = 0.0;
+    float pressure = 0.5f;
+};
+
+struct Stroke {
+    uint64_t id = 0;
+    QVector<StrokePoint> points;
+    QColor color = QColor(18, 22, 32);
+    double baseWidth = 1.65;
+    bool isHighlighter = false;
+    bool isHighlightRect = false;
+    bool isFillWhite = false;
+    bool isDashed = false;
+    bool isShape = false;
+    int layer = 1;  // 0 = background patches (isometric/grid), 1 = ink & drawings
+
+    QRectF boundingBox() const {
+        if (points.isEmpty()) {
+            return {};
+        }
+        double minX = points.first().x;
+        double maxX = minX;
+        double minY = points.first().y;
+        double maxY = minY;
+        for (const auto& pt : points) {
+            minX = std::min(minX, pt.x);
+            maxX = std::max(maxX, pt.x);
+            minY = std::min(minY, pt.y);
+            maxY = std::max(maxY, pt.y);
+        }
+        const double pad = isHighlightRect ? 1.0 : std::max(2.0, baseWidth * 1.5);
+        return QRectF(minX - pad, minY - pad, (maxX - minX) + 2.0 * pad, (maxY - minY) + 2.0 * pad);
+    }
+};
+
+struct TextItem {
+    uint64_t id = 0;
+    QPointF pos;
+    QString text;
+    QColor color = QColor(18, 22, 32);
+    double fontSize = 14.0;  // In US Letter page points (72 DPI)
+    QString fontFamily = QStringLiteral("Caveat");
+};
+
+struct ImageItem {
+    uint64_t id = 0;
+    QRectF rect;  // Position and size in US Letter page coordinates
+    QImage image;
+    double opacity = 1.0;
+};
+
+struct Page {
+    BackgroundKind background = BackgroundKind::Blank;
+    double width = kLetterWidthPt;
+    double height = kLetterHeightPt;
+    double gridSize = kDefaultGridPt;
+    QVector<ImageItem> images;
+    QVector<Stroke> strokes;
+    QVector<TextItem> texts;
+    bool bookmarked = false;
+    QString bookmarkTitle;
+    QStringList tags;
+    QString pdfSourcePath;
+    int pdfPageIndex = -1;
+    QImage pdfFallbackImage;
+};
+
+struct Notebook {
+    QString title = QStringLiteral("Cuaderno sin título");
+    QVector<Page> pages;
+};
+
+inline uint64_t nextItemId() {
+    static uint64_t counter = 1;
+    return counter++;
+}
+
+}  // namespace judanotes

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=JuDa Notes
+GenericName=Cuaderno de notas manuscritas
+Comment=Cuadernos editables (.jdnote) con doble pluma, reconocimiento español offline, imágenes, PDFs y planos 2D/3D
+Exec=judanotes %f
+Icon=judanotes
+MimeType=application/x-judanotes;
+Terminal=false
+Type=Application
+Categories=Office;Education;Utility;Qt;
+StartupNotify=true

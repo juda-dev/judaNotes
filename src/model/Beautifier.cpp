@@ -2,6 +2,7 @@
 
 #include <QFont>
 #include <QGlyphRun>
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QPainterPath>
@@ -9,6 +10,7 @@
 #include <QTextLayout>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 
 namespace judanotes {
@@ -661,10 +663,21 @@ Stroke Beautifier::makeHighlightRect(QRectF rect, QColor color) {
 }
 
 QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
-    QPainterPath contour;
     if (wh.text.isEmpty()) {
-        return contour;
+        return {};
     }
+    const QString key = wh.text + QLatin1Char('|') + wh.fontFamily + QLatin1Char('|') +
+                        QString::number(qRound(wh.fontSize * 100.0));
+    static std::mutex cacheMu;
+    static QHash<QString, QPainterPath> contourCache;
+    {
+        std::lock_guard<std::mutex> lock(cacheMu);
+        auto it = contourCache.constFind(key);
+        if (it != contourCache.constEnd()) {
+            return it.value().translated(wh.pos);
+        }
+    }
+
     static const QImage dpi72Ref = []() {
         QImage img(1, 1, QImage::Format_RGB32);
         img.setDotsPerMeterX(2835);
@@ -672,7 +685,7 @@ QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
         return img;
     }();
     QFont f(wh.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : wh.fontFamily);
-    f.setPointSizeF(std::max(6.0, wh.fontSize));
+    f.setPointSizeF(std::max(4.5, wh.fontSize));
     f.setWeight(QFont::Light);
 
     QTextLayout layout(wh.text, f, &dpi72Ref);
@@ -684,6 +697,7 @@ QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
     }
     layout.endLayout();
 
+    QPainterPath relContour;
     const QList<QGlyphRun> runs = layout.glyphRuns();
     for (const QGlyphRun& run : runs) {
         const QRawFont rawFont = run.rawFont();
@@ -692,11 +706,19 @@ QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
         const int count = std::min(glyphs.size(), positions.size());
         for (int i = 0; i < count; ++i) {
             QPainterPath gp = rawFont.pathForGlyph(glyphs[i]);
-            gp.translate(wh.pos + positions[i]);
-            contour.addPath(gp);
+            gp.translate(positions[i]);
+            relContour.addPath(gp);
         }
     }
-    return contour;
+
+    {
+        std::lock_guard<std::mutex> lock(cacheMu);
+        if (contourCache.size() > 512) {
+            contourCache.clear();
+        }
+        contourCache.insert(key, relContour);
+    }
+    return relContour.translated(wh.pos);
 }
 
 QRectF Beautifier::wordHighlightBounds(const WordHighlight& wh) {

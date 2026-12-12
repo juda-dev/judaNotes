@@ -8,8 +8,10 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPdfWriter>
@@ -749,6 +751,132 @@ void testSurgicalMathEraserAndSlotFill() {
     std::cout << "[PASS] testSurgicalMathEraserAndSlotFill\n";
 }
 
+static void testProportionalFontSizingAndFastLasso() {
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+
+    // 1) Small vs Large handwritten "HOLA" must scale proportionally 1:1 in Coming Soon.
+    auto makeHola = [&](double topY, double h, Page& pg) {
+        auto addS = [&](std::initializer_list<QPointF> pts) {
+            Stroke s;
+            s.id = nextItemId();
+            for (auto pt : pts) s.points.push_back({pt.x(), pt.y(), 0.55f});
+            pg.strokes.push_back(std::move(s));
+        };
+        const double w = std::max(5.0, h * 0.55);
+        addS({{80, topY}, {80, topY + h}});
+        addS({{80 + w, topY}, {80 + w, topY + h}});
+        addS({{80, topY + h * 0.5}, {80 + w, topY + h * 0.5}});
+        const double x2 = 80 + w + h * 0.35;
+        addS({{x2 + w * 0.25, topY}, {x2 + w * 0.8, topY}, {x2 + w, topY + h * 0.5},
+              {x2 + w * 0.8, topY + h}, {x2 + w * 0.2, topY + h}, {x2, topY + h * 0.5},
+              {x2 + w * 0.25, topY}});
+        const double x3 = x2 + w + h * 0.35;
+        addS({{x3, topY}, {x3, topY + h}, {x3 + w * 0.8, topY + h}});
+        const double x4 = x3 + w + h * 0.30;
+        addS({{x4, topY + h}, {x4 + w * 0.5, topY}, {x4 + w, topY + h}});
+        addS({{x4 + w * 0.18, topY + h * 0.64}, {x4 + w * 0.82, topY + h * 0.64}});
+    };
+
+    Notebook nb;
+    Page pg;
+    makeHola(80.0, 7.5, pg);    // Small ~7.5 pt handwriting
+    makeHola(220.0, 22.0, pg);  // Large ~22 pt handwriting
+    nb.pages.push_back(pg);
+
+    CanvasWidget canvas;
+    canvas.setRecognizer(&rec);
+    canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    canvas.setNotebook(&nb);
+    canvas.convertHandwritingToText();
+
+    REQUIRE(nb.pages[0].texts.size() == 2);
+    const TextItem* smallItem = (nb.pages[0].texts[0].pos.y() < nb.pages[0].texts[1].pos.y())
+                                    ? &nb.pages[0].texts[0]
+                                    : &nb.pages[0].texts[1];
+    const TextItem* largeItem = (smallItem == &nb.pages[0].texts[0])
+                                    ? &nb.pages[0].texts[1]
+                                    : &nb.pages[0].texts[0];
+    REQUIRE(smallItem->fontSize < 11.5);
+    REQUIRE(largeItem->fontSize > smallItem->fontSize * 2.1);
+
+    // 2) Fast Lasso selection + 40-step drag on a dense page (300 strokes + texts + maths + highlights).
+    Notebook denseNb;
+    Page densePg;
+    for (int i = 0; i < 300; ++i) {
+        Stroke s;
+        s.id = nextItemId();
+        const double y = 40.0 + (i % 60) * 10.0;
+        const double x = 40.0 + (i / 60) * 95.0;
+        for (int k = 0; k < 20; ++k) {
+            s.points.push_back({x + k * 3.5, y + ((k & 1) ? 2.0 : -2.0), 0.55f});
+        }
+        densePg.strokes.push_back(std::move(s));
+    }
+    for (int i = 0; i < 6; ++i) {
+        MathItem mi;
+        mi.id = nextItemId();
+        mi.pos = QPointF(160.0, 60.0 + i * 50.0);
+        mi.latex = QStringLiteral("\\int_{0}^{\\infty} e^{-x^{2}} dx");
+        mi.fontFamily = QStringLiteral("Coming Soon");
+        densePg.maths.push_back(mi);
+    }
+    densePg.wordHighlights.push_back({nextItemId(), QPointF(160, 40), QStringLiteral("Notas"), QStringLiteral("Coming Soon"), 12.0});
+    denseNb.pages.push_back(densePg);
+
+    CanvasWidget perfCanvas;
+    perfCanvas.setNotebook(&denseNb);
+    perfCanvas.setZoom(1.0);
+    perfCanvas.resize(700, 900);
+    perfCanvas.show();
+    QApplication::processEvents();
+    perfCanvas.grab();  // Populate initial page cache.
+
+    perfCanvas.setTool(ToolKind::Lasso);
+    QElapsedTimer timer;
+    timer.start();
+
+    auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+        // Compute widget coordinates by asking page offset from current widget size/layout:
+        const QPointF wPos(std::max(10.0, (perfCanvas.width() - 612.0) * 0.5) + pagePt.x(),
+                           28.0 + pagePt.y());
+        QMouseEvent ev(t, wPos, wPos, btn, btns, Qt::NoModifier);
+        QApplication::sendEvent(&perfCanvas, &ev);
+    };
+
+    // Draw a lasso rectangle enclosing the first column of strokes (~x in [30..130], y in [30..150]).
+    sendMouse(QEvent::MouseButtonPress, QPointF(30, 30), Qt::LeftButton, Qt::LeftButton);
+    for (int step = 1; step <= 10; ++step) {
+        sendMouse(QEvent::MouseMove, QPointF(30 + step * 10.0, 30), Qt::NoButton, Qt::LeftButton);
+    }
+    for (int step = 1; step <= 12; ++step) {
+        sendMouse(QEvent::MouseMove, QPointF(130, 30 + step * 10.0), Qt::NoButton, Qt::LeftButton);
+    }
+    for (int step = 1; step <= 10; ++step) {
+        sendMouse(QEvent::MouseMove, QPointF(130 - step * 10.0, 150), Qt::NoButton, Qt::LeftButton);
+    }
+    sendMouse(QEvent::MouseButtonRelease, QPointF(30, 150), Qt::LeftButton, Qt::NoButton);
+
+    const double origY0 = denseNb.pages[0].strokes[0].points[0].y;
+    // Drag selection across 40 move events.
+    sendMouse(QEvent::MouseButtonPress, QPointF(70, 60), Qt::LeftButton, Qt::LeftButton);
+    for (int step = 1; step <= 40; ++step) {
+        sendMouse(QEvent::MouseMove, QPointF(70 + step * 1.5, 60 + step * 1.0), Qt::NoButton, Qt::LeftButton);
+    }
+    sendMouse(QEvent::MouseButtonRelease, QPointF(130, 100), Qt::LeftButton, Qt::NoButton);
+    perfCanvas.grab();  // Repaint once after drop.
+    const qint64 elapsedMs = timer.elapsed();
+
+    REQUIRE(std::abs((denseNb.pages[0].strokes[0].points[0].y - origY0) - 40.0) < 0.5);
+    REQUIRE(elapsedMs < 2000);
+    perfCanvas.undoStack()->undo();
+    REQUIRE(std::abs(denseNb.pages[0].strokes[0].points[0].y - origY0) < 0.5);
+
+    std::cout << "[PASS] testProportionalFontSizingAndFastLasso (smallFont=" << smallItem->fontSize
+              << ", largeFont=" << largeItem->fontSize << ", lasso+40drags=" << elapsedMs << "ms)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -761,5 +889,6 @@ int main(int argc, char* argv[]) {
     testSurgicalEraserWordJoinAndAutoFit();
     testMathLayoutAndOnnxRecognizer();
     testSurgicalMathEraserAndSlotFill();
+    testProportionalFontSizingAndFastLasso();
     return 0;
 }

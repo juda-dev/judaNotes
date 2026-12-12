@@ -132,6 +132,10 @@ private:
 
     void ensurePageCache(int pageIdx);
     void renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect);
+    void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected) const;
+    void prepareSelectionDragCache(int pageIdx);
+    QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
+    QRectF cachedSelectionBounds(int pageIdx) const;
     void renderStroke(QPainter& p, const Stroke& s) const;
     void renderTextItem(QPainter& p, const TextItem& t, double pageWidth) const;
     QRectF textItemBounds(const TextItem& t, double pageWidth) const;
@@ -203,8 +207,15 @@ private:
     QVector<QPointF> m_lassoPoly;
     bool m_draggingSelection = false;
     bool m_scalingSelection = false;
+    bool m_excludeSelectionFromCache = false;
     QPointF m_dragStartPage;
+    QPointF m_dragTotalDelta;
+    QPointF m_dragCacheOrigin;
+    QPixmap m_selectionDragCache;
     QRectF m_origSelBox;
+    QRectF m_lassoBoundsPage;
+    mutable QRectF m_cachedSelBox;
+    mutable bool m_selBoxDirty = true;
     Page m_beforeEditSnapshot;
 
     QVector<Stroke> m_clipboardStrokes;

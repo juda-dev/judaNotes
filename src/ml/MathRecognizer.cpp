@@ -134,8 +134,8 @@ double estimateMathFontSize(const QString& latex, const QRectF& box) {
                         latex.contains(QStringLiteral("\\begin{")) ||
                         latex.contains(QStringLiteral("\\int_")) ||
                         latex.contains(QStringLiteral("\\int^"));
-    const double divisor = tall2D ? 2.35 : 1.35;
-    return std::clamp(box.height() / divisor, 13.0, 32.0);
+    const double divisor = tall2D ? 2.50 : 1.40;
+    return std::clamp(box.height() / divisor, 6.5, 34.0);
 }
 
 }  // namespace

@@ -107,8 +107,8 @@ QVector<LineGroup> groupStrokesIntoLines(const QVector<Stroke>& input) {
         }
         g.medianBaseY = bottoms.isEmpty() ? g.bounds.bottom() : medianVal(bottoms);
         const double medH = heights.isEmpty() ? g.bounds.height() : medianVal(heights);
-        // Strip bounding-box stroke padding and calibrate to natural cap-height without oversizing.
-        g.estCapHeight = std::clamp(std::max(medH * 0.88, g.bounds.height() * 0.66), 8.5, 42.0);
+        // Preserve natural size for small handwriting (down to 4.5 pt) instead of inflating it.
+        g.estCapHeight = std::clamp(std::max(medH * 0.88, g.bounds.height() * 0.66), 4.5, 42.0);
     }
 
     return groups;

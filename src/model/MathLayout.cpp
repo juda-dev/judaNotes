@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <mutex>
 
 namespace judanotes {
 
@@ -1619,15 +1620,57 @@ QString cleanPostEraseLatex(QString s) {
     return MathLayout::normalizeLatex(s);
 }
 
-void measureAndCollectTargets(const MathItem& item, const QString& norm, QVector<MathSlotTarget>& out) {
-    out.clear();
-    if (norm.isEmpty()) {
-        return;
+struct CachedMeasuredMath {
+    QString norm;
+    NodePtr root;
+    QVector<MathSlotTarget> relTargets;
+    double width = 0.0;
+    double ascent = 0.0;
+    double descent = 0.0;
+};
+
+CachedMeasuredMath getCachedMathLayout(const MathItem& item) {
+    const QString key = item.latex + QLatin1Char('|') + item.fontFamily + QLatin1Char('|') +
+                        QString::number(qRound(item.fontSize * 100.0));
+    static std::mutex cacheMu;
+    static QHash<QString, CachedMeasuredMath> cache;
+    {
+        std::lock_guard<std::mutex> lock(cacheMu);
+        auto it = cache.constFind(key);
+        if (it != cache.constEnd()) {
+            return it.value();
+        }
     }
-    Parser parser(norm);
-    const NodePtr root = parser.parseDocument();
-    measureNode(root, item.fontFamily, item.fontSize);
-    collectTargets(root, item.pos.x(), item.pos.y() + root->ascent, item.fontSize, out);
+
+    CachedMeasuredMath entry;
+    entry.norm = MathLayout::normalizeLatex(item.latex);
+    if (!entry.norm.isEmpty()) {
+        Parser parser(entry.norm);
+        entry.root = parser.parseDocument();
+        measureNode(entry.root, item.fontFamily, item.fontSize);
+        entry.width = entry.root->width;
+        entry.ascent = entry.root->ascent;
+        entry.descent = entry.root->descent;
+        collectTargets(entry.root, 0.0, entry.ascent, item.fontSize, entry.relTargets);
+    }
+
+    std::lock_guard<std::mutex> lock(cacheMu);
+    if (cache.size() > 256) {
+        cache.clear();
+    }
+    cache.insert(key, entry);
+    return entry;
+}
+
+void measureAndCollectTargets(const MathItem& item, const QString& norm, QVector<MathSlotTarget>& out) {
+    Q_UNUSED(norm);
+    out.clear();
+    const auto& cached = getCachedMathLayout(item);
+    out.reserve(cached.relTargets.size());
+    for (auto t : cached.relTargets) {
+        t.rect.translate(item.pos);
+        out.push_back(std::move(t));
+    }
 }
 
 }  // namespace
@@ -1693,35 +1736,29 @@ QString MathLayout::normalizeLatex(const QString& rawLatex) {
 }
 
 QRectF MathLayout::bounds(const MathItem& item) {
-    const QString norm = normalizeLatex(item.latex);
-    if (norm.isEmpty()) {
+    const auto& cached = getCachedMathLayout(item);
+    if (cached.norm.isEmpty() || !cached.root) {
         return QRectF(item.pos.x(), item.pos.y(), 24.0, item.fontSize);
     }
-    Parser parser(norm);
-    const NodePtr root = parser.parseDocument();
-    measureNode(root, item.fontFamily, item.fontSize);
-    return QRectF(item.pos.x(), item.pos.y(), std::max(12.0, root->width), std::max(12.0, root->ascent + root->descent));
+    return QRectF(item.pos.x(), item.pos.y(), std::max(12.0, cached.width),
+                  std::max(12.0, cached.ascent + cached.descent));
 }
 
 void MathLayout::render(QPainter& p, const MathItem& item, bool showSlots) {
-    const QString norm = normalizeLatex(item.latex);
-    if (norm.isEmpty()) {
+    const auto& cached = getCachedMathLayout(item);
+    if (cached.norm.isEmpty() || !cached.root) {
         return;
     }
-    Parser parser(norm);
-    const NodePtr root = parser.parseDocument();
-    measureNode(root, item.fontFamily, item.fontSize);
 
     p.save();
     p.setPen(item.color);
-    drawNode(p, root, item.fontFamily, item.fontSize, item.pos.x(), item.pos.y() + root->ascent, showSlots);
+    drawNode(p, cached.root, item.fontFamily, item.fontSize, item.pos.x(), item.pos.y() + cached.ascent, showSlots);
     p.restore();
 }
 
 QVector<MathSlotTarget> MathLayout::hitTargets(const MathItem& item) {
     QVector<MathSlotTarget> targets;
-    const QString norm = normalizeLatex(item.latex);
-    measureAndCollectTargets(item, norm, targets);
+    measureAndCollectTargets(item, QString(), targets);
     return targets;
 }
 

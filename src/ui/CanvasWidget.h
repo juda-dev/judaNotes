@@ -13,6 +13,8 @@
 #include <QUndoStack>
 #include <QWidget>
 #include <atomic>
+
+class QTextEdit;
 #include <memory>
 
 namespace Poppler {
@@ -48,8 +50,14 @@ public:
     void setEraserRadius(double r);
     double eraserRadius() const { return m_eraserRadius; }
 
-    void setTextFontFamily(const QString& family) { m_textFontFamily = family; }
+    void setTextFontFamily(const QString& family);
     QString textFontFamily() const { return m_textFontFamily; }
+
+    void setPreferredFontSize(double ptSize);
+    double preferredFontSize() const { return m_preferredFontSize; }
+    void resizeSelectionFontSize(double ptSize);
+    void commitInlineTextEdit();
+    bool isInlineTextEditing() const { return m_inlineEditor != nullptr; }
 
     void setZoom(double z);
     double zoom() const { return m_zoom; }
@@ -115,6 +123,7 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     friend class PageSnapshotCommand;
@@ -152,6 +161,8 @@ private:
 
     bool eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages, bool allowDeleteSlot = true);
     void editOrCreateText(int pageIdx, const QPointF& pagePos);
+    void updateInlineEditorGeometry();
+    void refreshInlineEditorStyle();
     void editMathItem(int pageIdx, int mathIdx, const QPointF& pagePos = QPointF());
     void pushPageSnapshot(int pageIdx, const QString& label, const Page& beforeState);
     void updateHoverCursor(const QPointF& widgetPos, bool isEraser);
@@ -174,6 +185,7 @@ private:
     double m_strokeWidth = 1.55;
     double m_eraserRadius = 10.0;
     QString m_textFontFamily = QStringLiteral("Coming Soon");
+    double m_preferredFontSize = 15.0;  // <= 0 enables proportional auto-sizing; > 0 enforces chosen preset
     double m_zoom = 1.05;
     ZoomMode m_zoomMode = ZoomMode::FitPage;
     QSize m_lastViewportSize;
@@ -234,6 +246,14 @@ private:
     int m_mathConvertPage = -1;
     QVector<uint64_t> m_pendingMathIds;
     std::atomic<uint64_t> m_mathGeneration{0};
+
+    QTextEdit* m_inlineEditor = nullptr;
+    int m_inlineEditPage = -1;
+    uint64_t m_editingTextId = 0;
+    QPointF m_inlineEditPagePos;
+    double m_inlineEditFontSize = 15.0;
+    QString m_inlineEditFontFamily = QStringLiteral("Coming Soon");
+    QColor m_inlineEditColor = QColor(18, 22, 32);
 };
 
 }  // namespace judanotes

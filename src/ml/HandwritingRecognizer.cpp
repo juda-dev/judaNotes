@@ -119,9 +119,21 @@ QImage rasterizeLineForOcr(const QVector<Stroke>& strokes, const QRectF& bounds)
     constexpr int kInnerHeight = 36;
     constexpr int kPadX = 12;
 
+    double ptMinX = 1e18, ptMinY = 1e18, ptMaxX = -1e18, ptMaxY = -1e18;
+    for (const auto& s : strokes) {
+        for (const auto& pt : s.points) {
+            ptMinX = std::min(ptMinX, pt.x);
+            ptMinY = std::min(ptMinY, pt.y);
+            ptMaxX = std::max(ptMaxX, pt.x);
+            ptMaxY = std::max(ptMaxY, pt.y);
+        }
+    }
+    const double tightW = (ptMaxX >= ptMinX) ? (ptMaxX - ptMinX) : bounds.width();
+    const double tightH = (ptMaxY >= ptMinY) ? (ptMaxY - ptMinY) : bounds.height();
+    const bool tinySingleMark = (strokes.size() <= 2 && tightH <= 7.8 && tightW <= 7.8);
     const double srcW = std::max(8.0, bounds.width());
     const double srcH = std::max(8.0, bounds.height());
-    const double scale = kInnerHeight / srcH;
+    const double scale = tinySingleMark ? std::min(2.6, kInnerHeight / srcH) : (kInnerHeight / srcH);
     const int contentW = std::max(24, static_cast<int>(std::ceil(srcW * scale)));
     const int totalW = std::max(64, ((contentW + 2 * kPadX + 7) / 8) * 8);
 
@@ -130,7 +142,9 @@ QImage rasterizeLineForOcr(const QVector<Stroke>& strokes, const QRectF& bounds)
 
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const double offsetY = 0.5 * (kModelHeight - srcH * scale);
+    const double offsetY = tinySingleMark
+                               ? std::max(6.0, kModelHeight - 8.0 - srcH * scale)
+                               : 0.5 * (kModelHeight - srcH * scale);
     p.translate(kPadX - bounds.left() * scale, offsetY - bounds.top() * scale);
 
     const double penWidthPage = std::clamp(2.5 / scale, 1.0, 6.0);
@@ -299,7 +313,7 @@ QVector<RecognizedLine> HandwritingRecognizer::recognizeStrokes(const QVector<St
             continue;
         }
         RecognizedLine rl;
-        rl.text = text;
+        rl.text = Beautifier::normalizeHandwrittenCase(text);
         rl.bounds = g.bounds;
         rl.baselineY = g.medianBaseY;
         rl.estimatedCapHeight = g.estCapHeight;

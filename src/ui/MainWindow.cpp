@@ -349,6 +349,27 @@ void MainWindow::setupMenuAndToolbars() {
     });
     tbMain->addWidget(cmbFont);
 
+    tbMain->addWidget(new QLabel(QStringLiteral(" Tam: "), this));
+    auto* cmbFontSize = new QComboBox(this);
+    cmbFontSize->setToolTip(QStringLiteral("Tamaño para Pluma Escritura, Texto por teclado y selección actual"));
+    cmbFontSize->addItem(QStringLiteral("Mini (10 pt)"), 10.0);
+    cmbFontSize->addItem(QStringLiteral("Pequeño (12 pt)"), 12.0);
+    cmbFontSize->addItem(QStringLiteral("Normal (15 pt)"), 15.0);
+    cmbFontSize->addItem(QStringLiteral("Subtítulo (19 pt)"), 19.0);
+    cmbFontSize->addItem(QStringLiteral("Título (24 pt)"), 24.0);
+    cmbFontSize->addItem(QStringLiteral("Grande (30 pt)"), 30.0);
+    cmbFontSize->addItem(QStringLiteral("Auto (según trazo)"), 0.0);
+    cmbFontSize->setCurrentIndex(2);
+    m_canvas->setPreferredFontSize(15.0);
+    connect(cmbFontSize, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbFontSize](int idx) {
+        const double sz = cmbFontSize->itemData(idx).toDouble();
+        m_canvas->setPreferredFontSize(sz);
+        if (sz > 0.0) {
+            m_canvas->resizeSelectionFontSize(sz);
+        }
+    });
+    tbMain->addWidget(cmbFontSize);
+
     tbMain->addSeparator();
     auto* actAddPg = tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
     actAddPg->setToolTip(QStringLiteral("Añadir nueva hoja al final del cuaderno"));
@@ -509,13 +530,14 @@ void MainWindow::setupMenuAndToolbars() {
 
     const QList<QPair<QString, QColor>> palette = {
         {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
-        {QStringLiteral("Azul marino"), QColor(30, 58, 138)},
-        {QStringLiteral("Azul rey"), QColor(37, 99, 235)},
-        {QStringLiteral("Rojo"), QColor(220, 38, 38)},
-        {QStringLiteral("Verde"), QColor(22, 163, 74)},
-        {QStringLiteral("Morado"), QColor(126, 34, 206)},
-        {QStringLiteral("Naranja"), QColor(234, 88, 12)},
-        {QStringLiteral("Amarillo resaltador"), QColor(253, 224, 71)},
+        {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
+        {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
+        {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
+        {QStringLiteral("Verde resaltador"), QColor(118, 255, 74)},
+        {QStringLiteral("Rosa resaltador"), QColor(255, 110, 199)},
+        {QStringLiteral("Naranja resaltador"), QColor(255, 158, 44)},
+        {QStringLiteral("Celeste resaltador"), QColor(56, 232, 255)},
+        {QStringLiteral("Morado resaltador"), QColor(192, 132, 252)},
     };
     for (const auto& entry : palette) {
         auto* btnColor = new QToolButton(this);
@@ -847,6 +869,7 @@ void MainWindow::onOpenNotebookDialog() {
 }
 
 void MainWindow::onSaveNotebook() {
+    m_canvas->commitInlineTextEdit();
     if (m_currentFilePath.isEmpty()) {
         onSaveNotebookAs();
         return;
@@ -947,6 +970,7 @@ void MainWindow::onInsertPdfPages() {
 }
 
 void MainWindow::onExportPdf() {
+    m_canvas->commitInlineTextEdit();
     const QString base = QFileInfo(m_currentFilePath).completeBaseName();
     const QString outPdf = QFileDialog::getSaveFileName(this, QStringLiteral("Exportar a PDF"),
                                                         m_workspaceDir + QStringLiteral("/") + base + QStringLiteral(".pdf"),
@@ -963,6 +987,7 @@ void MainWindow::onExportPdf() {
 }
 
 void MainWindow::onAddPage() {
+    m_canvas->commitInlineTextEdit();
     Page pg;
     pg.background = BackgroundKind::Blank;
     if (!m_notebook.pages.isEmpty()) {
@@ -977,6 +1002,7 @@ void MainWindow::onAddPage() {
 }
 
 void MainWindow::onDeletePage() {
+    m_canvas->commitInlineTextEdit();
     if (m_notebook.pages.size() <= 1) {
         QMessageBox::information(this, QStringLiteral("Aviso"), QStringLiteral("El cuaderno debe tener al menos una hoja."));
         return;

@@ -16,6 +16,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabletEvent>
+#include <QTextDocument>
+#include <QTextEdit>
 #include <QTextLayout>
 #include <QTextOption>
 #include <QUndoCommand>
@@ -391,6 +393,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
 CanvasWidget::~CanvasWidget() = default;
 
 void CanvasWidget::setNotebook(Notebook* nb) {
+    commitInlineTextEdit();
     m_notebook = nb;
     m_undoStack.clear();
     m_selectedStrokeIds.clear();
@@ -415,6 +418,7 @@ void CanvasWidget::setNotebook(Notebook* nb) {
 }
 
 void CanvasWidget::setTool(ToolKind tool) {
+    commitInlineTextEdit();
     m_tool = tool;
     if (tool != ToolKind::Lasso &&
         (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty())) {
@@ -444,6 +448,59 @@ void CanvasWidget::setTool(ToolKind tool) {
 
 void CanvasWidget::setColor(const QColor& c) {
     m_color = c;
+    if (m_inlineEditor) {
+        m_inlineEditColor = c;
+        refreshInlineEditorStyle();
+        m_inlineEditor->setFocus();
+    }
+}
+
+void CanvasWidget::setTextFontFamily(const QString& family) {
+    m_textFontFamily = family;
+    if (m_inlineEditor) {
+        m_inlineEditFontFamily = family;
+        refreshInlineEditorStyle();
+        updateInlineEditorGeometry();
+        m_inlineEditor->setFocus();
+    }
+}
+
+void CanvasWidget::setPreferredFontSize(double ptSize) {
+    m_preferredFontSize = ptSize;
+    if (m_inlineEditor && ptSize > 0.0) {
+        m_inlineEditFontSize = ptSize;
+        refreshInlineEditorStyle();
+        updateInlineEditorGeometry();
+        m_inlineEditor->setFocus();
+    }
+}
+
+void CanvasWidget::resizeSelectionFontSize(double ptSize) {
+    if (!m_notebook || ptSize <= 0.0 || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size()) {
+        return;
+    }
+    if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+        return;
+    }
+    Page& pg = m_notebook->pages[m_selectionPage];
+    Page before = pg;
+    bool changed = false;
+    for (auto& t : pg.texts) {
+        if (m_selectedTextIds.contains(t.id) && std::abs(t.fontSize - ptSize) > 0.05) {
+            t.fontSize = std::clamp(ptSize, 6.0, 72.0);
+            changed = true;
+        }
+    }
+    for (auto& m : pg.maths) {
+        if (m_selectedMathIds.contains(m.id) && std::abs(m.fontSize - ptSize) > 0.05) {
+            m.fontSize = std::clamp(ptSize, 6.5, 64.0);
+            changed = true;
+        }
+    }
+    if (changed) {
+        m_selBoxDirty = true;
+        pushPageSnapshot(m_selectionPage, QStringLiteral("Cambiar tamaño de letra"), before);
+    }
 }
 
 void CanvasWidget::recolorSelection(const QColor& c) {
@@ -503,6 +560,10 @@ void CanvasWidget::setZoom(double z) {
     m_zoom = clamped;
     m_pageCache.clear();
     updateLayout();
+    if (m_inlineEditor) {
+        refreshInlineEditorStyle();
+        updateInlineEditorGeometry();
+    }
     update();
     emit zoomChanged(m_zoom);
 }
@@ -549,6 +610,10 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
         m_pageCache.clear();
     }
     updateLayout();
+    if (m_inlineEditor) {
+        refreshInlineEditorStyle();
+        updateInlineEditorGeometry();
+    }
     update();
     if (changed) {
         emit zoomChanged(m_zoom);
@@ -1113,6 +1178,9 @@ void CanvasWidget::renderPageItems(QPainter& p,
         return true;
     };
     auto wantText = [&](const TextItem& t) {
+        if (m_editingTextId != 0 && t.id == m_editingTextId) {
+            return false;
+        }
         if (onlySelected || excludeSelected) {
             const bool sel = m_selectedTextIds.contains(t.id);
             if (onlySelected ? !sel : sel) return false;
@@ -1691,6 +1759,9 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
 }
 
 void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float pressure, ToolKind effectiveTool) {
+    if (m_inlineEditor) {
+        commitInlineTextEdit();
+    }
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
@@ -2255,7 +2326,129 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     return changed;
 }
 
+bool CanvasWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (m_inlineEditor && watched == m_inlineEditor && event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        if (ke->key() == Qt::Key_Escape ||
+            ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) &&
+             (ke->modifiers() & Qt::ControlModifier))) {
+            commitInlineTextEdit();
+            setFocus();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void CanvasWidget::refreshInlineEditorStyle() {
+    if (!m_inlineEditor) {
+        return;
+    }
+    const double dpiY = std::max(72.0, static_cast<double>(logicalDpiY()));
+    const double screenPt = std::max(4.5, m_inlineEditFontSize * m_zoom * 72.0 / dpiY);
+    QFont f(m_inlineEditFontFamily.isEmpty() ? QStringLiteral("Coming Soon") : m_inlineEditFontFamily);
+    f.setPointSizeF(screenPt);
+    f.setWeight(QFont::Light);
+    m_inlineEditor->setFont(f);
+    m_inlineEditor->setStyleSheet(QStringLiteral(
+        "QTextEdit { background: rgba(255, 255, 255, 232); color: %1; "
+        "border: 1.5px dashed #3b82f6; border-radius: 3px; padding: 0px; }")
+        .arg(m_inlineEditColor.name()));
+}
+
+void CanvasWidget::updateInlineEditorGeometry() {
+    if (!m_inlineEditor || !m_notebook || m_inlineEditPage < 0 || m_inlineEditPage >= m_notebook->pages.size()) {
+        return;
+    }
+    const Page& pg = m_notebook->pages[m_inlineEditPage];
+    const double maxPageW = std::max(60.0, pg.width - m_inlineEditPagePos.x() - 16.0);
+    const int maxW = std::max(64, static_cast<int>(std::ceil(maxPageW * m_zoom)) + 6);
+    const int minW = std::min(maxW, std::max(64, static_cast<int>(std::ceil(m_inlineEditFontSize * 4.5 * m_zoom))));
+
+    QTextDocument* doc = m_inlineEditor->document();
+    doc->setTextWidth(-1);
+    const int idealW = static_cast<int>(std::ceil(doc->idealWidth())) + 22;
+    const int w = std::clamp(idealW, minW, maxW);
+    doc->setTextWidth(std::max(24, w - 4));
+    const int minH = static_cast<int>(std::ceil(m_inlineEditFontSize * 1.45 * m_zoom)) + 8;
+    const int h = std::max(minH, static_cast<int>(std::ceil(doc->size().height())) + 8);
+
+    const QPointF wPos = pageToWidget(m_inlineEditPage, m_inlineEditPagePos);
+    m_inlineEditor->setGeometry(static_cast<int>(std::round(wPos.x())) - 2,
+                                static_cast<int>(std::round(wPos.y())) - 2,
+                                w, h);
+}
+
+void CanvasWidget::commitInlineTextEdit() {
+    if (!m_inlineEditor) {
+        return;
+    }
+    QTextEdit* ed = m_inlineEditor;
+    m_inlineEditor = nullptr;
+    const QString txt = ed->toPlainText();
+    ed->setObjectName(QString());
+    ed->removeEventFilter(this);
+    ed->hide();
+    ed->deleteLater();
+
+    const int pgIdx = m_inlineEditPage;
+    const uint64_t editId = m_editingTextId;
+    m_inlineEditPage = -1;
+    m_editingTextId = 0;
+
+    if (!m_notebook || pgIdx < 0 || pgIdx >= m_notebook->pages.size()) {
+        return;
+    }
+    Page& pg = m_notebook->pages[pgIdx];
+
+    if (editId != 0) {
+        int foundIdx = -1;
+        for (int i = 0; i < pg.texts.size(); ++i) {
+            if (pg.texts[i].id == editId) {
+                foundIdx = i;
+                break;
+            }
+        }
+        if (foundIdx >= 0) {
+            const TextItem& cur = pg.texts[foundIdx];
+            const bool emptyTxt = txt.trimmed().isEmpty();
+            const bool modified = emptyTxt || txt != cur.text ||
+                                  m_inlineEditColor != cur.color ||
+                                  std::abs(m_inlineEditFontSize - cur.fontSize) > 0.05 ||
+                                  m_inlineEditFontFamily != cur.fontFamily;
+            if (modified) {
+                Page before = pg;
+                if (emptyTxt) {
+                    pg.texts.removeAt(foundIdx);
+                    pushPageSnapshot(pgIdx, QStringLiteral("Eliminar texto"), before);
+                } else {
+                    pg.texts[foundIdx].text = txt;
+                    pg.texts[foundIdx].color = m_inlineEditColor;
+                    pg.texts[foundIdx].fontSize = m_inlineEditFontSize;
+                    pg.texts[foundIdx].fontFamily = m_inlineEditFontFamily;
+                    pushPageSnapshot(pgIdx, QStringLiteral("Editar texto"), before);
+                }
+            } else {
+                invalidatePageCache(pgIdx);
+                update(pageRectWidget(pgIdx).toAlignedRect());
+            }
+        }
+    } else if (!txt.trimmed().isEmpty()) {
+        Page before = pg;
+        TextItem ti;
+        ti.id = nextItemId();
+        ti.pos = m_inlineEditPagePos;
+        ti.text = txt;
+        ti.color = m_inlineEditColor;
+        ti.fontSize = m_inlineEditFontSize;
+        ti.fontFamily = m_inlineEditFontFamily;
+        pg.texts.push_back(std::move(ti));
+        pushPageSnapshot(pgIdx, QStringLiteral("Texto"), before);
+    }
+}
+
 void CanvasWidget::editOrCreateText(int pageIdx, const QPointF& pagePos) {
+    commitInlineTextEdit();
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
@@ -2267,32 +2460,47 @@ void CanvasWidget::editOrCreateText(int pageIdx, const QPointF& pagePos) {
             break;
         }
     }
-    bool ok = false;
-    const QString initial = (existingIdx >= 0) ? pg.texts[existingIdx].text : QString();
-    const QString txt = QInputDialog::getMultiLineText(this, QStringLiteral("Texto en hoja"),
-                                                       QStringLiteral("Escribe o corrige tu texto:"), initial, &ok);
-    if (!ok) {
-        return;
-    }
-    Page before = pg;
+
+    m_inlineEditPage = pageIdx;
     if (existingIdx >= 0) {
-        if (txt.trimmed().isEmpty()) {
-            pg.texts.removeAt(existingIdx);
-        } else {
-            pg.texts[existingIdx].text = txt;
-            pg.texts[existingIdx].color = m_color;
-        }
-    } else if (!txt.trimmed().isEmpty()) {
-        TextItem ti;
-        ti.id = nextItemId();
-        ti.pos = m_snapToGrid ? Beautifier::snapPointToGrid(pagePos, pg.gridSize) : pagePos;
-        ti.text = txt;
-        ti.color = m_color;
-        ti.fontSize = 14.0;
-        ti.fontFamily = m_textFontFamily;
-        pg.texts.push_back(ti);
+        const TextItem& ti = pg.texts[existingIdx];
+        m_editingTextId = ti.id;
+        m_inlineEditPagePos = ti.pos;
+        m_inlineEditFontSize = ti.fontSize;
+        m_inlineEditFontFamily = ti.fontFamily;
+        m_inlineEditColor = ti.color;
+        patchPageCacheArea(pageIdx, textItemBounds(ti, pg.width).adjusted(-8.0, -8.0, 8.0, 8.0));
+        update(pageRectWidget(pageIdx).toAlignedRect());
+    } else {
+        m_editingTextId = 0;
+        QPointF pos = m_snapToGrid ? Beautifier::snapPointToGrid(pagePos, pg.gridSize) : pagePos;
+        pos.setX(std::clamp(pos.x(), 12.0, std::max(12.0, pg.width - 64.0)));
+        pos.setY(std::clamp(pos.y(), 12.0, std::max(12.0, pg.height - 28.0)));
+        m_inlineEditPagePos = pos;
+        m_inlineEditFontSize = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
+        m_inlineEditFontFamily = m_textFontFamily;
+        m_inlineEditColor = m_color;
     }
-    pushPageSnapshot(pageIdx, QStringLiteral("Texto"), before);
+
+    m_inlineEditor = new QTextEdit(this);
+    m_inlineEditor->setObjectName(QStringLiteral("inlineTextEditor"));
+    m_inlineEditor->setAcceptRichText(false);
+    m_inlineEditor->setFrameShape(QFrame::NoFrame);
+    m_inlineEditor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_inlineEditor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_inlineEditor->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    m_inlineEditor->document()->setDocumentMargin(0.0);
+    m_inlineEditor->setContentsMargins(0, 0, 0, 0);
+    if (existingIdx >= 0) {
+        m_inlineEditor->setPlainText(pg.texts[existingIdx].text);
+        m_inlineEditor->moveCursor(QTextCursor::End);
+    }
+    m_inlineEditor->installEventFilter(this);
+    connect(m_inlineEditor, &QTextEdit::textChanged, this, &CanvasWidget::updateInlineEditorGeometry);
+    refreshInlineEditorStyle();
+    updateInlineEditorGeometry();
+    m_inlineEditor->show();
+    m_inlineEditor->setFocus(Qt::MouseFocusReason);
 }
 
 void CanvasWidget::editMathItem(int pageIdx, int mathIdx, const QPointF& pagePos) {
@@ -2503,61 +2711,112 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
 
         // Remove Stroke::boundingBox() padding (2 * max(2.0, baseWidth * 1.5)) so small strokes keep true 1:1 height.
         const double bboxPad = std::max(2.0, inkWidth * 1.5);
-        const double drawnNetH = std::max(3.5, rl.bounds.height() - 2.0 * bboxPad);
-        double targetRatio = capRatio;
+        const double drawnNetH = std::max(1.5, rl.bounds.height() - 2.0 * bboxPad);
+        const double drawnNetW = std::max(1.5, rl.bounds.width() - 2.0 * bboxPad);
+
+        // Determine nearest horizontal line reference on the same band (for comma vs '1' & case checks).
+        int bandLineIdx = -1;
+        double bandRefFontSize = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
+        double bandBaseY = rl.baselineY;
+        double bestBandXDist = 1e9;
+        for (int i = 0; i < pg.texts.size(); ++i) {
+            const TextItem& ex = pg.texts[i];
+            const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
+            const double exBaseY = ex.pos.y() + exFm.ascent();
+            if (std::abs(exBaseY - rl.baselineY) > std::max(14.0, ex.fontSize * 0.95)) {
+                continue;
+            }
+            const QRectF exBox = textItemBounds(ex, pg.width);
+            const double xDist = std::max(0.0, std::max(rl.bounds.left() - exBox.right(), exBox.left() - rl.bounds.right()));
+            if (xDist < bestBandXDist && xDist <= 140.0) {
+                bestBandXDist = xDist;
+                bandLineIdx = i;
+                bandRefFontSize = ex.fontSize;
+                bandBaseY = exBaseY;
+            }
+        }
+
+        QString textToApply = Beautifier::normalizeHandwrittenCase(rl.text);
+        const QString trimmedToken = textToApply.trimmed();
+        const bool verticalBarAmbiguous =
+            (trimmedToken == QStringLiteral("1") || trimmedToken == QStringLiteral("l") ||
+             trimmedToken == QStringLiteral("I") || trimmedToken == QStringLiteral("|") ||
+             trimmedToken == QStringLiteral("'") || trimmedToken == QStringLiteral("’") ||
+             trimmedToken == QStringLiteral("`") || trimmedToken == QStringLiteral("/") ||
+             trimmedToken == QStringLiteral(")") || trimmedToken == QStringLiteral(";") ||
+             (trimmedToken == QStringLiteral(".") && drawnNetH >= 3.2));
+        if (verticalBarAmbiguous) {
+            const QFontMetricsF bandFm = metricsInPageCoords(m_textFontFamily, bandRefFontSize);
+            const bool isShortMark = (drawnNetH <= std::max(8.5, bandRefFontSize * 0.58)) &&
+                                     (drawnNetW <= std::max(8.5, bandRefFontSize * 0.65));
+            const bool isLowNearBaseline = (bandLineIdx < 0)
+                                               ? (drawnNetH <= 6.8 && drawnNetW <= 6.5)
+                                               : (rl.bounds.center().y() >= bandBaseY - bandFm.xHeight() * 0.55);
+            if (isShortMark && isLowNearBaseline) {
+                textToApply = (drawnNetH <= 2.4 && drawnNetW <= 2.4) ? QStringLiteral(".") : QStringLiteral(",");
+            }
+        }
+        const bool isClosePunct = (textToApply == QStringLiteral(",") || textToApply == QStringLiteral(".") ||
+                                   textToApply == QStringLiteral(";") || textToApply == QStringLiteral(":"));
+
+        double fontSize = m_preferredFontSize;
         QRectF tightRef;
-        bool hasAlphaNum = false;
-        for (QChar ch : rl.text) {
-            if (ch.isLetterOrNumber()) {
-                hasAlphaNum = true;
-                break;
+        if (fontSize <= 0.0) {
+            double targetRatio = capRatio;
+            bool hasAlphaNum = false;
+            for (QChar ch : textToApply) {
+                if (ch.isLetterOrNumber()) {
+                    hasAlphaNum = true;
+                    break;
+                }
             }
+            if (hasAlphaNum) {
+                tightRef = fmRef.tightBoundingRect(textToApply);
+                if (tightRef.height() > 10.0) {
+                    targetRatio = std::clamp(tightRef.height() / 100.0, 0.42, 1.15);
+                }
+            }
+            const double rawFontSize = std::clamp(drawnNetH / targetRatio, 4.8, 40.0);
+            // Stabilize size across consecutive lines: stay locked to nearby paragraph size if within +/-30%,
+            // otherwise snap to comfortable stepped tiers so minor hand jitter doesn't vary line sizes.
+            auto stabilizeNoteFontSize = [&](double rawSz) -> double {
+                int bestIdx = -1;
+                double bestVertDist = 1e9;
+                for (int i = 0; i < pg.texts.size(); ++i) {
+                    const TextItem& ex = pg.texts[i];
+                    const double approxW = std::max(24.0, ex.text.size() * ex.fontSize * 0.52);
+                    const double hGap = std::max(0.0, std::max(rl.bounds.left() - (ex.pos.x() + approxW),
+                                                               ex.pos.x() - rl.bounds.right()));
+                    if (hGap > 96.0) {
+                        continue;
+                    }
+                    const double vDist = std::abs(rl.bounds.center().y() - (ex.pos.y() + ex.fontSize * 0.65));
+                    const double maxVertRange = std::max(44.0, ex.fontSize * 3.8);
+                    if (vDist <= maxVertRange && vDist < bestVertDist) {
+                        bestVertDist = vDist;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx >= 0) {
+                    const double refSz = pg.texts[bestIdx].fontSize;
+                    if (std::abs(rawSz - refSz) / std::max(1.0, refSz) <= 0.30) {
+                        return refSz;
+                    }
+                }
+                static constexpr double kTiers[] = {7.0, 9.5, 12.5, 16.0, 21.0, 27.0, 33.0};
+                static constexpr double kCuts[] = {8.4, 11.4, 14.8, 18.8, 24.5, 30.5};
+                for (int t = 0; t < 6; ++t) {
+                    if (rawSz < kCuts[t]) {
+                        return kTiers[t];
+                    }
+                }
+                return kTiers[6];
+            };
+            fontSize = stabilizeNoteFontSize(rawFontSize);
         }
-        if (hasAlphaNum) {
-            tightRef = fmRef.tightBoundingRect(rl.text);
-            if (tightRef.height() > 10.0) {
-                targetRatio = std::clamp(tightRef.height() / 100.0, 0.42, 1.15);
-            }
-        }
-        const double rawFontSize = std::clamp(drawnNetH / targetRatio, 4.8, 40.0);
-        // Stabilize size across consecutive lines: stay locked to nearby paragraph size if within +/-30%,
-        // otherwise snap to comfortable stepped tiers so minor hand jitter doesn't vary line sizes.
-        auto stabilizeNoteFontSize = [&](double rawSz) -> double {
-            int bestIdx = -1;
-            double bestVertDist = 1e9;
-            for (int i = 0; i < pg.texts.size(); ++i) {
-                const TextItem& ex = pg.texts[i];
-                const double approxW = std::max(24.0, ex.text.size() * ex.fontSize * 0.52);
-                const double hGap = std::max(0.0, std::max(rl.bounds.left() - (ex.pos.x() + approxW),
-                                                           ex.pos.x() - rl.bounds.right()));
-                if (hGap > 96.0) {
-                    continue;
-                }
-                const double vDist = std::abs(rl.bounds.center().y() - (ex.pos.y() + ex.fontSize * 0.65));
-                const double maxVertRange = std::max(44.0, ex.fontSize * 3.8);
-                if (vDist <= maxVertRange && vDist < bestVertDist) {
-                    bestVertDist = vDist;
-                    bestIdx = i;
-                }
-            }
-            if (bestIdx >= 0) {
-                const double refSz = pg.texts[bestIdx].fontSize;
-                if (std::abs(rawSz - refSz) / std::max(1.0, refSz) <= 0.30) {
-                    return refSz;
-                }
-            }
-            static constexpr double kTiers[] = {7.0, 9.5, 12.5, 16.0, 21.0, 27.0, 33.0};
-            static constexpr double kCuts[] = {8.4, 11.4, 14.8, 18.8, 24.5, 30.5};
-            for (int t = 0; t < 6; ++t) {
-                if (rawSz < kCuts[t]) {
-                    return kTiers[t];
-                }
-            }
-            return kTiers[6];
-        };
-        double fontSize = stabilizeNoteFontSize(rawFontSize);
+
         double targetTopY = rl.baselineY - fontSize * ascentRatio;
-        if (!tightRef.isNull()) {
+        if (m_preferredFontSize <= 0.0 && !tightRef.isNull()) {
             const double centerOffsetRatio = (fmRef.ascent() + tightRef.center().y()) / 100.0;
             const double centeredTopY = rl.bounds.center().y() - fontSize * centerOffsetRatio;
             targetTopY = 0.55 * centeredTopY + 0.45 * targetTopY;
@@ -2581,9 +2840,16 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             const TextItem& ex = pg.texts[i];
             const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
             const double exBaseY = ex.pos.y() + exFm.ascent();
-            const double lineYTol = std::clamp(std::min(fontSize, ex.fontSize) * 0.30, 4.5, 8.5);
-            if (std::abs(exBaseY - rl.baselineY) > lineYTol) {
-                continue;
+            if (isClosePunct) {
+                const double descAllow = std::clamp(std::max(ex.fontSize, fontSize) * 0.68, 9.5, 14.5);
+                if (rl.baselineY < exBaseY - ex.fontSize * 0.35 || rl.baselineY > exBaseY + descAllow) {
+                    continue;
+                }
+            } else {
+                const double lineYTol = std::clamp(std::min(fontSize, ex.fontSize) * 0.36, 5.0, 10.5);
+                if (std::abs(exBaseY - rl.baselineY) > lineYTol) {
+                    continue;
+                }
             }
             const QRectF exBox = textItemBounds(ex, pg.width);
             if (std::abs(rx0 - exBox.right()) <= std::max(40.0, ex.fontSize * 3.5) ||
@@ -2620,21 +2886,70 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             }
         }
 
+        // Attach punctuation marks cleanly without spaces when written near a word end.
+        if (isClosePunct && leftSameWordIdx < 0 && nextWordMergeIdx >= 0) {
+            leftSameWordIdx = nextWordMergeIdx;
+            nextWordMergeIdx = -1;
+        }
+
+        auto isAllUpperWord = [](const QString& w) {
+            int uppers = 0;
+            for (QChar ch : w) {
+                if (ch.isLower()) return false;
+                if (ch.isUpper()) ++uppers;
+            }
+            return uppers >= 2;
+        };
+        auto isAmbiguousCaseLetter = [](QChar ch) {
+            const QChar u = ch.toUpper();
+            return u == QLatin1Char('C') || u == QLatin1Char('K') || u == QLatin1Char('O') ||
+                   u == QLatin1Char('P') || u == QLatin1Char('S') || u == QLatin1Char('U') ||
+                   u == QLatin1Char('V') || u == QLatin1Char('W') || u == QLatin1Char('X') ||
+                   u == QLatin1Char('Z');
+        };
+        auto lastWordIsAllUpper = [&](const QString& txt) {
+            const QString trimmed = txt.trimmed();
+            const int sp = trimmed.lastIndexOf(QLatin1Char(' '));
+            return isAllUpperWord((sp >= 0) ? trimmed.mid(sp + 1) : trimmed);
+        };
+
+        // Prevent spurious uppercase when replacing/inserting a single letter or mid-sentence ambiguous word.
+        if (leftSameWordIdx >= 0 && !isClosePunct && !lastWordIsAllUpper(pg.texts[leftSameWordIdx].text)) {
+            textToApply = textToApply.toLower();
+        } else if (insideIdx >= 0 && !isAllUpperWord(pg.texts[insideIdx].text)) {
+            textToApply = textToApply.toLower();
+        } else if (!textToApply.isEmpty() && textToApply.at(0).isUpper() && isAmbiguousCaseLetter(textToApply.at(0))) {
+            const int prevIdx = (nextWordMergeIdx >= 0) ? nextWordMergeIdx : sameLineIdx;
+            bool afterSentenceEnd = (prevIdx < 0);
+            if (prevIdx >= 0) {
+                const QString prevTrim = pg.texts[prevIdx].text.trimmed();
+                afterSentenceEnd = prevTrim.isEmpty() || prevTrim.endsWith(QLatin1Char('.')) ||
+                                   prevTrim.endsWith(QLatin1Char('?')) || prevTrim.endsWith(QLatin1Char('!'));
+            }
+            const bool isSingleAmbiguousLowerHeight =
+                (textToApply.size() == 1 && drawnNetH <= bandRefFontSize * 0.72);
+            const bool midSentenceSmallCap =
+                (prevIdx >= 0 && !afterSentenceEnd && drawnNetH <= bandRefFontSize * 0.78);
+            if (isSingleAmbiguousLowerHeight || midSentenceSmallCap) {
+                textToApply[0] = textToApply.at(0).toLower();
+            }
+        }
+
         if (leftSameWordIdx >= 0 && rightSameWordIdx >= 0 && leftSameWordIdx != rightSameWordIdx) {
-            // Stitch fragment bridging a missing middle letter between two parts ("H" + "o" + "la" -> "Hola").
+            // Stitch fragment bridging a missing middle letter between two parts ("Va" + "i" + "nereta" -> "Vainereta").
             TextItem& leftEx = pg.texts[leftSameWordIdx];
             const TextItem rightEx = pg.texts[rightSameWordIdx];
-            leftEx.text += rl.text + rightEx.text;
+            leftEx.text += textToApply + rightEx.text;
             pg.texts.removeAt(rightSameWordIdx);
         } else if (leftSameWordIdx >= 0) {
-            // Append directly to incomplete/edited word with no extra space.
-            pg.texts[leftSameWordIdx].text += rl.text;
+            // Append directly to incomplete/edited word or punctuation with no extra space.
+            pg.texts[leftSameWordIdx].text += textToApply;
         } else if (rightSameWordIdx >= 0) {
             // Prepend directly before existing word with no extra space.
             TextItem& ex = pg.texts[rightSameWordIdx];
             const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
-            ex.text = rl.text + ex.text;
-            ex.pos.setX(std::max(12.0, std::min(rx0, ex.pos.x() - exFm.horizontalAdvance(rl.text))));
+            ex.text = textToApply + ex.text;
+            ex.pos.setX(std::max(12.0, std::min(rx0, ex.pos.x() - exFm.horizontalAdvance(textToApply))));
         } else if (insideIdx >= 0) {
             // Insert directly into matching character position / gap inside existing TextItem.
             TextItem& ex = pg.texts[insideIdx];
@@ -2650,13 +2965,13 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
                 }
             }
             if (insertPos > 0 && insertPos <= ex.text.size() && ex.text.at(insertPos - 1).isSpace()) {
-                ex.text.insert(insertPos - 1, rl.text);
+                ex.text.insert(insertPos - 1, textToApply);
             } else {
-                ex.text.insert(insertPos, rl.text);
+                ex.text.insert(insertPos, textToApply);
             }
         } else if (nextWordMergeIdx >= 0) {
             // Separated word on the same line -> keep single space separation.
-            pg.texts[nextWordMergeIdx].text += QStringLiteral(" ") + rl.text;
+            pg.texts[nextWordMergeIdx].text += QStringLiteral(" ") + textToApply;
         } else {
             if (sameLineIdx >= 0) {
                 const TextItem& ex = pg.texts[sameLineIdx];
@@ -2679,7 +2994,7 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             TextItem ti;
             ti.id = nextItemId();
             ti.pos = QPointF(std::max(12.0, targetX), std::max(12.0, targetTopY));
-            ti.text = rl.text;
+            ti.text = textToApply;
             ti.color = inkColor;
             ti.fontSize = fontSize;
             ti.fontFamily = m_textFontFamily;

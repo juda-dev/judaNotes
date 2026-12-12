@@ -50,6 +50,10 @@ public:
     static QRectF wordHighlightBounds(const WordHighlight& wh);
     static void renderWordHighlight(QPainter& p, const WordHighlight& wh);
 
+    /// Normalizes spurious mid/end uppercase OCR artifacts (e.g. "entonceS", "gonOrrea", "VaInereta")
+    /// while keeping intentional ALL-CAPS acronyms and standard Title Case intact.
+    static QString normalizeHandwrittenCase(const QString& text);
+
     /// Snaps a point to the nearest grid intersection.
     static QPointF snapPointToGrid(QPointF pt, double gridSize);
     /// Snaps segment end b to nearest stepDegrees angle from a.

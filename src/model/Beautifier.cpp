@@ -744,6 +744,49 @@ void Beautifier::renderWordHighlight(QPainter& p, const WordHighlight& wh) {
     p.restore();
 }
 
+QString Beautifier::normalizeHandwrittenCase(const QString& text) {
+    if (text.isEmpty()) {
+        return text;
+    }
+    QString out = text;
+    int i = 0;
+    while (i < out.size()) {
+        while (i < out.size() && !out.at(i).isLetter()) {
+            ++i;
+        }
+        if (i >= out.size()) {
+            break;
+        }
+        const int start = i;
+        int lowerCount = 0;
+        int upperCount = 0;
+        while (i < out.size() && out.at(i).isLetter()) {
+            if (out.at(i).isUpper()) {
+                ++upperCount;
+            } else if (out.at(i).isLower()) {
+                ++lowerCount;
+            }
+            ++i;
+        }
+        const int len = i - start;
+        if (len >= 2 && lowerCount > 0 && upperCount > 0) {
+            if (out.at(start).isLower()) {
+                // Word starts lowercase (e.g. "entonceS", "gonOrrea"): clear spurious mid/end uppercase.
+                for (int k = start; k < i; ++k) {
+                    out[k] = out.at(k).toLower();
+                }
+            } else if (upperCount > 1) {
+                // Word starts uppercase + contains lowercase + spurious mid/end uppercase ("VaInereta", "EntonceS"):
+                // keep leading capital, lowercase the rest.
+                for (int k = start + 1; k < i; ++k) {
+                    out[k] = out.at(k).toLower();
+                }
+            }
+        }
+    }
+    return out;
+}
+
 QPointF Beautifier::snapPointToGrid(QPointF pt, double gridSize) {
     if (gridSize <= 1.0) {
         return pt;

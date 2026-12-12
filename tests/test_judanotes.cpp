@@ -11,12 +11,15 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTextEdit>
 #include <QTextLayout>
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QTemporaryDir>
+#include <QUndoStack>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -789,6 +792,7 @@ static void testProportionalFontSizingAndFastLasso() {
     CanvasWidget canvas;
     canvas.setRecognizer(&rec);
     canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    canvas.setPreferredFontSize(0.0);  // Explicitly test Auto proportional mode.
     canvas.setNotebook(&nb);
     canvas.convertHandwritingToText();
 
@@ -813,6 +817,7 @@ static void testProportionalFontSizingAndFastLasso() {
     CanvasWidget jitterCanvas;
     jitterCanvas.setRecognizer(&rec);
     jitterCanvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    jitterCanvas.setPreferredFontSize(0.0);  // Explicitly test Auto hysteresis mode.
     jitterCanvas.setNotebook(&jitterNb);
     jitterCanvas.convertHandwritingToText();
     REQUIRE(jitterNb.pages[0].texts.size() == 3);
@@ -1037,6 +1042,250 @@ static void testTinySingleLetterEraserAndBridge() {
     std::cout << "[PASS] testTinySingleLetterEraserAndBridge (result=" << nb.pages[0].texts[0].text.toStdString() << ")\n";
 }
 
+static void testCommaCaseInlineTextAndFontSizePresets() {
+    // 1) Mixed-case cleanup: eliminate spurious mid/end uppercase while preserving ALL-CAPS and Title Case.
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("entonceS")) == QStringLiteral("entonces"));
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("gonOrrea")) == QStringLiteral("gonorrea"));
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("VaInereta")) == QStringLiteral("Vainereta"));
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("Vainereta")) == QStringLiteral("Vainereta"));
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("HOLA")) == QStringLiteral("HOLA"));
+    REQUIRE(Beautifier::normalizeHandwrittenCase(QStringLiteral("PDF")) == QStringLiteral("PDF"));
+
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+
+    // 2) Comma vs '1' disambiguation & punctuation attachment + single-letter lowercase context.
+    {
+        Notebook nb;
+        Page pg;
+        TextItem existingWord{nextItemId(), QPointF(80.0, 120.0), QStringLiteral("Vainereta"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        pg.texts.push_back(existingWord);
+
+        QImage dpi72(16, 16, QImage::Format_ARGB32);
+        dpi72.setDotsPerMeterX(qRound(72.0 / 0.0254));
+        dpi72.setDotsPerMeterY(qRound(72.0 / 0.0254));
+        QFont f(QStringLiteral("Coming Soon"));
+        f.setPointSizeF(15.0);
+        const QFontMetricsF fm(f, &dpi72);
+        QTextLayout tl(existingWord.text, f, &dpi72);
+        tl.beginLayout();
+        QTextLine ln = tl.createLine();
+        ln.setLineWidth(2000.0);
+        tl.endLayout();
+        const double wordRight = existingWord.pos.x() + ln.naturalTextWidth();
+        const double baselineY = existingWord.pos.y() + fm.ascent();
+
+        // Low, small curved comma stroke positioned right at/below baseline after "Vainereta".
+        Stroke commaStroke;
+        commaStroke.id = nextItemId();
+        commaStroke.points = {
+            {wordRight + 2.5, baselineY - 2.0, 0.55f},
+            {wordRight + 2.2, baselineY + 1.5, 0.55f},
+            {wordRight + 0.8, baselineY + 4.2, 0.50f},
+        };
+        pg.strokes.push_back(commaStroke);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setRecognizer(&rec);
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Vainereta,"));
+    }
+
+    // 2b) Tall '1' stroke stays '1' (not turned into a comma).
+    {
+        Notebook nb;
+        Page pg;
+        const double topY = 120.0;
+        const double h = 16.0;
+        Stroke serifs;
+        serifs.id = nextItemId();
+        serifs.points = {{120.0, topY + 4.0, 0.55f}, {124.0, topY, 0.55f}, {124.0, topY + h, 0.55f}};
+        pg.strokes.push_back(serifs);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setRecognizer(&rec);
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("1"));
+    }
+
+    // 2c) Single-letter suffix written after lowercase word stays lowercase ("entonce" + "s" -> "entonces").
+    {
+        Notebook nb;
+        Page pg;
+        TextItem stem{nextItemId(), QPointF(80.0, 120.0), QStringLiteral("entonce"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        pg.texts.push_back(stem);
+
+        QImage dpi72(16, 16, QImage::Format_ARGB32);
+        dpi72.setDotsPerMeterX(qRound(72.0 / 0.0254));
+        dpi72.setDotsPerMeterY(qRound(72.0 / 0.0254));
+        QFont f(QStringLiteral("Coming Soon"));
+        f.setPointSizeF(15.0);
+        const QFontMetricsF fm(f, &dpi72);
+        QTextLayout tl(stem.text, f, &dpi72);
+        tl.beginLayout();
+        QTextLine ln = tl.createLine();
+        ln.setLineWidth(2000.0);
+        tl.endLayout();
+        const double sx = stem.pos.x() + ln.naturalTextWidth() + 2.0;
+        const double topY = stem.pos.y() + fm.ascent() - 9.0;
+
+        Stroke sStroke;
+        sStroke.id = nextItemId();
+        sStroke.points = {
+            {sx + 6.8, topY + 1.8, 0.55f}, {sx + 5.2, topY + 0.5, 0.55f},
+            {sx + 3.0, topY + 0.4, 0.55f}, {sx + 1.4, topY + 1.8, 0.55f},
+            {sx + 1.8, topY + 3.4, 0.55f}, {sx + 4.2, topY + 4.6, 0.55f},
+            {sx + 6.6, topY + 5.8, 0.55f}, {sx + 7.2, topY + 7.5, 0.55f},
+            {sx + 5.4, topY + 8.9, 0.55f}, {sx + 2.8, topY + 9.0, 0.55f},
+            {sx + 1.1, topY + 7.6, 0.55f},
+        };
+        pg.strokes.push_back(sStroke);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setRecognizer(&rec);
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        if (nb.pages[0].texts[0].text != QStringLiteral("entonces")) {
+            std::cerr << "2c got text: '" << nb.pages[0].texts[0].text.toStdString() << "'\n";
+        }
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("entonces"));
+    }
+
+    // 3) Fixed font-size presets (15 pt default Normal, 24 pt Título) + resizeSelectionFontSize + Undo/Redo.
+    {
+        auto makeHi = [&](double topY, double h, Page& pg) {
+            auto addS = [&](std::initializer_list<QPointF> pts) {
+                Stroke s;
+                s.id = nextItemId();
+                for (auto pt : pts) s.points.push_back({pt.x(), pt.y(), 0.55f});
+                pg.strokes.push_back(std::move(s));
+            };
+            const double w = h * 0.55;
+            addS({{80, topY}, {80, topY + h}});
+            addS({{80 + w, topY}, {80 + w, topY + h}});
+            addS({{80, topY + h * 0.5}, {80 + w, topY + h * 0.5}});
+            addS({{80 + w + 8, topY + h * 0.35}, {80 + w + 8, topY + h}});
+        };
+
+        Notebook nb;
+        Page pg;
+        makeHi(80.0, 12.0, pg);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setRecognizer(&rec);
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        REQUIRE(std::abs(canvas.preferredFontSize() - 15.0) < 0.01);
+        canvas.setNotebook(&nb);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(std::abs(nb.pages[0].texts[0].fontSize - 15.0) < 0.01);
+
+        // Next batch under Title preset (24 pt):
+        makeHi(220.0, 12.0, nb.pages[0]);
+        canvas.setPreferredFontSize(24.0);
+        canvas.convertHandwritingToText();
+        REQUIRE(nb.pages[0].texts.size() == 2);
+        REQUIRE(std::abs(nb.pages[0].texts[1].fontSize - 24.0) < 0.01);
+
+        // Lasso-select both texts and unify font size to 19 pt, then undo/redo.
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+        canvas.setTool(ToolKind::Lasso);
+        auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+            const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + pagePt.x(), 28.0 + pagePt.y());
+            QMouseEvent ev(t, wPos, wPos, btn, btns, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &ev);
+        };
+        sendMouse(QEvent::MouseButtonPress, QPointF(40, 60), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(260, 60), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(260, 290), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(40, 290), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(40, 60), Qt::LeftButton, Qt::NoButton);
+
+        canvas.resizeSelectionFontSize(19.0);
+        REQUIRE(std::abs(nb.pages[0].texts[0].fontSize - 19.0) < 0.01);
+        REQUIRE(std::abs(nb.pages[0].texts[1].fontSize - 19.0) < 0.01);
+        canvas.undoStack()->undo();
+        REQUIRE(std::abs(nb.pages[0].texts[0].fontSize - 15.0) < 0.01);
+        REQUIRE(std::abs(nb.pages[0].texts[1].fontSize - 24.0) < 0.01);
+        canvas.undoStack()->redo();
+        REQUIRE(std::abs(nb.pages[0].texts[0].fontSize - 19.0) < 0.01);
+        REQUIRE(std::abs(nb.pages[0].texts[1].fontSize - 19.0) < 0.01);
+    }
+
+    // 4) Inline QTextEdit Text tool: click to type directly on page, live fontSize/color change, commit, re-edit & undo.
+    {
+        Notebook nb;
+        nb.pages.push_back(Page{});
+
+        CanvasWidget canvas;
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setPreferredFontSize(19.0);
+        canvas.setColor(QColor(29, 78, 216));
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+
+        canvas.setTool(ToolKind::Text);
+        auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+            const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + pagePt.x(), 28.0 + pagePt.y());
+            QMouseEvent ev(t, wPos, wPos, btn, btns, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &ev);
+        };
+
+        sendMouse(QEvent::MouseButtonPress, QPointF(110.0, 140.0), Qt::LeftButton, Qt::LeftButton);
+        REQUIRE(canvas.isInlineTextEditing());
+        auto* editor = canvas.findChild<QTextEdit*>(QStringLiteral("inlineTextEditor"));
+        REQUIRE(editor != nullptr);
+        REQUIRE(editor->isVisible());
+
+        editor->setPlainText(QStringLiteral("Hola mundo"));
+        canvas.setPreferredFontSize(24.0);
+        canvas.commitInlineTextEdit();
+        QApplication::processEvents();
+        REQUIRE(!canvas.isInlineTextEditing());
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Hola mundo"));
+        REQUIRE(std::abs(nb.pages[0].texts[0].fontSize - 24.0) < 0.01);
+        REQUIRE(nb.pages[0].texts[0].color == QColor(29, 78, 216));
+
+        // Re-click existing TextItem to edit in-place and commit with Escape.
+        sendMouse(QEvent::MouseButtonPress, QPointF(120.0, 148.0), Qt::LeftButton, Qt::LeftButton);
+        REQUIRE(canvas.isInlineTextEditing());
+        editor = canvas.findChild<QTextEdit*>(QStringLiteral("inlineTextEditor"));
+        REQUIRE(editor != nullptr);
+        REQUIRE(editor->toPlainText() == QStringLiteral("Hola mundo"));
+        editor->setPlainText(QStringLiteral("Hola mundo!"));
+        QKeyEvent escEv(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(editor, &escEv);
+        REQUIRE(!canvas.isInlineTextEditing());
+        REQUIRE(nb.pages[0].texts.size() == 1);
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Hola mundo!"));
+
+        canvas.undoStack()->undo();
+        REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Hola mundo"));
+    }
+
+    std::cout << "[PASS] testCommaCaseInlineTextAndFontSizePresets\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1051,5 +1300,6 @@ int main(int argc, char* argv[]) {
     testSurgicalMathEraserAndSlotFill();
     testProportionalFontSizingAndFastLasso();
     testTinySingleLetterEraserAndBridge();
+    testCommaCaseInlineTextAndFontSizePresets();
     return 0;
 }

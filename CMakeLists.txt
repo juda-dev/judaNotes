@@ -30,8 +30,12 @@ add_library(judanotes_core STATIC
     src/model/NoteTypes.h
     src/model/Beautifier.h
     src/model/Beautifier.cpp
+    src/model/MathLayout.h
+    src/model/MathLayout.cpp
     src/ml/HandwritingRecognizer.h
     src/ml/HandwritingRecognizer.cpp
+    src/ml/MathRecognizer.h
+    src/ml/MathRecognizer.cpp
     src/io/NotebookIO.h
     src/io/NotebookIO.cpp
     src/ui/CanvasWidget.h

@@ -1,6 +1,8 @@
 #include "io/NotebookIO.h"
 #include "ml/HandwritingRecognizer.h"
+#include "ml/MathRecognizer.h"
 #include "model/Beautifier.h"
+#include "model/MathLayout.h"
 #include "model/NoteTypes.h"
 #include "ui/CanvasWidget.h"
 
@@ -483,6 +485,91 @@ static void testSurgicalEraserWordJoinAndAutoFit() {
     std::cout << "[PASS] testSurgicalEraserWordJoinAndAutoFit\n";
 }
 
+static void testMathLayoutAndOnnxRecognizer() {
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/Caveat.ttf"));
+
+    // 1) Normalize BPE spacing & stacked limits.
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("\\frac { x + 1 } { 2 }")) == QStringLiteral("\\frac{x + 1}{2}"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("\\underset { i = 1 } { \\overset { n } { \\sum } } \\mathbf { i } ^ { 2 }")) ==
+            QStringLiteral("\\sum_{i = 1}^{n} i^{2}"));
+
+    // 2) Render complex 2D math AST formulas (integrals w/ limits, roots, matrices, sets) in Caveat.
+    const QStringList formulas = {
+        QStringLiteral("\\int_{0}^{\\infty} e^{-x^{2}} dx = \\frac{\\sqrt{\\pi}}{2}"),
+        QStringLiteral("\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1"),
+        QStringLiteral("\\sum_{i=1}^{n} i^{2} = \\frac{n(n+1)(2n+1)}{6}"),
+        QStringLiteral("\\forall x \\in \\mathbb{R},\\ \\alpha + \\beta \\le \\theta"),
+        QStringLiteral("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"),
+    };
+    QImage sheet(640, 480, QImage::Format_RGB32);
+    sheet.fill(Qt::white);
+    QPainter sp(&sheet);
+    double y = 24.0;
+    for (const QString& f : formulas) {
+        MathItem mi;
+        mi.id = nextItemId();
+        mi.pos = QPointF(24.0, y);
+        mi.latex = f;
+        mi.fontFamily = QStringLiteral("Caveat");
+        mi.fontSize = 20.0;
+        const QRectF b = MathLayout::bounds(mi);
+        REQUIRE(b.width() > 20.0 && b.height() > 16.0);
+        MathLayout::render(sp, mi);
+        y += b.height() + 18.0;
+    }
+
+    // 3) Offline MathRecognizer ONNX integration with CanvasWidget + .jdnote + PDF round-trip.
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    Notebook nb;
+    nb.title = QStringLiteral("Mates");
+    Page pg;
+    auto addS = [&](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        s.color = QColor(30, 58, 138);
+        for (auto pt : pts) s.points.push_back({pt.x(), pt.y(), 0.6f});
+        pg.strokes.push_back(std::move(s));
+    };
+    // Hand-drawn fraction: (x + 1) / 2
+    addS({{90, 95}, {114, 120}});
+    addS({{114, 95}, {90, 120}});
+    addS({{126, 108}, {148, 108}});
+    addS({{137, 96}, {137, 120}});
+    addS({{162, 95}, {162, 122}});
+    addS({{76, 134}, {182, 134}});
+    addS({{118, 150}, {126, 142}, {138, 144}, {136, 156}, {116, 174}, {142, 174}});
+    nb.pages.push_back(pg);
+
+    CanvasWidget canvas;
+    canvas.setMathRecognizer(&mathRec);
+    canvas.setTextFontFamily(QStringLiteral("Caveat"));
+    canvas.setColor(QColor(30, 58, 138));
+    canvas.setNotebook(&nb);
+    canvas.convertHandwritingToMath();
+
+    REQUIRE(nb.pages[0].strokes.isEmpty());
+    REQUIRE(nb.pages[0].maths.size() == 1);
+    REQUIRE(nb.pages[0].maths[0].latex.contains(QStringLiteral("frac")));
+    REQUIRE(nb.pages[0].maths[0].fontFamily == QStringLiteral("Caveat"));
+    REQUIRE(nb.pages[0].maths[0].color == QColor(30, 58, 138));
+    std::cout << "[PASS] testMathLayoutAndOnnxRecognizer (" << nb.pages[0].maths[0].latex.toStdString() << ")\n";
+
+    const QString mPath = QStringLiteral("/tmp/test_judanotes_math.jdnote");
+    const QString pdfPath = QStringLiteral("/tmp/test_judanotes_math.pdf");
+    REQUIRE(NotebookIO::saveNotebook(mPath, nb));
+    Notebook nb2;
+    REQUIRE(NotebookIO::loadNotebook(mPath, nb2));
+    REQUIRE(nb2.pages[0].maths.size() == 1);
+    REQUIRE(nb2.pages[0].maths[0].latex == nb.pages[0].maths[0].latex);
+    REQUIRE(NotebookIO::exportPdf(pdfPath, nb2));
+    QFile::remove(mPath);
+    QFile::remove(pdfPath);
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -493,5 +580,6 @@ int main(int argc, char* argv[]) {
     testJdnoteSaveLoadImagesAndExport();
     testCanvasIntegrationDualPenImageAndRecolor();
     testSurgicalEraserWordJoinAndAutoFit();
+    testMathLayoutAndOnnxRecognizer();
     return 0;
 }

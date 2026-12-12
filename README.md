@@ -4,9 +4,10 @@ Aplicación nativa de escritorio en **C++20 + Qt6** para tomar apuntes universit
 
 ## Características principales
 
-- **Doble pluma inteligente:**
+- **Triple pluma inteligente:**
   - **Pluma Escritura (`1`):** convierte automáticamente lo que escribes a mano en fuente legible y delgada (con soporte completo para español: tildes, `ñ`, `¿?`), conservando el tamaño en que escribiste y alineando las líneas en horizontal.
-  - **Pluma Libre (`2`):** trazo caligráfico con sensibilidad a la presión y suavizado en tiempo real (ideal para fórmulas, diagramas, bocetos y trazos libres sin conversión a texto).
+  - **Pluma Libre (`2`):** trazo caligráfico con sensibilidad a la presión y suavizado en tiempo real (ideal para bocetos y trazos libres sin conversión a texto).
+  - **Pluma Mates (`9`):** reconocimiento matemático offline (`Pix2Text-MFR-1.5` en ONNX Runtime) para integrales con límites, fracciones, raíces, sumatorias, matrices, exponentes, subíndices y símbolos griegos/cálculo, renderizado en la fuente que tengas seleccionada.
 - **Fuentes humanas delgadas integradas (SIL OFL):** *Caveat*, *Kalam Light*, *Annie Use Your Telescope* y *Shadows Into Light Two* (además de *DejaVu Sans*).
 - **Doble resaltador:**
   - **Resaltar Palabra (`3`):** clic o deslizamiento sobre palabras o títulos para resaltarlos al instante con una barra recta.
@@ -55,6 +56,8 @@ Luego puedes ejecutar `judanotes` desde la terminal o abrir **JuDa Notes** desde
 | --- | --- |
 | `1` | Pluma Escritura (pasa a fuente) |
 | `2` | Pluma Libre (dibujo libre) |
+| `9` | Pluma Mates (ecuaciones, integrales, límites, raíces) |
+| `Ctrl+M` | Convertir trazos seleccionados/página a ecuación matemática |
 | `3` | Resaltar Palabra / Título |
 | `4` | Resaltar Libre |
 | `5` | Borrador |
@@ -73,4 +76,5 @@ Luego puedes ejecutar `judanotes` desde la terminal o abrir **JuDa Notes** desde
 
 - **Código fuente de JuDa Notes:** MIT License.
 - **Modelo HTR en español (`latin_ppocrv5_rec.onnx`):** [PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx](https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx) (Apache-2.0).
+- **Modelo de reconocimiento matemático (`models/math/`):** [breezedeus/pix2text-mfr-1.5](https://huggingface.co/breezedeus/pix2text-mfr-1.5) (MIT License).
 - **Fuentes manuscritas:** Google Fonts (*Caveat*, *Kalam Light*, *Annie Use Your Telescope*, *Shadows Into Light Two*) bajo **SIL Open Font License (OFL)**.

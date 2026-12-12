@@ -178,7 +178,6 @@ void MainWindow::setupUi() {
     m_btnFitPage->setToolTip(QStringLiteral("Ajusta la hoja al máximo sin barras de scroll"));
     connect(m_btnFitPage, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, m_scrollArea->viewport()->size());
-        m_canvas->jumpToPage(m_canvas->currentPageIndex());
     });
 
     m_btnFitWidth = new QToolButton(zoomWidget);

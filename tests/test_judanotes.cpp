@@ -19,6 +19,8 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QRawFont>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QUndoStack>
 #include <cmath>
@@ -1613,6 +1615,94 @@ static void testSpanishNtildeFontAndHandwriting() {
     std::cout << "[PASS] testSpanishNtildeFontAndHandwriting\n";
 }
 
+static void testFitPageToFitWidthPreservesPosition() {
+    auto setupScrolledCanvas = [](QScrollArea& sa, CanvasWidget& canvas, Notebook& nb, int pages) {
+        for (int i = 0; i < pages; ++i) {
+            nb.pages.push_back(Page{});
+        }
+        sa.setWidgetResizable(false);
+        sa.resize(1100, 680);
+        canvas.setParent(&sa);
+        sa.setWidget(&canvas);
+        QObject::connect(sa.verticalScrollBar(), &QScrollBar::valueChanged, &canvas, [&canvas]() {
+            canvas.syncCurrentPageToViewport();
+        });
+        QObject::connect(&canvas, &CanvasWidget::zoomModeChanged, &sa, [&](CanvasWidget::ZoomMode mode) {
+            const bool fitSingle = (mode == CanvasWidget::ZoomMode::FitPage && nb.pages.size() <= 1);
+            sa.setVerticalScrollBarPolicy(fitSingle ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+        });
+        canvas.setNotebook(&nb);
+        sa.show();
+        QApplication::processEvents();
+    };
+
+    // 1) Multi-page: scrolled to Page 2 (lower spot) in FitWidth -> Encajar hoja (FitPage) -> Ancho (FitWidth) stays on Page 2 & exact spot!
+    {
+        QScrollArea sa;
+        CanvasWidget canvas;
+        Notebook nb;
+        setupScrolledCanvas(sa, canvas, nb, 3);
+
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, sa.viewport()->size());
+        QApplication::processEvents();
+
+        // Scroll to y ≈ 520 pt on Page 2 (index 1).
+        canvas.jumpToPage(1);
+        QApplication::processEvents();
+        const int basePg2Scroll = sa.verticalScrollBar()->value();
+        sa.verticalScrollBar()->setValue(basePg2Scroll + static_cast<int>(260.0 * canvas.zoom()));
+        QApplication::processEvents();
+        REQUIRE(canvas.currentPageIndex() == 1);
+        const int scrollBeforeFit = sa.verticalScrollBar()->value();
+
+        // Click "Encajar hoja"
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitPage, sa.viewport()->size());
+        QApplication::processEvents();
+        REQUIRE(canvas.currentPageIndex() == 1);
+
+        // Click "Ancho" back -> must NOT jump to middle of Page 1; stays on Page 2 right where we were!
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, sa.viewport()->size());
+        QApplication::processEvents();
+        REQUIRE(canvas.currentPageIndex() == 1);
+        REQUIRE(std::abs(sa.verticalScrollBar()->value() - scrollBeforeFit) <= 35);
+
+        // Also test switching pages while in FitPage (jump to Page 3 -> Ancho opens Page 3, not Page 1).
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitPage, sa.viewport()->size());
+        QApplication::processEvents();
+        canvas.jumpToPage(2);
+        QApplication::processEvents();
+        REQUIRE(canvas.currentPageIndex() == 2);
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, sa.viewport()->size());
+        QApplication::processEvents();
+        REQUIRE(canvas.currentPageIndex() == 2);
+    }
+
+    // 2) Single-page: scrolled to lower portion in FitWidth -> Encajar hoja (ScrollBarAlwaysOff resets scroll=0) -> Ancho restores lower spot!
+    {
+        QScrollArea sa;
+        CanvasWidget canvas;
+        Notebook nb;
+        setupScrolledCanvas(sa, canvas, nb, 1);
+
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, sa.viewport()->size());
+        QApplication::processEvents();
+        const int targetLowerScroll = std::min(sa.verticalScrollBar()->maximum(), 550);
+        REQUIRE(targetLowerScroll > 250);
+        sa.verticalScrollBar()->setValue(targetLowerScroll);
+        QApplication::processEvents();
+
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitPage, sa.viewport()->size());
+        QApplication::processEvents();
+        REQUIRE(sa.verticalScrollBar()->value() == 0);
+
+        canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, sa.viewport()->size());
+        QApplication::processEvents();
+        REQUIRE(std::abs(sa.verticalScrollBar()->value() - targetLowerScroll) <= 35);
+    }
+
+    std::cout << "[PASS] testFitPageToFitWidthPreservesPosition\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1630,5 +1720,6 @@ int main(int argc, char* argv[]) {
     testCommaCaseInlineTextAndFontSizePresets();
     testSelectionHighlightsTablesAndRulers();
     testSpanishNtildeFontAndHandwriting();
+    testFitPageToFitWidthPreservesPosition();
     return 0;
 }

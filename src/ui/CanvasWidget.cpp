@@ -487,6 +487,8 @@ void CanvasWidget::setNotebook(Notebook* nb) {
     m_mathConvertTimer.stop();
     ++m_mathGeneration;
     m_pageCache.clear();
+    m_preFitAnchor = ViewportAnchor{};
+    m_pendingScrollAnchor = ViewportAnchor{};
     m_currentPage = 0;
     updateLayout();
     emit selectionChanged(false);
@@ -739,21 +741,27 @@ void CanvasWidget::setEraserRadius(double r) {
 }
 
 void CanvasWidget::setZoom(double z) {
+    const ViewportAnchor anchor = m_pendingScrollAnchor.valid ? m_pendingScrollAnchor : captureViewportAnchor();
+    m_preFitAnchor.valid = false;
+    m_suppressScrollSync = true;
     if (m_zoomMode != ZoomMode::Manual) {
         m_zoomMode = ZoomMode::Manual;
         emit zoomModeChanged(m_zoomMode);
     }
     const double clamped = std::clamp(z, 0.35, 4.00);
     if (std::abs(clamped - m_zoom) < 1e-4) {
+        m_suppressScrollSync = false;
         return;
     }
     m_zoom = clamped;
     m_pageCache.clear();
     updateLayout();
+    restoreViewportAnchor(anchor);
     if (m_inlineEditor) {
         refreshInlineEditorStyle();
         updateInlineEditorGeometry();
     }
+    m_suppressScrollSync = false;
     update();
     emit zoomChanged(m_zoom);
 }
@@ -762,9 +770,36 @@ void CanvasWidget::setZoomMode(ZoomMode mode, QSize viewportSize) {
     if (viewportSize.isValid() && viewportSize.width() > 64 && viewportSize.height() > 64) {
         m_lastViewportSize = viewportSize;
     }
+    if (m_zoomMode != mode && m_notebook && !m_notebook->pages.isEmpty()) {
+        const ViewportAnchor curAnchor = captureViewportAnchor();
+        ViewportAnchor targetAnchor = curAnchor;
+        if (mode == ZoomMode::FitPage) {
+            if (curAnchor.valid) {
+                m_preFitAnchor = curAnchor;
+                m_preFitAnchor.centerWholePage = false;
+            }
+            targetAnchor.valid = true;
+            targetAnchor.pageIdx = curAnchor.valid
+                                       ? curAnchor.pageIdx
+                                       : std::clamp(m_currentPage, 0, static_cast<int>(m_notebook->pages.size()) - 1);
+            targetAnchor.centerWholePage = true;
+            targetAnchor.pageX = m_notebook->pages[targetAnchor.pageIdx].width * 0.5;
+            targetAnchor.pageY = m_notebook->pages[targetAnchor.pageIdx].height * 0.5;
+        } else if (m_zoomMode == ZoomMode::FitPage && m_preFitAnchor.valid &&
+                   (!curAnchor.valid || m_preFitAnchor.pageIdx == curAnchor.pageIdx)) {
+            targetAnchor = m_preFitAnchor;
+            targetAnchor.centerWholePage = false;
+            m_preFitAnchor.valid = false;
+        } else {
+            m_preFitAnchor.valid = false;
+        }
+        m_pendingScrollAnchor = targetAnchor;
+    }
     if (m_zoomMode != mode) {
+        m_suppressScrollSync = true;
         m_zoomMode = mode;
         emit zoomModeChanged(m_zoomMode);
+        m_suppressScrollSync = false;
     }
     if (mode != ZoomMode::Manual) {
         applyFitToViewport(m_lastViewportSize);
@@ -782,7 +817,11 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
         return;
     }
 
-    const int pgIdx = std::clamp(m_currentPage, 0, static_cast<int>(m_notebook->pages.size()) - 1);
+    const ViewportAnchor anchor = m_pendingScrollAnchor.valid ? m_pendingScrollAnchor : captureViewportAnchor();
+    m_suppressScrollSync = true;
+
+    const int pgIdx = std::clamp(anchor.valid ? anchor.pageIdx : m_currentPage,
+                                 0, static_cast<int>(m_notebook->pages.size()) - 1);
     const Page& pg = m_notebook->pages[pgIdx];
     const double pad = (m_zoomMode == ZoomMode::FitPage) ? 10.0 : 14.0;
     const double leftPad = m_showRulers ? std::max(pad, kRulerSizePx + 6.0) : pad;
@@ -802,10 +841,12 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
         m_pageCache.clear();
     }
     updateLayout();
+    restoreViewportAnchor(anchor);
     if (m_inlineEditor) {
         refreshInlineEditorStyle();
         updateInlineEditorGeometry();
     }
+    m_suppressScrollSync = false;
     update();
     if (changed) {
         emit zoomChanged(m_zoom);
@@ -947,20 +988,32 @@ void CanvasWidget::jumpToPage(int pageIndex) {
     if (!m_notebook || pageIndex < 0 || pageIndex >= m_layouts.size()) {
         return;
     }
+    m_preFitAnchor.valid = false;
+    m_pendingScrollAnchor.valid = false;
     m_currentPage = pageIndex;
     emit currentPageChanged(pageIndex);
-    if (auto* sa = qobject_cast<QScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr)) {
-        sa->verticalScrollBar()->setValue(std::max(0, static_cast<int>(m_layouts[pageIndex].rect.top() - 16)));
+    if (QScrollArea* sa = findParentScrollArea()) {
+        const QRectF& r = m_layouts[pageIndex].rect;
+        const double vpH = sa->viewport() ? sa->viewport()->height() : height();
+        const double margin = (m_zoomMode == ZoomMode::Manual) ? kOuterMarginPx : 10.0;
+        const double topReserve = m_showRulers ? std::max(margin, kRulerSizePx + 6.0) : 16.0;
+        int targetY = static_cast<int>(std::round(r.top() - topReserve));
+        if (m_zoomMode == ZoomMode::FitPage && r.height() + topReserve + margin <= vpH) {
+            targetY = static_cast<int>(std::round(r.center().y() - vpH * 0.5 - (topReserve - margin) * 0.5));
+        }
+        sa->verticalScrollBar()->setValue(std::max(0, targetY));
     }
 }
 
 int CanvasWidget::visibleCenterPage() const {
-    const QRect vis = visibleRegion().boundingRect();
+    const QRect vis = viewportBoundsInWidget();
     const double cy = vis.center().y();
     int best = m_currentPage;
     double bestDist = 1e18;
     for (int i = 0; i < m_layouts.size(); ++i) {
-        const double d = std::abs(m_layouts[i].rect.center().y() - cy);
+        const QRectF& r = m_layouts[i].rect;
+        const double d = (cy < r.top()) ? (r.top() - cy)
+                                        : (cy > r.bottom() ? (cy - r.bottom()) : 0.0);
         if (d < bestDist) {
             bestDist = d;
             best = i;
@@ -970,10 +1023,115 @@ int CanvasWidget::visibleCenterPage() const {
 }
 
 void CanvasWidget::syncCurrentPageToViewport() {
+    if (m_suppressScrollSync) {
+        return;
+    }
     const int visPage = visibleCenterPage();
     if (visPage != m_currentPage && visPage >= 0) {
         m_currentPage = visPage;
+        if (m_preFitAnchor.valid && visPage != m_preFitAnchor.pageIdx) {
+            m_preFitAnchor.valid = false;
+        }
         emit currentPageChanged(m_currentPage);
+    }
+}
+
+QScrollArea* CanvasWidget::findParentScrollArea() const {
+    QWidget* p = parentWidget();
+    while (p) {
+        if (auto* sa = qobject_cast<QScrollArea*>(p)) {
+            return sa;
+        }
+        p = p->parentWidget();
+    }
+    return nullptr;
+}
+
+CanvasWidget::ViewportAnchor CanvasWidget::captureViewportAnchor() const {
+    ViewportAnchor a;
+    if (!m_notebook || m_notebook->pages.isEmpty() || m_layouts.isEmpty()) {
+        return a;
+    }
+    QScrollArea* sa = findParentScrollArea();
+    const double vpLeft = sa ? sa->horizontalScrollBar()->value() : 0.0;
+    const double vpTop = sa ? sa->verticalScrollBar()->value() : 0.0;
+    const double vpW = (sa && sa->viewport()) ? sa->viewport()->width() : width();
+    const double vpH = (sa && sa->viewport()) ? sa->viewport()->height() : height();
+    const double vpCenterX = vpLeft + vpW * 0.5;
+    const double vpCenterY = vpTop + vpH * 0.5;
+
+    int pgIdx = std::clamp(m_currentPage, 0, static_cast<int>(m_layouts.size()) - 1);
+    if (sa) {
+        double bestDist = 1e18;
+        for (int i = 0; i < m_layouts.size(); ++i) {
+            const QRectF& r = m_layouts[i].rect;
+            const double dy = (vpCenterY < r.top()) ? (r.top() - vpCenterY)
+                                                    : (vpCenterY > r.bottom() ? (vpCenterY - r.bottom()) : 0.0);
+            if (dy < bestDist) {
+                bestDist = dy;
+                pgIdx = i;
+            }
+        }
+    }
+    const Page& pg = m_notebook->pages[pgIdx];
+    const QRectF& r = m_layouts[pgIdx].rect;
+    a.valid = true;
+    a.pageIdx = pgIdx;
+    a.pageX = std::clamp((vpCenterX - r.left()) / std::max(0.1, m_zoom), 0.0, pg.width);
+    a.pageY = std::clamp((vpCenterY - r.top()) / std::max(0.1, m_zoom), 0.0, pg.height);
+    return a;
+}
+
+void CanvasWidget::restoreViewportAnchor(const ViewportAnchor& anchor, bool allowDefer) {
+    if (!anchor.valid || !m_notebook || anchor.pageIdx < 0 || anchor.pageIdx >= m_layouts.size()) {
+        return;
+    }
+    QScrollArea* sa = findParentScrollArea();
+    if (!sa || !sa->viewport()) {
+        return;
+    }
+    const QRectF& r = m_layouts[anchor.pageIdx].rect;
+    const double vpW = std::max(1, sa->viewport()->width());
+    const double vpH = std::max(1, sa->viewport()->height());
+
+    int targetY = 0;
+    if (anchor.centerWholePage) {
+        const double margin = (m_zoomMode == ZoomMode::Manual) ? kOuterMarginPx : 10.0;
+        const double topReserve = m_showRulers ? std::max(margin, kRulerSizePx + 6.0) : 16.0;
+        if (r.height() + topReserve + margin <= vpH) {
+            targetY = static_cast<int>(std::round(r.center().y() - vpH * 0.5 - (topReserve - margin) * 0.5));
+        } else {
+            targetY = static_cast<int>(std::round(r.top() - topReserve));
+        }
+    } else {
+        targetY = static_cast<int>(std::round(r.top() + anchor.pageY * m_zoom - vpH * 0.5));
+    }
+    const int targetX = static_cast<int>(std::round(r.left() + anchor.pageX * m_zoom - vpW * 0.5));
+
+    sa->verticalScrollBar()->setValue(std::clamp(targetY, sa->verticalScrollBar()->minimum(), sa->verticalScrollBar()->maximum()));
+    sa->horizontalScrollBar()->setValue(std::clamp(targetX, sa->horizontalScrollBar()->minimum(), sa->horizontalScrollBar()->maximum()));
+    if (anchor.pageIdx != m_currentPage) {
+        m_currentPage = anchor.pageIdx;
+        emit currentPageChanged(m_currentPage);
+    }
+
+    const bool yNeedsDeferred = allowDefer && (targetY > 0) &&
+                                (std::abs(sa->verticalScrollBar()->value() - targetY) > 2);
+    if (yNeedsDeferred) {
+        m_pendingScrollAnchor = anchor;
+        QPointer<CanvasWidget> self(this);
+        QTimer::singleShot(0, this, [self]() {
+            if (!self || !self->m_pendingScrollAnchor.valid) {
+                return;
+            }
+            const ViewportAnchor pending = self->m_pendingScrollAnchor;
+            self->m_pendingScrollAnchor.valid = false;
+            self->m_suppressScrollSync = true;
+            self->restoreViewportAnchor(pending, false);
+            self->m_suppressScrollSync = false;
+        });
+    } else {
+        m_pendingScrollAnchor.valid = false;
     }
 }
 
@@ -4295,7 +4453,7 @@ void CanvasWidget::replaceOverlappedHighlighterStrokes(Page& pg, const Stroke& n
 }
 
 QRect CanvasWidget::viewportBoundsInWidget() const {
-    if (auto* sa = qobject_cast<QScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr)) {
+    if (QScrollArea* sa = findParentScrollArea()) {
         if (sa->viewport()) {
             return QRect(sa->horizontalScrollBar()->value(),
                          sa->verticalScrollBar()->value(),

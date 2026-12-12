@@ -14,6 +14,7 @@
 #include <QWidget>
 #include <atomic>
 
+class QScrollArea;
 class QTextEdit;
 #include <memory>
 
@@ -214,6 +215,17 @@ private:
     bool beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective);
     void moveRulerOrGuideDrag(const QPointF& widgetPos);
     void endRulerOrGuideDrag(const QPointF& widgetPos);
+
+    struct ViewportAnchor {
+        bool valid = false;
+        int pageIdx = 0;
+        double pageX = 0.0;
+        double pageY = 0.0;
+        bool centerWholePage = false;
+    };
+    QScrollArea* findParentScrollArea() const;
+    ViewportAnchor captureViewportAnchor() const;
+    void restoreViewportAnchor(const ViewportAnchor& anchor, bool allowDefer = true);
     void commitPendingWriting();
     void commitPendingMath();
     bool tryFillMathSlot(Page& pg, const QRectF& targetBounds, const QString& replacementLatex, double expandMargin = 26.0);
@@ -235,6 +247,9 @@ private:
     double m_zoom = 1.05;
     ZoomMode m_zoomMode = ZoomMode::FitPage;
     QSize m_lastViewportSize;
+    bool m_suppressScrollSync = false;
+    ViewportAnchor m_preFitAnchor;
+    ViewportAnchor m_pendingScrollAnchor;
     bool m_snapToGrid = false;
     int m_liveSmoothing = 2;
 

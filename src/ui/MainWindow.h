@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ml/HandwritingRecognizer.h"
+#include "ml/MathRecognizer.h"
 #include "model/NoteTypes.h"
 
 #include <QMainWindow>
@@ -74,6 +75,7 @@ private:
     QString m_currentFilePath;
     Notebook m_notebook;
     HandwritingRecognizer m_recognizer;
+    MathRecognizer m_mathRecognizer;
     bool m_dirty = false;
     bool m_updatingUi = false;
 

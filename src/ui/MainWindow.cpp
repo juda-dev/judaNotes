@@ -83,11 +83,18 @@ void MainWindow::initRecognizer() {
         QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models"),
     };
     for (const QString& dir : modelDirs) {
-        const QString modelPath = dir + QStringLiteral("/latin_ppocrv5_rec.onnx");
-        const QString dictPath = dir + QStringLiteral("/latin_ppocrv5_dict.txt");
-        if (QFileInfo::exists(modelPath) && QFileInfo::exists(dictPath)) {
-            if (m_recognizer.initialize(modelPath, dictPath)) {
-                return;
+        if (!m_recognizer.isReady()) {
+            const QString modelPath = dir + QStringLiteral("/latin_ppocrv5_rec.onnx");
+            const QString dictPath = dir + QStringLiteral("/latin_ppocrv5_dict.txt");
+            if (QFileInfo::exists(modelPath) && QFileInfo::exists(dictPath)) {
+                m_recognizer.initialize(modelPath, dictPath);
+            }
+        }
+        if (!m_mathRecognizer.isReady()) {
+            const QString mathDir = dir + QStringLiteral("/math");
+            if (QFileInfo::exists(mathDir + QStringLiteral("/encoder_model.onnx")) &&
+                QFileInfo::exists(mathDir + QStringLiteral("/decoder_model.onnx"))) {
+                m_mathRecognizer.initialize(mathDir);
             }
         }
     }
@@ -102,6 +109,7 @@ void MainWindow::setupUi() {
 
     m_canvas = new CanvasWidget(m_scrollArea);
     m_canvas->setRecognizer(&m_recognizer);
+    m_canvas->setMathRecognizer(&m_mathRecognizer);
     m_scrollArea->setWidget(m_canvas);
     setCentralWidget(m_scrollArea);
 
@@ -221,7 +229,9 @@ void MainWindow::setupUi() {
     statusBar()->addPermanentWidget(zoomWidget);
 
     const QString htrState = m_recognizer.isReady()
-        ? QStringLiteral("Listo · Escritura (1) pasa a fuente · Libre (2) dibuja · Encajar hoja adapta sin scroll.")
+        ? (m_mathRecognizer.isReady()
+               ? QStringLiteral("Listo · Escritura (1) · Libre (2) · Mates (9: integrales, límites, fracciones) · Encajar hoja adapta sin scroll.")
+               : QStringLiteral("Listo · Escritura (1) pasa a fuente · Libre (2) dibuja · Encajar hoja adapta sin scroll."))
         : QStringLiteral("Aviso: modelo HTR no encontrado; Pluma Libre y dibujo activos.");
     statusBar()->showMessage(htrState);
 }
@@ -249,6 +259,17 @@ void MainWindow::setupMenuAndToolbars() {
     editMenu->addAction(actRedo);
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Convertir trazos seleccionados/página a texto"), QKeySequence(QStringLiteral("Ctrl+B")), this, &MainWindow::onConvertTextClicked);
+    editMenu->addAction(QStringLiteral("Convertir trazos seleccionados/página a ecuación matemática"), QKeySequence(QStringLiteral("Ctrl+M")), m_canvas, &CanvasWidget::convertHandwritingToMath);
+    editMenu->addAction(QStringLiteral("Insertar fórmula por teclado (LaTeX)..."), this, [this]() {
+        bool ok = false;
+        const QString latex = QInputDialog::getText(
+            this, QStringLiteral("Insertar ecuación matemática"),
+            QStringLiteral("Escribe en LaTeX (ej: \\int_{a}^{b} x^{2} dx, \\frac{a+b}{c}, \\sum_{i=1}^{n} i):"),
+            QLineEdit::Normal, QStringLiteral("\\int_{0}^{1} x^{2} dx"), &ok);
+        if (ok && !latex.trimmed().isEmpty()) {
+            m_canvas->insertMathLatex(latex);
+        }
+    });
     editMenu->addAction(QStringLiteral("Alinear trazos sin convertir a texto"), QKeySequence(QStringLiteral("Ctrl+L")), this, &MainWindow::onBeautifyInkClicked);
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Copiar selección"), QKeySequence::Copy, m_canvas, &CanvasWidget::copySelection);
@@ -375,10 +396,13 @@ void MainWindow::setupMenuAndToolbars() {
     };
 
     auto* actWritingPen = registerToolAction(QStringLiteral("✍ Escritura"), ToolKind::WritingPen,
-                                             QStringLiteral("Pluma Escritura (1): pasa lo escrito a texto alineado"), QStringLiteral("1"));
+                                             QStringLiteral("Pluma Escritura (1): pasa texto a tu fuente seleccionada"), QStringLiteral("1"));
     actWritingPen->setChecked(true);
     registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
-                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir a texto"), QStringLiteral("2"));
+                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
+    registerToolAction(QStringLiteral("∑ Mates"), ToolKind::MathPen,
+                       QStringLiteral("Pluma Matemática (9): integrales con límites, fracciones, raíces, sumatorias y símbolos en tu fuente"), QStringLiteral("9"));
+    tbTools->addSeparator();
     registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
                        QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"), QStringLiteral("3"));
     registerToolAction(QStringLiteral("🖍 Libre"), ToolKind::Highlighter,

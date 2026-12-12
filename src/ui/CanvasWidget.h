@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ml/HandwritingRecognizer.h"
+#include "ml/MathRecognizer.h"
 #include "model/Beautifier.h"
 #include "model/NoteTypes.h"
 
@@ -11,6 +12,7 @@
 #include <QTimer>
 #include <QUndoStack>
 #include <QWidget>
+#include <atomic>
 #include <memory>
 
 namespace Poppler {
@@ -31,6 +33,7 @@ public:
     Notebook* notebook() const { return m_notebook; }
     QUndoStack* undoStack() { return &m_undoStack; }
     void setRecognizer(HandwritingRecognizer* recognizer) { m_recognizer = recognizer; }
+    void setMathRecognizer(MathRecognizer* recognizer) { m_mathRecognizer = recognizer; }
 
     void setTool(ToolKind tool);
     ToolKind tool() const { return m_tool; }
@@ -74,6 +77,10 @@ public:
 
     /// Converts selected ink (or all ink on current page) to aligned text in the chosen font.
     void convertHandwritingToText();
+
+    /// Converts selected math strokes (or current page ink) into formatted 2D math in the chosen font.
+    void convertHandwritingToMath();
+    void insertMathLatex(const QString& latex);
 
     /// Beautifies & aligns strokes without converting them into a font.
     void beautifySelectionOrPage(const BeautifyOptions& opts = {});
@@ -139,15 +146,19 @@ private:
 
     bool eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages);
     void editOrCreateText(int pageIdx, const QPointF& pagePos);
+    void editMathItem(int pageIdx, int mathIdx);
     void pushPageSnapshot(int pageIdx, const QString& label, const Page& beforeState);
     void updateHoverCursor(const QPointF& widgetPos, bool isEraser);
 
     QRectF selectionBounds(int pageIdx) const;
     void commitPendingWriting();
+    void commitPendingMath();
     int applyRecognizedLinesToPage(int pageIdx, const QVector<RecognizedLine>& lines, const QSet<uint64_t>* limitToIds);
+    int applyRecognizedMathsToPage(int pageIdx, const QVector<RecognizedMath>& maths, const QSet<uint64_t>* limitToIds);
 
     Notebook* m_notebook = nullptr;
     HandwritingRecognizer* m_recognizer = nullptr;
+    MathRecognizer* m_mathRecognizer = nullptr;
     QUndoStack m_undoStack;
 
     ToolKind m_tool = ToolKind::WritingPen;
@@ -186,6 +197,7 @@ private:
     int m_selectionPage = -1;
     QSet<uint64_t> m_selectedStrokeIds;
     QSet<uint64_t> m_selectedTextIds;
+    QSet<uint64_t> m_selectedMathIds;
     QSet<uint64_t> m_selectedImageIds;
     QVector<QPointF> m_lassoPoly;
     bool m_draggingSelection = false;
@@ -196,11 +208,17 @@ private:
 
     QVector<Stroke> m_clipboardStrokes;
     QVector<TextItem> m_clipboardTexts;
+    QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
 
     QTimer m_writingConvertTimer;
     int m_writingConvertPage = -1;
     QVector<uint64_t> m_pendingWritingIds;
+
+    QTimer m_mathConvertTimer;
+    int m_mathConvertPage = -1;
+    QVector<uint64_t> m_pendingMathIds;
+    std::atomic<uint64_t> m_mathGeneration{0};
 };
 
 }  // namespace judanotes

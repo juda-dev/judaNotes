@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090D16"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="28%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="duragGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="duragTail" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="skinGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#7B482E"/>
+      <stop offset="100%" stop-color="#58311D"/>
+    </linearGradient>
+    <linearGradient id="capGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="stylusGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="45%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="sheetGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </linearGradient>
+    <clipPath id="squircleClip">
+      <rect x="24" y="24" width="464" height="464" rx="106" ry="106"/>
+    </clipPath>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- App Badge -->
+  <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#bgGrad)"/>
+  <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#topGlow)"/>
+
+  <!-- Subtle Geometric Grid Backdrop -->
+  <g clip-path="url(#squircleClip)" opacity="0.08" stroke="#93C5FD" stroke-width="1.5">
+    <path d="M96 24 V488 M160 24 V488 M224 24 V488 M288 24 V488 M352 24 V488 M416 24 V488"/>
+    <path d="M24 96 H488 M24 160 H488 M24 224 H488 M24 288 H488 M24 352 H488 M24 416 H488"/>
+  </g>
+
+  <g clip-path="url(#squircleClip)">
+    <!-- Minimalist Geometric Bust / Hoodie Collar (shifted subtly left for balanced composition) -->
+    <path d="M46 496 C54 396 116 352 198 352 C278 352 332 396 344 496 Z" fill="#1E293B"/>
+    <path d="M142 354 C170 384 224 384 248 354 L234 398 L156 398 Z" fill="#0F172A"/>
+
+    <!-- Neck & Clean Minimalist Head Silhouette (smooth refined side-3/4 contour) -->
+    <path d="M150 278 L150 364 C150 380 220 382 228 354 L232 292 Z" fill="#542F1C"/>
+    <path d="M132 196 C130 256 156 312 214 316 C246 318 266 300 272 276
+             C276 266 286 258 286 250 C286 242 278 234 276 222
+             C278 196 270 174 252 162 Z" fill="url(#skinGrad)"/>
+
+    <!-- Durag Trailing Cape & Knot -->
+    <path d="M122 192 C92 238 82 310 88 394 C106 396 128 374 140 340
+             C148 314 152 278 152 246 Z" fill="url(#duragTail)"/>
+    <path d="M120 218 C106 266 100 318 104 374" fill="none" stroke="#60A5FA" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+
+    <!-- Durag Skull Wrap -->
+    <path d="M116 202 C110 144 146 104 204 104 C252 104 282 134 284 176
+             C262 172 238 174 214 182 C188 192 170 226 166 250
+             C150 248 130 236 116 202 Z" fill="url(#duragGrad)"/>
+    <path d="M114 192 C152 198 190 192 238 180" fill="none" stroke="#93C5FD" stroke-width="5" stroke-linecap="round" opacity="0.78"/>
+    <ellipse cx="120" cy="202" rx="11" ry="8" transform="rotate(-18 120 202)" fill="#1D4ED8" stroke="#60A5FA" stroke-width="2"/>
+
+    <!-- Crisp Structured Cap -->
+    <path d="M118 172 C118 112 162 84 218 86 C266 88 292 120 294 166 Z" fill="url(#capGrad)"/>
+    <circle cx="210" cy="86" r="7" fill="#38BDF8"/>
+    <path d="M210 90 C216 118 216 144 212 166" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
+    <path d="M196 164 C242 152 308 154 348 176 C354 180 350 190 338 190
+             C292 182 238 178 188 180 Z" fill="#0B1120" stroke="#38BDF8" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M120 168 C154 164 178 164 198 165" fill="none" stroke="#38BDF8" stroke-width="4" stroke-linecap="round"/>
+
+    <!-- Clean White Note Sheet Accent (Bottom-Right, clear of head) -->
+    <g filter="url(#softShadow)">
+      <path d="M226 322 L454 300 C466 299 476 308 476 320 L476 494 L212 494 L212 338 C212 329 218 323 226 322 Z" fill="url(#sheetGrad)"/>
+      <line x1="242" y1="362" x2="446" y2="344" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
+      <line x1="242" y1="398" x2="446" y2="380" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
+      <line x1="242" y1="434" x2="398" y2="420" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
+      <!-- Clean ink writing stroke -->
+      <path d="M250 398 C268 378 282 410 302 388 C316 372 330 396 348 382 L364 378"
+            fill="none" stroke="#2563EB" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Sleek Stylus Pen coming cleanly from upper-right margin to write on sheet (never overlaps face) -->
+    <g filter="url(#softShadow)" transform="translate(368,376) rotate(36)">
+      <rect x="-10" y="-142" width="20" height="114" rx="7" fill="url(#stylusGrad)"/>
+      <rect x="-10" y="-48" width="20" height="20" rx="2" fill="#0F172A"/>
+      <polygon points="-9,-26 9,-26 0,6" fill="#E2E8F0"/>
+      <polygon points="-3,-2 3,-2 0,9" fill="#2563EB"/>
+    </g>
+  </g>
+
+  <!-- Crisp Outer Rim Highlight -->
+  <rect x="25.5" y="25.5" width="461" height="461" rx="104.5" ry="104.5"
+        fill="none" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="3"/>
+</svg>

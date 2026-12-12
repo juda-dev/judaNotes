@@ -32,6 +32,9 @@ void loadBundledFonts() {
 
 QIcon loadAppIcon() {
     const QStringList iconCandidates = {
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../share/icons/hicolor/scalable/apps/judanotes.svg"),
+        QStringLiteral("/usr/local/share/icons/hicolor/scalable/apps/judanotes.svg"),
+        QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/judanotes.svg"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../share/icons/hicolor/512x512/apps/judanotes.png"),
         QStringLiteral("/usr/local/share/icons/hicolor/512x512/apps/judanotes.png"),
         QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/judanotes.png"),

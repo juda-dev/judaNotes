@@ -419,7 +419,8 @@ void MainWindow::setupMenuAndToolbars() {
     auto* eraserSizeGroup = new QActionGroup(mEraserMenu);
     eraserSizeGroup->setExclusive(true);
     const QList<QPair<QString, double>> eraserSizes = {
-        {QStringLiteral("Fino (5 pt · 1 letra)"), 5.0},
+        {QStringLiteral("Diminuto (1.5 pt · 1 letra exacta)"), 1.5},
+        {QStringLiteral("Fino (4 pt · letra)"), 4.0},
         {QStringLiteral("Medio (10 pt)"), 10.0},
         {QStringLiteral("Grande (18 pt)"), 18.0},
         {QStringLiteral("Extra (28 pt)"), 28.0},
@@ -428,14 +429,14 @@ void MainWindow::setupMenuAndToolbars() {
         const auto& es = eraserSizes[idx];
         auto* aSize = mEraserMenu->addAction(es.first);
         aSize->setCheckable(true);
-        if (idx == 1) {
+        if (idx == 2) {
             aSize->setChecked(true);
         }
         eraserSizeGroup->addAction(aSize);
         connect(aSize, &QAction::triggered, this, [this, r = es.second, actEraser]() {
             m_canvas->setEraserRadius(r);
             actEraser->trigger();
-            statusBar()->showMessage(QStringLiteral("Borrador ajustado a %1 pt.").arg(qRound(r)), 2500);
+            statusBar()->showMessage(QStringLiteral("Borrador ajustado a %1 pt.").arg(QString::number(r, 'g', 3)), 2500);
         });
     }
     btnEraser->setMenu(mEraserMenu);

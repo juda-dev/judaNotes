@@ -13,6 +13,7 @@
 #include <QFontDatabase>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTextLayout>
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QTemporaryDir>
@@ -942,6 +943,100 @@ static void testProportionalFontSizingAndFastLasso() {
               << "ms, denseErase40=" << eraseElapsedMs << "ms)\n";
 }
 
+static void testTinySingleLetterEraserAndBridge() {
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+
+    Notebook nb;
+    Page pg;
+    TextItem ti;
+    ti.id = nextItemId();
+    ti.pos = QPointF(60.0, 120.0);
+    ti.text = QStringLiteral("Valnereta");
+    ti.fontSize = 12.5;
+    ti.fontFamily = QStringLiteral("Coming Soon");
+    pg.texts.push_back(ti);
+    nb.pages.push_back(pg);
+
+    // Measure exact center of narrow 'l' (index 2 in "Valnereta").
+    QImage dpi72(1, 1, QImage::Format_RGB32);
+    dpi72.setDotsPerMeterX(2835);
+    dpi72.setDotsPerMeterY(2835);
+    QFont f(QStringLiteral("Coming Soon"));
+    f.setPointSizeF(12.5);
+    f.setWeight(QFont::Light);
+    QFontMetricsF fm(f, &dpi72);
+    QTextLayout layout(ti.text, f, &dpi72);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    line.setLineWidth(500.0);
+    layout.endLayout();
+    const double lx0 = ti.pos.x() + line.cursorToX(2);
+    const double lx1 = ti.pos.x() + line.cursorToX(3);
+    const QPointF lCenter(0.5 * (lx0 + lx1), ti.pos.y() + fm.ascent() * 0.65);
+
+    CanvasWidget canvas;
+    canvas.setRecognizer(&rec);
+    canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    canvas.setNotebook(&nb);
+    canvas.setEraserRadius(1.5);
+    REQUIRE(std::abs(canvas.eraserRadius() - 1.5) < 0.01);
+
+    // 1) Diminuto (1.5pt) must erase ONLY the narrow 'l', keeping "Va" and "nereta" intact.
+    canvas.eraseAtPoint(0, lCenter, false);
+    REQUIRE(nb.pages[0].texts.size() == 2);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Va"));
+    REQUIRE(nb.pages[0].texts[1].text == QStringLiteral("nereta"));
+
+    // 2) Even with Fino (4.0pt) where circle edge touches 'a' and 'n', only single nearest char is erased.
+    canvas.undoStack()->undo();
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    canvas.setEraserRadius(4.0);
+    canvas.eraseAtPoint(0, lCenter, false);
+    REQUIRE(nb.pages[0].texts.size() == 2);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("Va"));
+    REQUIRE(nb.pages[0].texts[1].text == QStringLiteral("nereta"));
+
+    // 3) Re-writing inside the gap bridges "Va" + char + "nereta" back into a single word without spaces.
+    const double yTop = ti.pos.y() + 2.0;
+    const double yBot = ti.pos.y() + fm.ascent();
+    const double midX = 0.5 * (lx0 + lx1);
+    Stroke iStem;
+    iStem.id = nextItemId();
+    iStem.points = {{midX, yTop + 4.0, 0.55f}, {midX, yBot, 0.55f}};
+    Stroke iDot;
+    iDot.id = nextItemId();
+    iDot.points = {{midX, yTop, 0.55f}, {midX + 0.5, yTop + 1.2, 0.55f}};
+    nb.pages[0].strokes.push_back(iStem);
+    nb.pages[0].strokes.push_back(iDot);
+    canvas.convertHandwritingToText();
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text.startsWith(QStringLiteral("Va")));
+    REQUIRE(nb.pages[0].texts[0].text.endsWith(QStringLiteral("nereta")));
+    REQUIRE(!nb.pages[0].texts[0].text.contains(QLatin1Char(' ')));
+
+    // 4) Single thin 'i' in "mi" with radius 1.5pt deletes ONLY 'i', leaving "m".
+    nb.pages[0].texts.clear();
+    nb.pages[0].texts.push_back({nextItemId(), QPointF(100.0, 200.0), QStringLiteral("mi"), QColor(18, 22, 32), 12.5, QStringLiteral("Coming Soon")});
+    QTextLayout miLayout(QStringLiteral("mi"), f, &dpi72);
+    miLayout.beginLayout();
+    QTextLine miLine = miLayout.createLine();
+    miLine.setLineWidth(500.0);
+    miLayout.endLayout();
+    const QPointF iCenter(100.0 + 0.5 * (miLine.cursorToX(1) + miLine.cursorToX(2)), 200.0 + fm.ascent() * 0.65);
+    canvas.setEraserRadius(1.5);
+    canvas.eraseAtPoint(0, iCenter, false);
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("m"));
+
+    // Verify minimum clamp (1.0 pt).
+    canvas.setEraserRadius(0.2);
+    REQUIRE(std::abs(canvas.eraserRadius() - 1.0) < 0.01);
+
+    std::cout << "[PASS] testTinySingleLetterEraserAndBridge (result=" << nb.pages[0].texts[0].text.toStdString() << ")\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -955,5 +1050,6 @@ int main(int argc, char* argv[]) {
     testMathLayoutAndOnnxRecognizer();
     testSurgicalMathEraserAndSlotFill();
     testProportionalFontSizingAndFastLasso();
+    testTinySingleLetterEraserAndBridge();
     return 0;
 }

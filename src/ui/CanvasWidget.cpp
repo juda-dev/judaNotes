@@ -230,6 +230,10 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
     const QStringList paragraphs = t.text.split(QLatin1Char('\n'));
     double curY = t.pos.y();
     bool anyErased = false;
+    const bool singleCharMode = (radius <= 4.5);
+    int bestLineIdx = -1;
+    int bestCharIdx = -1;
+    double bestScore = 1e18;
 
     for (const QString& para : paragraphs) {
         if (para.isEmpty()) {
@@ -258,12 +262,24 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
                 const double x0 = t.pos.x() + line.cursorToX(idx);
                 const double x1 = t.pos.x() + line.cursorToX(idx + 1);
                 const double left = std::min(x0, x1);
-                const double width = std::max(4.0, std::abs(x1 - x0));
+                const double width = std::max(1.2, std::abs(x1 - x0));
                 const QRectF cRect(left, curY + glyphTopOffset, width, std::max(8.0, glyphBotOffset - glyphTopOffset));
                 const QString chStr = para.mid(idx, 1);
                 const bool isSpace = chStr.at(0).isSpace();
-                const bool hit = !isSpace && rectHitsCircle(cRect, center, radius);
-                if (hit) {
+                bool hit = !isSpace && rectHitsCircle(cRect, center, radius);
+                if (hit && singleCharMode) {
+                    const double rx = std::clamp(center.x(), cRect.left(), cRect.right());
+                    const double ry = std::clamp(center.y(), cRect.top(), cRect.bottom());
+                    const double rectDist = std::hypot(center.x() - rx, center.y() - ry);
+                    const double centerDist = std::hypot(center.x() - cRect.center().x(), (center.y() - cRect.center().y()) * 0.45);
+                    const double score = rectDist * 100.0 + centerDist;
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestLineIdx = visualLines.size();
+                        bestCharIdx = vl.chars.size();
+                    }
+                    hit = false;
+                } else if (hit) {
                     anyErased = true;
                 }
                 vl.chars.push_back({chStr, cRect, hit});
@@ -272,6 +288,11 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
             curY += lineSpacing;
         }
         layout.endLayout();
+    }
+
+    if (singleCharMode && bestLineIdx >= 0 && bestCharIdx >= 0) {
+        visualLines[bestLineIdx].chars[bestCharIdx].erased = true;
+        anyErased = true;
     }
 
     if (!anyErased) {
@@ -464,7 +485,7 @@ void CanvasWidget::setStrokeWidth(double w) {
 }
 
 void CanvasWidget::setEraserRadius(double r) {
-    m_eraserRadius = std::clamp(r, 3.0, 48.0);
+    m_eraserRadius = std::clamp(r, 1.0, 48.0);
     if (m_hoverVisible) {
         update();
     }
@@ -930,10 +951,10 @@ QRectF CanvasWidget::textItemBounds(const TextItem& t, double pageWidth) const {
     const QFontMetricsF fm = metricsInPageCoords(t.fontFamily, t.fontSize);
     const double maxW = std::max(40.0, pageWidth - t.pos.x() - 16.0);
     QRectF br = fm.boundingRect(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
-    if (br.width() < 12.0) {
-        br.setWidth(24.0);
+    if (br.width() < 4.0) {
+        br.setWidth(8.0);
     }
-    if (br.height() < 12.0) {
+    if (br.height() < 6.0) {
         br.setHeight(fm.height());
     }
     return br;
@@ -1470,7 +1491,7 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
 
     if (m_hoverVisible && (m_tool == ToolKind::Eraser || m_hoverEraser ||
                            (m_drawing && m_activeEffectiveTool == ToolKind::Eraser))) {
-        const double rPx = std::max(3.5, m_eraserRadius * m_zoom);
+        const double rPx = std::max(2.5, m_eraserRadius * m_zoom);
         p.save();
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setBrush(QColor(239, 68, 68, 22));
@@ -1645,14 +1666,16 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
 
 void CanvasWidget::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_BracketLeft) {
-        setEraserRadius(m_eraserRadius - 2.0);
-        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(qRound(m_eraserRadius)));
+        const double step = (m_eraserRadius <= 5.5) ? 0.5 : 2.0;
+        setEraserRadius(m_eraserRadius - step);
+        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(QString::number(m_eraserRadius, 'g', 3)));
         event->accept();
         return;
     }
     if (event->key() == Qt::Key_BracketRight) {
-        setEraserRadius(m_eraserRadius + 2.0);
-        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(qRound(m_eraserRadius)));
+        const double step = (m_eraserRadius < 5.0) ? 0.5 : 2.0;
+        setEraserRadius(m_eraserRadius + step);
+        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(QString::number(m_eraserRadius, 'g', 3)));
         event->accept();
         return;
     }
@@ -2540,8 +2563,9 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             targetTopY = 0.55 * centeredTopY + 0.45 * targetTopY;
         }
         double targetX = rl.bounds.left();
-        const double rx0 = rl.bounds.left();
-        const double rx1 = rl.bounds.right();
+        const double xPadTrim = std::min(bboxPad, rl.bounds.width() * 0.25);
+        const double rx0 = rl.bounds.left() + xPadTrim;
+        const double rx1 = rl.bounds.right() - xPadTrim;
         const double rcx = rl.bounds.center().x();
 
         int sameLineIdx = -1;

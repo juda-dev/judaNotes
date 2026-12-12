@@ -131,8 +131,10 @@ private:
     int visibleCenterPage() const;
 
     void ensurePageCache(int pageIdx);
+    void patchPageCacheArea(int pageIdx, const QRectF& pageArea);
     void renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect);
-    void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected) const;
+    void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected,
+                         const QRectF* clipPageRect = nullptr) const;
     void prepareSelectionDragCache(int pageIdx);
     QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
     QRectF cachedSelectionBounds(int pageIdx) const;
@@ -196,6 +198,7 @@ private:
     Stroke m_activeStroke;
     QPointF m_shapeStart;
     QPointF m_shapeEnd;
+    QPointF m_lastErasePagePos;
     QPointF m_lastPanGlobal;
     qint64 m_lastTabletMs = 0;
 

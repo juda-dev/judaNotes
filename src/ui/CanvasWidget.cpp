@@ -737,34 +737,55 @@ void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& t
     p.scale(m_zoom, m_zoom);
 
     const double step = std::max(8.0, pg.gridSize);
+    const QRectF vis = p.hasClipping() ? p.clipBoundingRect().adjusted(-2.0, -2.0, 2.0, 2.0)
+                                       : QRectF(0.0, 0.0, pg.width, pg.height);
+    const double xStart = std::max(0.0, vis.left());
+    const double xEnd = std::min(pg.width, vis.right());
+    const double yStart = std::max(0.0, vis.top());
+    const double yEnd = std::min(pg.height, vis.bottom());
+
     if (pg.background == BackgroundKind::Grid) {
         p.setPen(QPen(QColor(214, 228, 245), 0.70 / std::max(0.75, m_zoom)));
-        for (double x = step; x < pg.width; x += step) {
-            p.drawLine(QPointF(x, 0), QPointF(x, pg.height));
+        const double gx0 = std::max(step, std::ceil(xStart / step) * step);
+        for (double x = gx0; x <= xEnd; x += step) {
+            p.drawLine(QPointF(x, yStart), QPointF(x, yEnd));
         }
-        for (double y = step; y < pg.height; y += step) {
-            p.drawLine(QPointF(0, y), QPointF(pg.width, y));
+        const double gy0 = std::max(step, std::ceil(yStart / step) * step);
+        for (double y = gy0; y <= yEnd; y += step) {
+            p.drawLine(QPointF(xStart, y), QPointF(xEnd, y));
         }
-        p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
-        p.drawLine(QPointF(step * 3.0, 0), QPointF(step * 3.0, pg.height));
+        if (step * 3.0 >= xStart && step * 3.0 <= xEnd) {
+            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
+            p.drawLine(QPointF(step * 3.0, yStart), QPointF(step * 3.0, yEnd));
+        }
     } else if (pg.background == BackgroundKind::Ruled) {
         p.setPen(QPen(QColor(208, 224, 244), 0.75 / std::max(0.75, m_zoom)));
-        for (double y = step * 2.0; y < pg.height; y += step) {
-            p.drawLine(QPointF(0, y), QPointF(pg.width, y));
+        const double gy0 = std::max(step * 2.0, std::ceil(yStart / step) * step);
+        for (double y = gy0; y <= yEnd; y += step) {
+            p.drawLine(QPointF(xStart, y), QPointF(xEnd, y));
         }
-        p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
-        p.drawLine(QPointF(step * 3.0, 0), QPointF(step * 3.0, pg.height));
+        if (step * 3.0 >= xStart && step * 3.0 <= xEnd) {
+            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
+            p.drawLine(QPointF(step * 3.0, yStart), QPointF(step * 3.0, yEnd));
+        }
     } else if (pg.background == BackgroundKind::Isometric) {
         p.setPen(QPen(QColor(214, 226, 240), 0.65 / std::max(0.75, m_zoom)));
         const double dx = step * std::cos(3.14159265358979323846 / 6.0);
         const double dy = step * std::sin(3.14159265358979323846 / 6.0);
         const double spanY = pg.width * (dy / dx);
-        for (double x = dx; x < pg.width; x += dx) {
-            p.drawLine(QPointF(x, 0), QPointF(x, pg.height));
+        const double ix0 = std::max(dx, std::ceil(xStart / dx) * dx);
+        for (double x = ix0; x <= xEnd; x += dx) {
+            p.drawLine(QPointF(x, yStart), QPointF(x, yEnd));
         }
         for (double y = -spanY; y <= pg.height + spanY; y += step) {
-            p.drawLine(QPointF(0, y), QPointF(pg.width, y + spanY));
-            p.drawLine(QPointF(0, y), QPointF(pg.width, y - spanY));
+            const double maxLineY = std::max({y, y + spanY});
+            const double minLineY = std::min({y, y - spanY});
+            if (maxLineY >= yStart && y - spanY <= yEnd) {
+                p.drawLine(QPointF(0, y), QPointF(pg.width, y + spanY));
+            }
+            if (y >= yStart && minLineY <= yEnd) {
+                p.drawLine(QPointF(0, y), QPointF(pg.width, y - spanY));
+            }
         }
     }
     p.restore();
@@ -1055,26 +1076,50 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
     pushPageSnapshot(pageIdx, QStringLiteral("Resaltar palabra"), before);
 }
 
-void CanvasWidget::renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected) const {
+void CanvasWidget::renderPageItems(QPainter& p,
+                                   const Page& pg,
+                                   bool onlySelected,
+                                   bool excludeSelected,
+                                   const QRectF* clipPageRect) const {
     auto wantStroke = [&](const Stroke& s) {
-        if (!onlySelected && !excludeSelected) return true;
-        const bool sel = m_selectedStrokeIds.contains(s.id);
-        return onlySelected ? sel : !sel;
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedStrokeIds.contains(s.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !s.boundingBox().intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
     };
     auto wantText = [&](const TextItem& t) {
-        if (!onlySelected && !excludeSelected) return true;
-        const bool sel = m_selectedTextIds.contains(t.id);
-        return onlySelected ? sel : !sel;
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedTextIds.contains(t.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !textItemBounds(t, pg.width).adjusted(-4.0, -4.0, 4.0, 4.0).intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
     };
     auto wantMath = [&](const MathItem& m) {
-        if (!onlySelected && !excludeSelected) return true;
-        const bool sel = m_selectedMathIds.contains(m.id);
-        return onlySelected ? sel : !sel;
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedMathIds.contains(m.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !MathLayout::bounds(m).adjusted(-6.0, -6.0, 6.0, 6.0).intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
     };
     auto wantImage = [&](const ImageItem& im) {
-        if (!onlySelected && !excludeSelected) return true;
-        const bool sel = m_selectedImageIds.contains(im.id);
-        return onlySelected ? sel : !sel;
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedImageIds.contains(im.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !im.rect.intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
     };
 
     for (const auto& im : pg.images) {
@@ -1097,6 +1142,9 @@ void CanvasWidget::renderPageItems(QPainter& p, const Page& pg, bool onlySelecte
     }
     if (!onlySelected) {
         for (const auto& wh : pg.wordHighlights) {
+            if (clipPageRect && !Beautifier::wordHighlightBounds(wh).intersects(*clipPageRect)) {
+                continue;
+            }
             Beautifier::renderWordHighlight(p, wh);
         }
     }
@@ -1115,6 +1163,40 @@ void CanvasWidget::renderPageItems(QPainter& p, const Page& pg, bool onlySelecte
             MathLayout::render(p, m);
         }
     }
+}
+
+void CanvasWidget::patchPageCacheArea(int pageIdx, const QRectF& pageArea) {
+    if (pageIdx == m_selectionPage) {
+        m_selBoxDirty = true;
+    }
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size() || !m_pageCache.contains(pageIdx)) {
+        invalidatePageCache(pageIdx);
+        return;
+    }
+    const Page& pg = m_notebook->pages[pageIdx];
+    const QRectF clippedPage = pageArea.intersected(QRectF(0.0, 0.0, pg.width, pg.height));
+    if (clippedPage.isEmpty()) {
+        return;
+    }
+    QPixmap& pix = m_pageCache[pageIdx];
+    QPainter p(&pix);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const QRectF logicalClip(clippedPage.left() * m_zoom,
+                             clippedPage.top() * m_zoom,
+                             clippedPage.width() * m_zoom,
+                             clippedPage.height() * m_zoom);
+    p.setClipRect(logicalClip);
+    const QRectF logicalFull(0, 0, pg.width * m_zoom, pg.height * m_zoom);
+    renderBackground(p, pg, logicalFull);
+
+    p.save();
+    p.scale(m_zoom, m_zoom);
+    const bool skipSel = (m_excludeSelectionFromCache && pageIdx == m_selectionPage);
+    renderPageItems(p, pg, /*onlySelected=*/false, /*excludeSelected=*/skipSel, &clippedPage);
+    p.restore();
 }
 
 QRectF CanvasWidget::pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const {
@@ -1602,6 +1684,7 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     if (effectiveTool == ToolKind::Eraser) {
         m_beforeEditSnapshot = pg;
         m_drawing = true;
+        m_lastErasePagePos = pagePos;
         m_eraseDirty = eraseAt(pageIdx, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier, true);
         return;
     }
@@ -1694,6 +1777,10 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
     Page& pg = m_notebook->pages[m_activePage];
 
     if (m_activeEffectiveTool == ToolKind::Eraser) {
+        if (std::hypot(pagePos.x() - m_lastErasePagePos.x(), pagePos.y() - m_lastErasePagePos.y()) < (1.2 / m_zoom)) {
+            return;
+        }
+        m_lastErasePagePos = pagePos;
         m_eraseDirty |= eraseAt(m_activePage, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier, false);
         return;
     }
@@ -2051,14 +2138,24 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     }
     Page& pg = m_notebook->pages[pageIdx];
     const double radius = m_eraserRadius;
+    const double pad = radius + 12.0;
+    QRectF dirtyPageRect(pagePos.x() - pad, pagePos.y() - pad, pad * 2.0, pad * 2.0);
     bool changed = false;
 
     for (int i = pg.strokes.size() - 1; i >= 0; --i) {
         if (!includeLayer0AndImages && pg.strokes[i].layer == 0) {
             continue;
         }
+        const bool wholeUnit = (pg.strokes[i].isShape || pg.strokes[i].isHighlightRect || pg.strokes[i].points.size() <= 1);
+        const double bwPad = pg.strokes[i].baseWidth + 6.0;
         QVector<Stroke> pieces;
         if (eraseStrokeByCircle(pg.strokes[i], pagePos, radius, pieces)) {
+            if (wholeUnit) {
+                dirtyPageRect = dirtyPageRect.united(pg.strokes[i].boundingBox().adjusted(-6.0, -6.0, 6.0, 6.0));
+            } else {
+                const double localR = radius + bwPad;
+                dirtyPageRect = dirtyPageRect.united(QRectF(pagePos.x() - localR, pagePos.y() - localR, localR * 2.0, localR * 2.0));
+            }
             pg.strokes.removeAt(i);
             for (int k = 0; k < pieces.size(); ++k) {
                 pg.strokes.insert(i + k, std::move(pieces[k]));
@@ -2068,8 +2165,17 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     }
 
     for (int i = pg.texts.size() - 1; i >= 0; --i) {
+        const TextItem& ti = pg.texts[i];
+        if (pagePos.y() < ti.pos.y() - radius - 8.0) {
+            continue;
+        }
+        const QRectF tb = textItemBounds(ti, pg.width);
+        if (!rectHitsCircle(tb.adjusted(-4.0, -4.0, 4.0, 4.0), pagePos, radius)) {
+            continue;
+        }
         QVector<TextItem> remaining;
-        if (eraseTextCharacters(pg.texts[i], pg.width, pagePos, radius, remaining)) {
+        if (eraseTextCharacters(ti, pg.width, pagePos, radius, remaining)) {
+            dirtyPageRect = dirtyPageRect.united(tb.adjusted(-8.0, -8.0, 8.0, 8.0));
             pg.texts.removeAt(i);
             for (int k = 0; k < remaining.size(); ++k) {
                 pg.texts.insert(i + k, std::move(remaining[k]));
@@ -2079,20 +2185,31 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     }
 
     for (int i = pg.wordHighlights.size() - 1; i >= 0; --i) {
-        if (rectHitsCircle(Beautifier::wordHighlightBounds(pg.wordHighlights[i]), pagePos, radius)) {
+        const WordHighlight& wh = pg.wordHighlights[i];
+        if (std::abs(wh.pos.y() - pagePos.y()) > wh.fontSize * 2.5 + radius ||
+            pagePos.x() < wh.pos.x() - wh.thickness - radius - 8.0) {
+            continue;
+        }
+        const QRectF wb = Beautifier::wordHighlightBounds(wh);
+        if (rectHitsCircle(wb, pagePos, radius)) {
+            dirtyPageRect = dirtyPageRect.united(wb.adjusted(-6.0, -6.0, 6.0, 6.0));
             pg.wordHighlights.removeAt(i);
             changed = true;
         }
     }
 
     for (int i = pg.maths.size() - 1; i >= 0; --i) {
-        if (!rectHitsCircle(MathLayout::bounds(pg.maths[i]).adjusted(-6.0, -6.0, 6.0, 6.0), pagePos, radius)) {
+        const QRectF mb = MathLayout::bounds(pg.maths[i]).adjusted(-6.0, -6.0, 6.0, 6.0);
+        if (!rectHitsCircle(mb, pagePos, radius)) {
             continue;
         }
         bool removeItem = false;
         if (MathLayout::eraseAt(pg.maths[i], pagePos, radius, allowDeleteSlot, removeItem)) {
+            dirtyPageRect = dirtyPageRect.united(mb.adjusted(-8.0, -8.0, 14.0, 8.0));
             if (removeItem) {
                 pg.maths.removeAt(i);
+            } else {
+                dirtyPageRect = dirtyPageRect.united(MathLayout::bounds(pg.maths[i]).adjusted(-8.0, -8.0, 14.0, 8.0));
             }
             changed = true;
         }
@@ -2101,6 +2218,7 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     if (includeLayer0AndImages) {
         for (int i = pg.images.size() - 1; i >= 0; --i) {
             if (pg.images[i].rect.contains(pagePos)) {
+                dirtyPageRect = dirtyPageRect.united(pg.images[i].rect.adjusted(-4.0, -4.0, 4.0, 4.0));
                 pg.images.removeAt(i);
                 changed = true;
             }
@@ -2108,8 +2226,8 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
     }
 
     if (changed) {
-        invalidatePageCache(pageIdx);
-        update(pageRectWidget(pageIdx).toAlignedRect());
+        patchPageCacheArea(pageIdx, dirtyPageRect);
+        update(pageRectToWidgetRect(pageIdx, dirtyPageRect).toAlignedRect());
     }
     return changed;
 }

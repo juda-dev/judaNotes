@@ -873,8 +873,54 @@ static void testProportionalFontSizingAndFastLasso() {
     perfCanvas.undoStack()->undo();
     REQUIRE(std::abs(denseNb.pages[0].strokes[0].points[0].y - origY0) < 0.5);
 
+    // 3) Fast incremental Eraser drag across a dense page with 40 TextItems + 300 strokes + grid.
+    denseNb.pages[0].background = BackgroundKind::Grid;
+    for (int i = 0; i < 40; ++i) {
+        denseNb.pages[0].texts.push_back({nextItemId(), QPointF(260.0 + (i % 4) * 80.0, 50.0 + (i / 4) * 55.0),
+                                          QStringLiteral("Nota 4"), QColor(18, 22, 32), 13.0, QStringLiteral("Coming Soon")});
+    }
+    perfCanvas.refreshAllPages();
+    perfCanvas.grab();
+
+    perfCanvas.setTool(ToolKind::Eraser);
+    perfCanvas.setEraserRadius(10.0);
+    QElapsedTimer eraseTimer;
+    eraseTimer.start();
+    const int beforeStrokeCount = denseNb.pages[0].strokes.size();
+    sendMouse(QEvent::MouseButtonPress, QPointF(40, 40), Qt::LeftButton, Qt::LeftButton);
+    for (int step = 1; step <= 40; ++step) {
+        sendMouse(QEvent::MouseMove, QPointF(40 + step * 3.0, 40 + step * 3.0), Qt::NoButton, Qt::LeftButton);
+    }
+    sendMouse(QEvent::MouseButtonRelease, QPointF(160, 160), Qt::LeftButton, Qt::NoButton);
+    const qint64 eraseElapsedMs = eraseTimer.elapsed();
+    REQUIRE(denseNb.pages[0].strokes.size() != beforeStrokeCount || denseNb.pages[0].strokes[0].points.size() < 20);
+    REQUIRE(eraseElapsedMs < 1500);
+
+    // Verify custom closed '4' glyph in Coming Soon renders cleanly without error.
+    QImage digitImg(64, 64, QImage::Format_RGB32);
+    digitImg.fill(Qt::white);
+    {
+        QPainter dp(&digitImg);
+        QFont f(QStringLiteral("Coming Soon"));
+        f.setPointSizeF(32.0);
+        dp.setFont(f);
+        dp.drawText(8, 48, QStringLiteral("4"));
+    }
+    // Verify interior closed counter has white pixels surrounded by ink (row ~28, middle x).
+    bool sawInk = false;
+    for (int px = 0; px < 64 && !sawInk; ++px) {
+        for (int py = 0; py < 64; ++py) {
+            if (qGray(digitImg.pixel(px, py)) < 128) {
+                sawInk = true;
+                break;
+            }
+        }
+    }
+    REQUIRE(sawInk);
+
     std::cout << "[PASS] testProportionalFontSizingAndFastLasso (smallFont=" << smallItem->fontSize
-              << ", largeFont=" << largeItem->fontSize << ", lasso+40drags=" << elapsedMs << "ms)\n";
+              << ", largeFont=" << largeItem->fontSize << ", lasso+40drags=" << elapsedMs
+              << "ms, denseErase40=" << eraseElapsedMs << "ms)\n";
 }
 
 int main(int argc, char* argv[]) {

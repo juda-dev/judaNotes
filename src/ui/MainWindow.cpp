@@ -116,6 +116,12 @@ void MainWindow::setupUi() {
     connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
         syncPageInspector();
         refreshThumbnails();
+        if (m_scrollArea && m_canvas) {
+            const bool fitSingle = (m_canvas->zoomMode() == CanvasWidget::ZoomMode::FitPage && m_notebook.pages.size() <= 1);
+            m_scrollArea->setHorizontalScrollBarPolicy(
+                m_canvas->zoomMode() == CanvasWidget::ZoomMode::Manual ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+            m_scrollArea->setVerticalScrollBarPolicy(fitSingle ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+        }
     });
     connect(m_canvas, &CanvasWidget::zoomChanged, this, [this](double z) {
         m_updatingUi = true;
@@ -132,6 +138,12 @@ void MainWindow::setupUi() {
         if (m_btnFitWidth) {
             m_btnFitWidth->setChecked(mode == CanvasWidget::ZoomMode::FitWidth);
         }
+        if (m_scrollArea) {
+            const bool fitSingle = (mode == CanvasWidget::ZoomMode::FitPage && m_notebook.pages.size() <= 1);
+            m_scrollArea->setHorizontalScrollBarPolicy(
+                mode == CanvasWidget::ZoomMode::Manual ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+            m_scrollArea->setVerticalScrollBarPolicy(fitSingle ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+        }
         m_updatingUi = false;
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
@@ -141,6 +153,10 @@ void MainWindow::setupUi() {
 
     // Bottom-right Zoom & Fit Cluster (ergonomic placement, keeps top bar compact).
     auto* zoomWidget = new QWidget(this);
+    zoomWidget->setStyleSheet(QStringLiteral(
+        "QToolButton { padding: 3px 8px; border-radius: 4px; border: 1px solid transparent; }"
+        "QToolButton:checked { background: rgba(59, 130, 246, 0.28); border: 1px solid #3b82f6; color: #eff6ff; }"
+        "QToolButton:hover:!checked { background: rgba(148, 163, 184, 0.16); }"));
     auto* zoomLay = new QHBoxLayout(zoomWidget);
     zoomLay->setContentsMargins(0, 1, 4, 1);
     zoomLay->setSpacing(4);
@@ -149,9 +165,10 @@ void MainWindow::setupUi() {
     m_btnFitPage->setText(QStringLiteral("Encajar hoja"));
     m_btnFitPage->setCheckable(true);
     m_btnFitPage->setChecked(true);
-    m_btnFitPage->setToolTip(QStringLiteral("Ajusta la hoja al tamaño máximo sin barras de scroll"));
+    m_btnFitPage->setToolTip(QStringLiteral("Ajusta la hoja al máximo sin barras de scroll"));
     connect(m_btnFitPage, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, m_scrollArea->viewport()->size());
+        m_canvas->jumpToPage(m_canvas->currentPageIndex());
     });
 
     m_btnFitWidth = new QToolButton(zoomWidget);
@@ -250,8 +267,13 @@ void MainWindow::setupMenuAndToolbars() {
     });
 
     const QString compactBarCss = QStringLiteral(
-        "QToolBar { spacing: 3px; padding: 2px 6px; border: none; }"
-        "QToolButton { padding: 3px 6px; border-radius: 4px; }"
+        "QToolBar { spacing: 5px; padding: 3px 8px; border: none; }"
+        "QToolButton { padding: 4px 8px; border-radius: 4px; }"
+        "QToolButton[popupMode=\"2\"] { padding: 4px 22px 4px 8px; }"
+        "QToolButton[popupMode=\"1\"] { padding: 4px 26px 4px 8px; }"
+        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 6px; width: 10px; }"
+        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 18px; }"
+        "QToolButton::menu-arrow { width: 8px; height: 8px; }"
         "QToolButton:checked { background: rgba(59, 130, 246, 0.25); border: 1px solid #3b82f6; }");
 
     // Toolbar 1 (Compact): File dropdown, Save, Insert Image/PDF, Undo/Redo, Font, Pages, Panel.
@@ -357,10 +379,10 @@ void MainWindow::setupMenuAndToolbars() {
     actWritingPen->setChecked(true);
     registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
                        QStringLiteral("Pluma Libre (2): trazo libre sin convertir a texto"), QStringLiteral("2"));
-    registerToolAction(QStringLiteral("🖍 Palabra"), ToolKind::WordHighlighter,
-                       QStringLiteral("Resaltar Palabra (3): resalta contorno de palabra o título"), QStringLiteral("3"));
+    registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
+                       QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"), QStringLiteral("3"));
     registerToolAction(QStringLiteral("🖍 Libre"), ToolKind::Highlighter,
-                       QStringLiteral("Resaltador Libre (4): marca libre debajo del texto"), QStringLiteral("4"));
+                       QStringLiteral("Resaltador Libre (4): trazo libre transparente debajo del texto"), QStringLiteral("4"));
 
     // Eraser button + stable size selector menu (`InstantPopup` / `MenuButtonPopup`).
     auto* actEraser = registerToolAction(QStringLiteral("⌫ Borrar"), ToolKind::Eraser,
@@ -419,7 +441,6 @@ void MainWindow::setupMenuAndToolbars() {
     mShapes->addAction(actRect);
     mShapes->addAction(actEllipse);
     btnShapes->setDefaultAction(actLine);
-    btnShapes->setText(QStringLiteral("▭ Figuras"));
     connect(mShapes, &QMenu::triggered, this, [btnShapes](QAction* chosen) {
         btnShapes->setDefaultAction(chosen);
     });

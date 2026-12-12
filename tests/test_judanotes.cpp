@@ -429,6 +429,28 @@ static void testSurgicalEraserWordJoinAndAutoFit() {
     REQUIRE(canvas.zoom() > smallFitZoom);
     REQUIRE(canvas.minimumSize().width() <= 1240);
     REQUIRE(canvas.minimumSize().height() <= 920);
+
+    // 5) Per-letter contour WordHighlight builds real glyph outlines and survives .jdnote round-trip.
+    WordHighlight wh;
+    wh.id = nextItemId();
+    wh.pos = QPointF(100, 100);
+    wh.text = QStringLiteral("Holas");
+    wh.fontFamily = QStringLiteral("Caveat");
+    wh.fontSize = 24.0;
+    wh.color = QColor(253, 224, 71);
+    wh.thickness = 10.0;
+    REQUIRE(!Beautifier::buildWordHighlightContour(wh).isEmpty());
+    REQUIRE(!Beautifier::wordHighlightBounds(wh).isEmpty());
+    nb.pages[0].wordHighlights.push_back(wh);
+
+    const QString whPath = QStringLiteral("/tmp/test_judanotes_wh.jdnote");
+    REQUIRE(NotebookIO::saveNotebook(whPath, nb));
+    Notebook nbLoaded;
+    REQUIRE(NotebookIO::loadNotebook(whPath, nbLoaded));
+    REQUIRE(nbLoaded.pages[0].wordHighlights.size() == 1);
+    REQUIRE(nbLoaded.pages[0].wordHighlights[0].text == QStringLiteral("Holas"));
+    QFile::remove(whPath);
+
     std::cout << "[PASS] testSurgicalEraserWordJoinAndAutoFit\n";
 }
 

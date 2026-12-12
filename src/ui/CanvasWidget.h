@@ -27,6 +27,8 @@ class CanvasWidget : public QWidget {
     Q_OBJECT
 public:
     enum class ZoomMode { FitPage, FitWidth, Manual };
+    enum class SelectionMode { Rect = 0, Lasso };
+    enum class RulerUnit { Centimeters = 0, Points };
 
     explicit CanvasWidget(QWidget* parent = nullptr);
     ~CanvasWidget() override;
@@ -39,6 +41,22 @@ public:
 
     void setTool(ToolKind tool);
     ToolKind tool() const { return m_tool; }
+
+    void setSelectionMode(SelectionMode mode);
+    SelectionMode selectionMode() const { return m_selectionMode; }
+
+    void setRulersVisible(bool visible);
+    bool rulersVisible() const { return m_showRulers; }
+    void setGuidesVisible(bool visible);
+    bool guidesVisible() const { return m_guidesVisible; }
+    void setSnapToGuides(bool enabled) { m_snapToGuides = enabled; }
+    bool snapToGuides() const { return m_snapToGuides; }
+    void setRulerUnit(RulerUnit unit);
+    RulerUnit rulerUnit() const { return m_rulerUnit; }
+    void addGuide(int pageIndex, Qt::Orientation orientation, double pageCoordPt);
+    void clearGuides(int pageIndex = -1);
+    int guideCount(int pageIndex = -1) const;
+    void onScrollChanged();
 
     void setColor(const QColor& c);
     QColor color() const { return m_color; }
@@ -101,6 +119,7 @@ public:
     void deleteSelection();
     void copySelection();
     void pasteClipboard();
+    void selectAllOnCurrentPage();
 
 signals:
     void currentPageChanged(int pageIndex);
@@ -108,6 +127,8 @@ signals:
     void zoomChanged(double newZoom);
     void zoomModeChanged(ZoomMode mode);
     void selectionChanged(bool hasSelection);
+    void rulersVisibilityChanged(bool visible);
+    void guidesCountChanged(int count);
     void pageCountChanged();
     void statusMessage(const QString& msg);
     void toolChangedExternally(ToolKind newTool);
@@ -130,6 +151,12 @@ private:
 
     struct PageLayout {
         QRectF rect;
+    };
+    struct VisualGuide {
+        uint64_t id = 0;
+        int pageIdx = 0;
+        Qt::Orientation orientation = Qt::Horizontal;
+        double pagePos = 0.0;
     };
 
     void updateLayout();
@@ -168,6 +195,25 @@ private:
     void updateHoverCursor(const QPointF& widgetPos, bool isEraser);
 
     QRectF selectionBounds(int pageIdx) const;
+    bool hasSelection() const;
+    void clearSelection(bool emitSignal = true);
+    void selectItemsByShape(int pageIdx,
+                            const QRectF& rectShape,
+                            const QPolygonF& polyShape,
+                            bool isRectMode,
+                            bool clickOnly,
+                            QPointF clickPt);
+    void attachOverlappingHighlightsToSelection(int pageIdx, bool clickOnly);
+    void replaceOverlappedHighlighterStrokes(Page& pg, const Stroke& newHlStroke);
+    QRect viewportBoundsInWidget() const;
+    int hitTestGuide(const QPointF& widgetPos) const;
+    int targetGuidePageForWidgetPos(const QPointF& widgetPos) const;
+    QPointF snapPointToGuides(int pageIdx, QPointF pt) const;
+    QString formatRulerCoord(double pagePt) const;
+    void drawRulersAndGuides(QPainter& p);
+    bool beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective);
+    void moveRulerOrGuideDrag(const QPointF& widgetPos);
+    void endRulerOrGuideDrag(const QPointF& widgetPos);
     void commitPendingWriting();
     void commitPendingMath();
     bool tryFillMathSlot(Page& pg, const QRectF& targetBounds, const QString& replacementLatex, double expandMargin = 26.0);
@@ -215,11 +261,15 @@ private:
     qint64 m_lastTabletMs = 0;
 
     int m_selectionPage = -1;
+    SelectionMode m_selectionMode = SelectionMode::Rect;
     QSet<uint64_t> m_selectedStrokeIds;
+    QSet<uint64_t> m_selectedWordHighlightIds;
     QSet<uint64_t> m_selectedTextIds;
     QSet<uint64_t> m_selectedMathIds;
     QSet<uint64_t> m_selectedImageIds;
     QVector<QPointF> m_lassoPoly;
+    QPointF m_selRectStart;
+    QPointF m_selRectEnd;
     bool m_draggingSelection = false;
     bool m_scalingSelection = false;
     bool m_excludeSelectionFromCache = false;
@@ -234,9 +284,23 @@ private:
     Page m_beforeEditSnapshot;
 
     QVector<Stroke> m_clipboardStrokes;
+    QVector<WordHighlight> m_clipboardWordHighlights;
     QVector<TextItem> m_clipboardTexts;
     QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
+
+    bool m_showRulers = true;
+    bool m_guidesVisible = true;
+    bool m_snapToGuides = true;
+    RulerUnit m_rulerUnit = RulerUnit::Centimeters;
+    QVector<VisualGuide> m_guides;
+    bool m_draggingGuide = false;
+    bool m_creatingNewGuide = false;
+    Qt::Orientation m_dragGuideOrientation = Qt::Horizontal;
+    int m_dragGuidePage = -1;
+    int m_dragGuideIndex = -1;
+    double m_dragGuidePagePos = 0.0;
+    QPointF m_dragGuideWidgetPos;
 
     QTimer m_writingConvertTimer;
     int m_writingConvertPage = -1;

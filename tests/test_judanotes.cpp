@@ -858,6 +858,7 @@ static void testProportionalFontSizingAndFastLasso() {
     QApplication::processEvents();
     perfCanvas.grab();  // Populate initial page cache.
 
+    perfCanvas.setSelectionMode(CanvasWidget::SelectionMode::Lasso);
     perfCanvas.setTool(ToolKind::Lasso);
     QElapsedTimer timer;
     timer.start();
@@ -1205,6 +1206,7 @@ static void testCommaCaseInlineTextAndFontSizePresets() {
         canvas.resize(700, 900);
         canvas.show();
         QApplication::processEvents();
+        canvas.setSelectionMode(CanvasWidget::SelectionMode::Lasso);
         canvas.setTool(ToolKind::Lasso);
         auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
             const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + pagePt.x(), 28.0 + pagePt.y());
@@ -1286,6 +1288,218 @@ static void testCommaCaseInlineTextAndFontSizePresets() {
     std::cout << "[PASS] testCommaCaseInlineTextAndFontSizePresets\n";
 }
 
+static void testSelectionHighlightsTablesAndRulers() {
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+
+    // 1) Selecting a table drawn with 2-point lines + texts + WordHighlights + Highlighter strokes underneath.
+    {
+        Notebook nb;
+        Page pg;
+        // 4 long table lines (2-point strokes whose endpoints lie outside [115..305, 115..195])
+        pg.strokes.push_back(Beautifier::makeLine(QPointF(80.0, 100.0), QPointF(380.0, 100.0), QColor(18, 22, 32), 1.5));
+        pg.strokes.push_back(Beautifier::makeLine(QPointF(80.0, 160.0), QPointF(380.0, 160.0), QColor(18, 22, 32), 1.5));
+        pg.strokes.push_back(Beautifier::makeLine(QPointF(80.0, 220.0), QPointF(380.0, 220.0), QColor(18, 22, 32), 1.5));
+        pg.strokes.push_back(Beautifier::makeLine(QPointF(150.0, 80.0), QPointF(150.0, 240.0), QColor(18, 22, 32), 1.5));
+
+        TextItem cell1{nextItemId(), QPointF(165.0, 118.0), QStringLiteral("Parcial 1"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        TextItem cell2{nextItemId(), QPointF(165.0, 178.0), QStringLiteral("Nota final"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        pg.texts.push_back(cell1);
+        pg.texts.push_back(cell2);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+
+        auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+            const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + pagePt.x(), 28.0 + pagePt.y());
+            QMouseEvent ev(t, wPos, wPos, btn, btns, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &ev);
+        };
+
+        // Highlight cell1 with WordHighlighter (Yellow) and cell2 with freehand Highlighter (Cyan).
+        canvas.setColor(QColor(255, 240, 51));
+        canvas.setTool(ToolKind::WordHighlighter);
+        sendMouse(QEvent::MouseButtonPress, QPointF(160.0, 122.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(240.0, 134.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(240.0, 134.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].wordHighlights.size() >= 1);
+
+        canvas.setColor(QColor(56, 232, 255));
+        canvas.setTool(ToolKind::Highlighter);
+        sendMouse(QEvent::MouseButtonPress, QPointF(162.0, 186.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(230.0, 186.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(230.0, 186.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].strokes.size() == 5);
+
+        // Select using default SelectionMode::Rect cutting across the long table lines + cells + highlights.
+        REQUIRE(canvas.selectionMode() == CanvasWidget::SelectionMode::Rect);
+        canvas.setTool(ToolKind::Lasso);
+        sendMouse(QEvent::MouseButtonPress, QPointF(115.0, 92.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(290.0, 200.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(290.0, 200.0), Qt::LeftButton, Qt::NoButton);
+
+        const double origLine0Y = nb.pages[0].strokes[0].points[0].y;
+        const double origHlY = nb.pages[0].wordHighlights[0].pos.y();
+        const double origFreeHlY = nb.pages[0].strokes[4].points[0].y;
+        const double origCell1Y = nb.pages[0].texts[0].pos.y();
+
+        // Drag selection by (+55, +45) -> ALL table lines, BOTH texts, WordHighlight, AND freehand highlight move together.
+        sendMouse(QEvent::MouseButtonPress, QPointF(175.0, 128.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(230.0, 173.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(230.0, 173.0), Qt::LeftButton, Qt::NoButton);
+
+        REQUIRE(std::abs((nb.pages[0].strokes[0].points[0].y - origLine0Y) - 45.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].strokes[1].points[0].y - 160.0) - 45.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].strokes[3].points[0].x - 150.0) - 55.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].texts[0].pos.y() - origCell1Y) - 45.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].wordHighlights[0].pos.y() - origHlY) - 45.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].strokes[4].points[0].y - origFreeHlY) - 45.0) < 0.5);
+
+        // Undo & test single-click selection on highlighted text ("Parcial 1") moving text + WordHighlight together.
+        canvas.undoStack()->undo();
+        REQUIRE(std::abs(nb.pages[0].wordHighlights[0].pos.y() - origHlY) < 0.5);
+        sendMouse(QEvent::MouseButtonPress, QPointF(180.0, 128.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(180.0, 128.0), Qt::LeftButton, Qt::NoButton);
+        sendMouse(QEvent::MouseButtonPress, QPointF(180.0, 128.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(200.0, 148.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(200.0, 148.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(std::abs((nb.pages[0].texts[0].pos.y() - origCell1Y) - 20.0) < 0.5);
+        REQUIRE(std::abs((nb.pages[0].wordHighlights[0].pos.y() - origHlY) - 20.0) < 0.5);
+    }
+
+    // 2) Replacing highlight color on already-highlighted words/strokes without stacking old + new colors.
+    {
+        Notebook nb;
+        Page pg;
+        pg.texts.push_back({nextItemId(), QPointF(100.0, 140.0), QStringLiteral("Palabra clave"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+
+        auto sendMouse = [&](QEvent::Type t, QPointF pagePt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+            const QPointF wPos(std::max(10.0, (canvas.width() - 612.0) * 0.5) + pagePt.x(), 28.0 + pagePt.y());
+            QMouseEvent ev(t, wPos, wPos, btn, btns, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &ev);
+        };
+
+        // First highlight "Palabra" in Yellow, then re-highlight "Palabra" in Pink.
+        canvas.setColor(QColor(255, 240, 51));
+        canvas.setTool(ToolKind::WordHighlighter);
+        sendMouse(QEvent::MouseButtonPress, QPointF(102.0, 144.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(132.0, 152.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(132.0, 152.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].wordHighlights.size() == 1);
+        REQUIRE(nb.pages[0].wordHighlights[0].color == QColor(255, 240, 51));
+
+        canvas.setColor(QColor(255, 110, 199));
+        sendMouse(QEvent::MouseButtonPress, QPointF(102.0, 144.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(132.0, 152.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(132.0, 152.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].wordHighlights.size() == 1);
+        REQUIRE(nb.pages[0].wordHighlights[0].color == QColor(255, 110, 199));
+
+        // Swipe freehand Highlighter in Green right over "Palabra" -> removes Pink WordHighlight & puts Green freehand stroke.
+        canvas.setColor(QColor(118, 255, 74));
+        canvas.setTool(ToolKind::Highlighter);
+        sendMouse(QEvent::MouseButtonPress, QPointF(100.0, 150.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(158.0, 150.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(158.0, 150.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].wordHighlights.isEmpty());
+        REQUIRE(nb.pages[0].strokes.size() == 1);
+        REQUIRE(nb.pages[0].strokes[0].color == QColor(118, 255, 74));
+
+        // Draw Purple freehand Highlighter over the Green freehand Highlighter -> replaces Green completely.
+        canvas.setColor(QColor(192, 132, 252));
+        sendMouse(QEvent::MouseButtonPress, QPointF(100.0, 150.0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, QPointF(158.0, 150.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, QPointF(158.0, 150.0), Qt::LeftButton, Qt::NoButton);
+        REQUIRE(nb.pages[0].strokes.size() == 1);
+        REQUIRE(nb.pages[0].strokes[0].color == QColor(192, 132, 252));
+    }
+
+    // 3) Photoshop-style Rulers & Visual Guides: drag from top/left ruler, delete by dragging back, non-exporting.
+    {
+        Notebook nb;
+        nb.pages.push_back(Page{});
+
+        CanvasWidget canvas;
+        canvas.setRulersVisible(true);
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.resize(700, 900);
+        canvas.show();
+        QApplication::processEvents();
+        REQUIRE(canvas.rulersVisible());
+        REQUIRE(canvas.guideCount() == 0);
+
+        // Drag from top horizontal ruler (y=10) onto page y=198 -> creates horizontal guide.
+        {
+            QMouseEvent pEv(QEvent::MouseButtonPress, QPointF(200.0, 10.0), QPointF(200.0, 10.0),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mEv(QEvent::MouseMove, QPointF(200.0, 198.0), QPointF(200.0, 198.0),
+                            Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent rEv(QEvent::MouseButtonRelease, QPointF(200.0, 198.0), QPointF(200.0, 198.0),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &pEv);
+            QApplication::sendEvent(&canvas, &mEv);
+            QApplication::sendEvent(&canvas, &rEv);
+        }
+        REQUIRE(canvas.guideCount() == 1);
+
+        // Drag from left vertical ruler (x=10) onto page x=160 -> creates vertical guide.
+        {
+            QMouseEvent pEv(QEvent::MouseButtonPress, QPointF(10.0, 240.0), QPointF(10.0, 240.0),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mEv(QEvent::MouseMove, QPointF(160.0, 240.0), QPointF(160.0, 240.0),
+                            Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent rEv(QEvent::MouseButtonRelease, QPointF(160.0, 240.0), QPointF(160.0, 240.0),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &pEv);
+            QApplication::sendEvent(&canvas, &mEv);
+            QApplication::sendEvent(&canvas, &rEv);
+        }
+        REQUIRE(canvas.guideCount() == 2);
+
+        // Verify guides & rulers are purely visual (thumbnail & PDF export remain completely clean white).
+        const QImage thumbImg = canvas.renderThumbnail(0, QSize(306, 396)).toImage();
+        const QRgb centerPixel = thumbImg.pixel(thumbImg.width() / 2, static_cast<int>(170.0 * 0.5));
+        REQUIRE(qRed(centerPixel) > 245 && qGreen(centerPixel) > 245 && qBlue(centerPixel) > 245);
+
+        // Drag horizontal guide back up onto top ruler (y=8) in Selection mode -> deletes it.
+        canvas.setTool(ToolKind::Lasso);
+        {
+            QMouseEvent pEv(QEvent::MouseButtonPress, QPointF(200.0, 198.0), QPointF(200.0, 198.0),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mEv(QEvent::MouseMove, QPointF(200.0, 8.0), QPointF(200.0, 8.0),
+                            Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent rEv(QEvent::MouseButtonRelease, QPointF(200.0, 8.0), QPointF(200.0, 8.0),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(&canvas, &pEv);
+            QApplication::sendEvent(&canvas, &mEv);
+            QApplication::sendEvent(&canvas, &rEv);
+        }
+        REQUIRE(canvas.guideCount() == 1);
+
+        canvas.clearGuides();
+        REQUIRE(canvas.guideCount() == 0);
+        canvas.setRulersVisible(false);
+        REQUIRE(!canvas.rulersVisible());
+    }
+
+    std::cout << "[PASS] testSelectionHighlightsTablesAndRulers\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1301,5 +1515,6 @@ int main(int argc, char* argv[]) {
     testProportionalFontSizingAndFastLasso();
     testTinySingleLetterEraserAndBridge();
     testCommaCaseInlineTextAndFontSizePresets();
+    testSelectionHighlightsTablesAndRulers();
     return 0;
 }

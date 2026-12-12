@@ -7,6 +7,7 @@
 #include <QFontMetricsF>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPainter>
@@ -34,6 +35,8 @@ namespace {
 constexpr double kPageGapPx = 22.0;
 constexpr double kOuterMarginPx = 28.0;
 constexpr int kMaxCachedPages = 14;
+constexpr double kRulerSizePx = 20.0;
+constexpr double kPtPerCm = 72.0 / 2.54;
 
 /// Reference 72-DPI paint device so QFontMetricsF always measures in US Letter page coordinates.
 const QImage& dpi72ReferenceDevice() {
@@ -72,6 +75,90 @@ bool rectHitsCircle(const QRectF& r, QPointF c, double radius) {
     const double dx = c.x() - cx;
     const double dy = c.y() - cy;
     return (dx * dx + dy * dy) <= radius * radius;
+}
+
+bool segmentIntersectsRect(QPointF a, QPointF b, const QRectF& r) {
+    if (std::max(a.x(), b.x()) < r.left() || std::min(a.x(), b.x()) > r.right() ||
+        std::max(a.y(), b.y()) < r.top() || std::min(a.y(), b.y()) > r.bottom()) {
+        return false;
+    }
+    if (r.contains(a) || r.contains(b)) {
+        return true;
+    }
+    const QLineF seg(a, b);
+    QPointF hit;
+    if (seg.intersects(QLineF(r.topLeft(), r.topRight()), &hit) == QLineF::BoundedIntersection) return true;
+    if (seg.intersects(QLineF(r.topRight(), r.bottomRight()), &hit) == QLineF::BoundedIntersection) return true;
+    if (seg.intersects(QLineF(r.bottomRight(), r.bottomLeft()), &hit) == QLineF::BoundedIntersection) return true;
+    if (seg.intersects(QLineF(r.bottomLeft(), r.topLeft()), &hit) == QLineF::BoundedIntersection) return true;
+    return false;
+}
+
+bool strokeIntersectsRect(const Stroke& s, const QRectF& r) {
+    if (s.points.isEmpty() || !s.boundingBox().intersects(r)) {
+        return false;
+    }
+    if (s.isHighlightRect) {
+        return true;
+    }
+    if (s.points.size() == 1) {
+        const double pad = std::max(2.0, s.baseWidth * 0.5);
+        return r.adjusted(-pad, -pad, pad, pad).contains(s.points[0].x, s.points[0].y);
+    }
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        if (segmentIntersectsRect({s.points[i].x, s.points[i].y}, {s.points[i + 1].x, s.points[i + 1].y}, r)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool strokeIntersectsPolygon(const Stroke& s, const QPolygonF& poly, const QRectF& polyBounds) {
+    if (s.points.isEmpty() || poly.size() < 3 || !s.boundingBox().intersects(polyBounds)) {
+        return false;
+    }
+    if (s.isHighlightRect) {
+        return QPolygonF(s.boundingBox()).intersects(poly);
+    }
+    const int ptStep = (s.points.size() > 160) ? 2 : 1;
+    for (int i = 0; i < s.points.size(); i += ptStep) {
+        if (poly.containsPoint({s.points[i].x, s.points[i].y}, Qt::OddEvenFill)) {
+            return true;
+        }
+    }
+    const int n = poly.size();
+    QPointF hit;
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        const QPointF a(s.points[i].x, s.points[i].y);
+        const QPointF b(s.points[i + 1].x, s.points[i + 1].y);
+        if (!QRectF(a, b).normalized().intersects(polyBounds)) {
+            continue;
+        }
+        const QLineF seg(a, b);
+        for (int k = 0; k < n; ++k) {
+            const QPointF p0 = poly[k];
+            const QPointF p1 = poly[(k + 1) % n];
+            if (std::max(a.x(), b.x()) < std::min(p0.x(), p1.x()) ||
+                std::min(a.x(), b.x()) > std::max(p0.x(), p1.x()) ||
+                std::max(a.y(), b.y()) < std::min(p0.y(), p1.y()) ||
+                std::min(a.y(), b.y()) > std::max(p0.y(), p1.y())) {
+                continue;
+            }
+            if (seg.intersects(QLineF(p0, p1), &hit) == QLineF::BoundedIntersection) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+double rectOverlapFraction(const QRectF& target, const QRectF& region) {
+    const QRectF inter = target.intersected(region);
+    if (inter.isEmpty()) {
+        return 0.0;
+    }
+    const double area = std::max(1.0, target.width() * target.height());
+    return (inter.width() * inter.height()) / area;
 }
 
 double pointToSegmentDist(QPointF p, QPointF a, QPointF b) {
@@ -358,13 +445,9 @@ private:
             return;
         }
         m_canvas->m_notebook->pages[m_pageIdx] = state;
-        m_canvas->m_selectedStrokeIds.clear();
-        m_canvas->m_selectedTextIds.clear();
-        m_canvas->m_selectedMathIds.clear();
-        m_canvas->m_selectedImageIds.clear();
+        m_canvas->clearSelection(true);
         m_canvas->invalidatePageCache(m_pageIdx);
         m_canvas->update();
-        emit m_canvas->selectionChanged(false);
         emit m_canvas->documentModified();
     }
 
@@ -396,22 +479,18 @@ void CanvasWidget::setNotebook(Notebook* nb) {
     commitInlineTextEdit();
     m_notebook = nb;
     m_undoStack.clear();
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    m_guides.clear();
+    clearSelection(false);
     m_pendingWritingIds.clear();
     m_pendingMathIds.clear();
     m_writingConvertTimer.stop();
     m_mathConvertTimer.stop();
     ++m_mathGeneration;
     m_pageCache.clear();
-    m_excludeSelectionFromCache = false;
-    m_selectionDragCache = QPixmap();
-    m_selBoxDirty = true;
     m_currentPage = 0;
     updateLayout();
     emit selectionChanged(false);
+    emit guidesCountChanged(0);
     emit currentPageChanged(0);
     emit pageCountChanged();
     update();
@@ -420,14 +499,8 @@ void CanvasWidget::setNotebook(Notebook* nb) {
 void CanvasWidget::setTool(ToolKind tool) {
     commitInlineTextEdit();
     m_tool = tool;
-    if (tool != ToolKind::Lasso &&
-        (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty())) {
-        m_selectedStrokeIds.clear();
-        m_selectedTextIds.clear();
-        m_selectedMathIds.clear();
-        m_selectedImageIds.clear();
-        m_selBoxDirty = true;
-        emit selectionChanged(false);
+    if (tool != ToolKind::Lasso && hasSelection()) {
+        clearSelection(true);
     }
     switch (tool) {
         case ToolKind::Hand:
@@ -444,6 +517,97 @@ void CanvasWidget::setTool(ToolKind tool) {
             break;
     }
     update();
+}
+
+void CanvasWidget::setSelectionMode(SelectionMode mode) {
+    m_selectionMode = mode;
+    update();
+}
+
+void CanvasWidget::setRulersVisible(bool visible) {
+    if (m_showRulers == visible) {
+        return;
+    }
+    m_showRulers = visible;
+    m_pageCache.clear();
+    if (m_zoomMode != ZoomMode::Manual && m_lastViewportSize.width() >= 120) {
+        applyFitToViewport(m_lastViewportSize);
+    } else {
+        updateLayout();
+    }
+    if (m_inlineEditor) {
+        updateInlineEditorGeometry();
+    }
+    emit rulersVisibilityChanged(m_showRulers);
+    update();
+}
+
+void CanvasWidget::setGuidesVisible(bool visible) {
+    if (m_guidesVisible == visible) {
+        return;
+    }
+    m_guidesVisible = visible;
+    update();
+}
+
+void CanvasWidget::setRulerUnit(RulerUnit unit) {
+    if (m_rulerUnit == unit) {
+        return;
+    }
+    m_rulerUnit = unit;
+    update();
+}
+
+void CanvasWidget::addGuide(int pageIndex, Qt::Orientation orientation, double pageCoordPt) {
+    if (!m_notebook || pageIndex < 0 || pageIndex >= m_notebook->pages.size()) {
+        return;
+    }
+    const Page& pg = m_notebook->pages[pageIndex];
+    const double maxVal = (orientation == Qt::Horizontal) ? pg.height : pg.width;
+    const double clamped = std::clamp(pageCoordPt, 0.0, maxVal);
+    m_guides.push_back({nextItemId(), pageIndex, orientation, clamped});
+    m_guidesVisible = true;
+    if (!m_showRulers) {
+        setRulersVisible(true);
+    }
+    emit guidesCountChanged(static_cast<int>(m_guides.size()));
+    update();
+}
+
+void CanvasWidget::clearGuides(int pageIndex) {
+    const int before = static_cast<int>(m_guides.size());
+    if (pageIndex < 0) {
+        m_guides.clear();
+    } else {
+        for (int i = m_guides.size() - 1; i >= 0; --i) {
+            if (m_guides[i].pageIdx == pageIndex) {
+                m_guides.removeAt(i);
+            }
+        }
+    }
+    if (m_guides.size() != before) {
+        emit guidesCountChanged(static_cast<int>(m_guides.size()));
+        update();
+    }
+}
+
+int CanvasWidget::guideCount(int pageIndex) const {
+    if (pageIndex < 0) {
+        return static_cast<int>(m_guides.size());
+    }
+    int c = 0;
+    for (const auto& g : m_guides) {
+        if (g.pageIdx == pageIndex) {
+            ++c;
+        }
+    }
+    return c;
+}
+
+void CanvasWidget::onScrollChanged() {
+    if (m_showRulers) {
+        update();
+    }
 }
 
 void CanvasWidget::setColor(const QColor& c) {
@@ -479,15 +643,34 @@ void CanvasWidget::resizeSelectionFontSize(double ptSize) {
     if (!m_notebook || ptSize <= 0.0 || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size()) {
         return;
     }
-    if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+    if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() && m_selectedWordHighlightIds.isEmpty()) {
         return;
     }
     Page& pg = m_notebook->pages[m_selectionPage];
     Page before = pg;
     bool changed = false;
+    QVector<QPair<QRectF, double>> resizedTextRegions;
     for (auto& t : pg.texts) {
         if (m_selectedTextIds.contains(t.id) && std::abs(t.fontSize - ptSize) > 0.05) {
+            resizedTextRegions.push_back({textItemBounds(t, pg.width).adjusted(-6, -6, 6, 6), t.fontSize});
             t.fontSize = std::clamp(ptSize, 6.0, 72.0);
+            changed = true;
+        }
+    }
+    for (auto& wh : pg.wordHighlights) {
+        const bool explicitlySel = m_selectedWordHighlightIds.contains(wh.id);
+        bool matchesText = false;
+        const QRectF wb = Beautifier::wordHighlightBounds(wh);
+        for (const auto& tr : resizedTextRegions) {
+            if (tr.first.intersects(wb) && std::abs(wh.fontSize - tr.second) < 1.5) {
+                matchesText = true;
+                break;
+            }
+        }
+        if ((explicitlySel || matchesText) && std::abs(wh.fontSize - ptSize) > 0.05) {
+            const double newSz = std::clamp(ptSize, 6.0, 72.0);
+            wh.fontSize = newSz;
+            wh.thickness = std::clamp(newSz * 0.44, 6.0, 14.0);
             changed = true;
         }
     }
@@ -507,7 +690,8 @@ void CanvasWidget::recolorSelection(const QColor& c) {
     if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size()) {
         return;
     }
-    if (m_selectedStrokeIds.isEmpty() && m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+    if (m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty() &&
+        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
         return;
     }
     Page& pg = m_notebook->pages[m_selectionPage];
@@ -517,6 +701,12 @@ void CanvasWidget::recolorSelection(const QColor& c) {
     for (auto& s : pg.strokes) {
         if (m_selectedStrokeIds.contains(s.id) && s.layer != 0) {
             s.color = c;
+            changed = true;
+        }
+    }
+    for (auto& wh : pg.wordHighlights) {
+        if (m_selectedWordHighlightIds.contains(wh.id)) {
+            wh.color = c;
             changed = true;
         }
     }
@@ -595,8 +785,10 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
     const int pgIdx = std::clamp(m_currentPage, 0, static_cast<int>(m_notebook->pages.size()) - 1);
     const Page& pg = m_notebook->pages[pgIdx];
     const double pad = (m_zoomMode == ZoomMode::FitPage) ? 10.0 : 14.0;
-    const double availW = std::max(80.0, static_cast<double>(m_lastViewportSize.width()) - 2.0 * pad - 2.0);
-    const double availH = std::max(80.0, static_cast<double>(m_lastViewportSize.height()) - 2.0 * pad - 2.0);
+    const double leftPad = m_showRulers ? std::max(pad, kRulerSizePx + 6.0) : pad;
+    const double topPad = m_showRulers ? std::max(pad, kRulerSizePx + 6.0) : pad;
+    const double availW = std::max(80.0, static_cast<double>(m_lastViewportSize.width()) - (leftPad + pad) - 2.0);
+    const double availH = std::max(80.0, static_cast<double>(m_lastViewportSize.height()) - (topPad + pad) - 2.0);
 
     double fitZoom = availW / std::max(1.0, pg.width);
     if (m_zoomMode == ZoomMode::FitPage) {
@@ -649,21 +841,23 @@ void CanvasWidget::updateLayout() {
         maxWidth = std::max(maxWidth, pg.width * m_zoom);
     }
     const double margin = (m_zoomMode == ZoomMode::Manual) ? kOuterMarginPx : 10.0;
+    const double leftPad = m_showRulers ? std::max(margin, kRulerSizePx + 6.0) : margin;
+    const double topPad = m_showRulers ? std::max(margin, kRulerSizePx + 6.0) : margin;
     const int availW = m_lastViewportSize.width() > 64
                            ? m_lastViewportSize.width()
                            : (parentWidget() ? parentWidget()->width() : width());
-    const double totalW = std::max<double>(availW, maxWidth + 2.0 * margin);
+    const double totalW = std::max<double>(availW, maxWidth + leftPad + margin);
 
-    double y = margin;
+    double y = topPad;
     if (m_zoomMode == ZoomMode::FitPage && m_notebook->pages.size() == 1 && m_lastViewportSize.height() > 64) {
         const double ph = m_notebook->pages[0].height * m_zoom;
-        y = std::max(margin, 0.5 * (static_cast<double>(m_lastViewportSize.height()) - ph));
+        y = std::max(topPad, topPad + 0.5 * (static_cast<double>(m_lastViewportSize.height()) - topPad - margin - ph));
     }
     for (int i = 0; i < m_notebook->pages.size(); ++i) {
         const auto& pg = m_notebook->pages[i];
         const double pw = pg.width * m_zoom;
         const double ph = pg.height * m_zoom;
-        const double x = std::max(margin, 0.5 * (totalW - pw));
+        const double x = std::max(leftPad, 0.5 * (totalW - pw));
         m_layouts.push_back({QRectF(x, y, pw, ph)});
         y += ph;
         if (i + 1 < m_notebook->pages.size()) {
@@ -695,6 +889,18 @@ void CanvasWidget::updateHoverCursor(const QPointF& widgetPos, bool isEraser) {
                               (m_eraserRadius * m_zoom + 6.0) * 2.0,
                               (m_eraserRadius * m_zoom + 6.0) * 2.0);
         update(oldDirty.united(newDirty).toAlignedRect());
+    } else if (m_showRulers && !m_drawing) {
+        const QRect vp = viewportBoundsInWidget();
+        update(QRect(vp.left(), vp.top(), vp.width(), static_cast<int>(kRulerSizePx) + 2));
+        update(QRect(vp.left(), vp.top(), static_cast<int>(kRulerSizePx) + 2, vp.height()));
+        if (m_guidesVisible && (m_tool == ToolKind::Lasso || m_tool == ToolKind::Hand) && !m_draggingGuide) {
+            const int gi = hitTestGuide(widgetPos);
+            if (gi >= 0) {
+                setCursor(m_guides[gi].orientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+            } else {
+                setCursor(m_tool == ToolKind::Hand ? Qt::OpenHandCursor : Qt::CrossCursor);
+            }
+        }
     }
 }
 
@@ -1108,9 +1314,6 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
             }
             layout.endLayout();
         }
-        if (!newWordHighlights.isEmpty()) {
-            break;
-        }
     }
 
     if (newWordHighlights.isEmpty()) {
@@ -1153,6 +1356,58 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
     }
 
     Page before = pg;
+    // Replace any pre-existing highlights covering the exact same words or strokes instead of stacking two colors.
+    for (const auto& nw : newWordHighlights) {
+        const QRectF nwBox = Beautifier::wordHighlightBounds(nw);
+        for (int wi = pg.wordHighlights.size() - 1; wi >= 0; --wi) {
+            const WordHighlight& ex = pg.wordHighlights[wi];
+            const QRectF exBox = Beautifier::wordHighlightBounds(ex);
+            const QRectF inter = nwBox.intersected(exBox);
+            const double minArea = std::max(1.0, std::min(nwBox.width() * nwBox.height(), exBox.width() * exBox.height()));
+            const bool sameSpot = (ex.text == nw.text && (ex.pos - nw.pos).manhattanLength() <= 6.0);
+            const bool strongOverlap = (!inter.isEmpty() && (inter.width() * inter.height()) / minArea >= 0.42);
+            if (sameSpot || strongOverlap) {
+                pg.wordHighlights.removeAt(wi);
+            }
+        }
+        for (int si = pg.strokes.size() - 1; si >= 0; --si) {
+            const Stroke& ex = pg.strokes[si];
+            if (!ex.isHighlighter || ex.layer == 0 || !ex.boundingBox().intersects(nwBox)) {
+                continue;
+            }
+            int insideCnt = 0;
+            for (const auto& pt : ex.points) {
+                if (nwBox.adjusted(-4.0, -4.0, 4.0, 4.0).contains(pt.x, pt.y)) {
+                    ++insideCnt;
+                }
+            }
+            if (!ex.points.isEmpty() && insideCnt * 2 >= ex.points.size()) {
+                pg.strokes.removeAt(si);
+            }
+        }
+    }
+    for (const auto& nsh : newStrokeHighlights) {
+        const QRectF nhBox = nsh.boundingBox();
+        const double hitR = std::max(8.0, nsh.baseWidth * 0.78);
+        for (int si = pg.strokes.size() - 1; si >= 0; --si) {
+            const Stroke& ex = pg.strokes[si];
+            if (!ex.isHighlighter || ex.isHighlightRect || ex.layer == 0 || !ex.boundingBox().intersects(nhBox)) {
+                continue;
+            }
+            int hits = 0;
+            const int step = std::max(1, static_cast<int>(ex.points.size() / 24));
+            int checked = 0;
+            for (int pi = 0; pi < ex.points.size(); pi += step) {
+                ++checked;
+                if (strokeHitsPoint(nsh, {ex.points[pi].x, ex.points[pi].y}, hitR)) {
+                    ++hits;
+                }
+            }
+            if (checked > 0 && static_cast<double>(hits) / checked >= 0.45) {
+                pg.strokes.removeAt(si);
+            }
+        }
+    }
     for (auto& wh : newWordHighlights) {
         pg.wordHighlights.push_back(std::move(wh));
     }
@@ -1173,6 +1428,16 @@ void CanvasWidget::renderPageItems(QPainter& p,
             if (onlySelected ? !sel : sel) return false;
         }
         if (clipPageRect && !s.boundingBox().intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
+    };
+    auto wantWordHighlight = [&](const WordHighlight& wh) {
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedWordHighlightIds.contains(wh.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !Beautifier::wordHighlightBounds(wh).intersects(*clipPageRect)) {
             return false;
         }
         return true;
@@ -1229,11 +1494,8 @@ void CanvasWidget::renderPageItems(QPainter& p,
             renderStroke(p, s);
         }
     }
-    if (!onlySelected) {
-        for (const auto& wh : pg.wordHighlights) {
-            if (clipPageRect && !Beautifier::wordHighlightBounds(wh).intersects(*clipPageRect)) {
-                continue;
-            }
+    for (const auto& wh : pg.wordHighlights) {
+        if (wantWordHighlight(wh)) {
             Beautifier::renderWordHighlight(p, wh);
         }
     }
@@ -1527,20 +1789,26 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
                     p.setBrush(QColor(255, 255, 255, 175));
                     p.drawRect(box);
                 }
-            } else if (m_activeEffectiveTool == ToolKind::Lasso && m_lassoPoly.size() >= 2) {
-                p.setPen(QPen(QColor(56, 132, 244), 1.2 / m_zoom, Qt::DashLine));
-                p.setBrush(QColor(56, 132, 244, 30));
-                QPolygonF poly;
-                for (const auto& pt : m_lassoPoly) {
-                    poly << pt;
+            } else if (m_activeEffectiveTool == ToolKind::Lasso) {
+                if (m_selectionMode == SelectionMode::Rect) {
+                    const QRectF rBox = QRectF(m_selRectStart, m_selRectEnd).normalized();
+                    p.setPen(QPen(QColor(37, 99, 235), 1.3 / m_zoom, Qt::DashLine));
+                    p.setBrush(QColor(59, 130, 246, 36));
+                    p.drawRect(rBox);
+                } else if (m_lassoPoly.size() >= 2) {
+                    p.setPen(QPen(QColor(56, 132, 244), 1.2 / m_zoom, Qt::DashLine));
+                    p.setBrush(QColor(56, 132, 244, 30));
+                    QPolygonF poly;
+                    for (const auto& pt : m_lassoPoly) {
+                        poly << pt;
+                    }
+                    p.drawPolygon(poly);
                 }
-                p.drawPolygon(poly);
             }
             p.restore();
         }
 
-        if (m_selectionPage == i &&
-            (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty())) {
+        if (m_selectionPage == i && hasSelection()) {
             const QRectF baseBox = cachedSelectionBounds(i);
             const QRectF box = (m_draggingSelection && m_activePage == i) ? baseBox.translated(m_dragTotalDelta) : baseBox;
             if (!box.isEmpty()) {
@@ -1556,6 +1824,8 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
             }
         }
     }
+
+    drawRulersAndGuides(p);
 
     if (m_hoverVisible && (m_tool == ToolKind::Eraser || m_hoverEraser ||
                            (m_drawing && m_activeEffectiveTool == ToolKind::Eraser))) {
@@ -1591,6 +1861,11 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
     updateHoverCursor(widgetPos, isEraserInput);
 
     if (event->type() == QEvent::TabletPress) {
+        if (m_showRulers && !(event->buttons() & Qt::RightButton) && !(event->buttons() & Qt::MiddleButton) &&
+            beginRulerOrGuideDrag(widgetPos, effective)) {
+            event->accept();
+            return;
+        }
         if (effective == ToolKind::Hand) {
             m_panning = true;
             m_lastPanGlobal = event->globalPosition();
@@ -1609,6 +1884,11 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
         }
         event->accept();
     } else if (event->type() == QEvent::TabletMove) {
+        if (m_draggingGuide) {
+            moveRulerOrGuideDrag(widgetPos);
+            event->accept();
+            return;
+        }
         if (m_panning) {
             const QPointF delta = event->globalPosition() - m_lastPanGlobal;
             m_lastPanGlobal = event->globalPosition();
@@ -1625,6 +1905,11 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
         }
         event->accept();
     } else if (event->type() == QEvent::TabletRelease) {
+        if (m_draggingGuide) {
+            endRulerOrGuideDrag(widgetPos);
+            event->accept();
+            return;
+        }
         if (m_panning) {
             m_panning = false;
             setTool(m_tool);
@@ -1643,6 +1928,9 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
         return;
     }
     updateHoverCursor(event->position(), event->button() == Qt::RightButton);
+    if (event->button() == Qt::LeftButton && m_showRulers && beginRulerOrGuideDrag(event->position(), m_tool)) {
+        return;
+    }
     if (event->button() == Qt::MiddleButton || (m_tool == ToolKind::Hand && event->button() == Qt::LeftButton)) {
         m_panning = true;
         m_lastPanGlobal = event->globalPosition();
@@ -1669,6 +1957,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     updateHoverCursor(event->position(), (event->buttons() & Qt::RightButton) != 0);
+    if (m_draggingGuide) {
+        moveRulerOrGuideDrag(event->position());
+        return;
+    }
     if (m_panning) {
         const QPointF delta = event->globalPosition() - m_lastPanGlobal;
         m_lastPanGlobal = event->globalPosition();
@@ -1685,6 +1977,10 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
 
 void CanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 180) {
+        return;
+    }
+    if (m_draggingGuide) {
+        endRulerOrGuideDrag(event->position());
         return;
     }
     if (m_panning) {
@@ -1748,8 +2044,7 @@ void CanvasWidget::keyPressEvent(QKeyEvent* event) {
         return;
     }
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
-        if (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() ||
-            !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty()) {
+        if (hasSelection()) {
             deleteSelection();
             event->accept();
             return;
@@ -1791,9 +2086,7 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     }
 
     if (effectiveTool == ToolKind::Lasso) {
-        if (m_selectionPage == pageIdx &&
-            (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() ||
-             !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty())) {
+        if (m_selectionPage == pageIdx && hasSelection()) {
             const QRectF box = cachedSelectionBounds(pageIdx);
             const QRectF handle(box.right() - 10.0 / m_zoom, box.bottom() - 10.0 / m_zoom, 20.0 / m_zoom, 20.0 / m_zoom);
             if (handle.contains(pagePos)) {
@@ -1818,18 +2111,16 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
                 return;
             }
         }
-        m_selectedStrokeIds.clear();
-        m_selectedTextIds.clear();
-        m_selectedMathIds.clear();
-        m_selectedImageIds.clear();
+        clearSelection(true);
         m_selectionPage = pageIdx;
         m_selBoxDirty = true;
+        m_selRectStart = pagePos;
+        m_selRectEnd = pagePos;
         m_lassoPoly = {pagePos};
         m_lassoBoundsPage = QRectF(pagePos, pagePos);
         m_drawing = true;
         m_draggingSelection = false;
         m_scalingSelection = false;
-        emit selectionChanged(false);
         update(pageRectWidget(pageIdx).toAlignedRect());
         return;
     }
@@ -1858,6 +2149,9 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     QPointF start = pagePos;
     if (m_snapToGrid) {
         start = Beautifier::snapPointToGrid(start, pg.gridSize);
+    }
+    if (m_guidesVisible && m_snapToGuides) {
+        start = snapPointToGuides(pageIdx, start);
     }
     m_shapeStart = start;
     m_shapeEnd = start;
@@ -1888,7 +2182,30 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
     if (m_activeEffectiveTool == ToolKind::Lasso) {
         if (m_draggingSelection) {
             const QRectF oldBox = m_cachedSelBox.translated(m_dragTotalDelta);
-            m_dragTotalDelta = pagePos - m_dragStartPage;
+            QPointF delta = pagePos - m_dragStartPage;
+            if (m_guidesVisible && m_snapToGuides && !m_guides.isEmpty()) {
+                const QRectF rawMoved = m_cachedSelBox.translated(delta);
+                const double tol = 5.5 / std::max(0.35, m_zoom);
+                double bestDx = tol + 1.0, bestDy = tol + 1.0;
+                double snapDx = 0.0, snapDy = 0.0;
+                for (const auto& g : m_guides) {
+                    if (g.pageIdx != m_activePage) continue;
+                    if (g.orientation == Qt::Vertical) {
+                        for (double edge : {rawMoved.left(), rawMoved.center().x(), rawMoved.right()}) {
+                            const double d = g.pagePos - edge;
+                            if (std::abs(d) < bestDx) { bestDx = std::abs(d); snapDx = d; }
+                        }
+                    } else {
+                        for (double edge : {rawMoved.top(), rawMoved.center().y(), rawMoved.bottom()}) {
+                            const double d = g.pagePos - edge;
+                            if (std::abs(d) < bestDy) { bestDy = std::abs(d); snapDy = d; }
+                        }
+                    }
+                }
+                if (bestDx <= tol) delta.rx() += snapDx;
+                if (bestDy <= tol) delta.ry() += snapDy;
+            }
+            m_dragTotalDelta = delta;
             const QRectF newBox = m_cachedSelBox.translated(m_dragTotalDelta);
             const QRectF dirtyPage = oldBox.united(newBox).adjusted(-18.0, -18.0, 18.0, 18.0);
             update(pageRectToWidgetRect(m_activePage, dirtyPage).toAlignedRect());
@@ -1915,6 +2232,15 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     }
                 }
             }
+            for (int i = 0; i < pg.wordHighlights.size() && i < m_beforeEditSnapshot.wordHighlights.size(); ++i) {
+                if (m_selectedWordHighlightIds.contains(pg.wordHighlights[i].id)) {
+                    pg.wordHighlights[i] = m_beforeEditSnapshot.wordHighlights[i];
+                    pg.wordHighlights[i].pos.setX(anchor.x() + (pg.wordHighlights[i].pos.x() - anchor.x()) * sx);
+                    pg.wordHighlights[i].pos.setY(anchor.y() + (pg.wordHighlights[i].pos.y() - anchor.y()) * sy);
+                    pg.wordHighlights[i].fontSize = std::clamp(m_beforeEditSnapshot.wordHighlights[i].fontSize * sy, 4.5, 72.0);
+                    pg.wordHighlights[i].thickness = std::clamp(pg.wordHighlights[i].fontSize * 0.44, 4.5, 16.0);
+                }
+            }
             for (int i = 0; i < pg.texts.size() && i < m_beforeEditSnapshot.texts.size(); ++i) {
                 if (m_selectedTextIds.contains(pg.texts[i].id)) {
                     pg.texts[i] = m_beforeEditSnapshot.texts[i];
@@ -1939,7 +2265,7 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     double imgSx = sx;
                     double imgSy = sy;
                     if (!m_selectedImageIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
-                        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+                        m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
                         if (!(QApplication::keyboardModifiers() & Qt::AltModifier)) {
                             imgSx = imgSy = std::max(sx, sy);
                             liveSx = imgSx;
@@ -1958,6 +2284,14 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                                     std::max(12.0, m_origSelBox.height() * liveSy));
             m_selBoxDirty = false;
             const QRectF dirtyPage = oldBox.united(m_cachedSelBox).adjusted(-24.0, -24.0, 24.0, 24.0);
+            update(pageRectToWidgetRect(m_activePage, dirtyPage).toAlignedRect());
+            return;
+        }
+        if (m_selectionMode == SelectionMode::Rect) {
+            const QRectF oldR = QRectF(m_selRectStart, m_selRectEnd).normalized();
+            m_selRectEnd = pagePos;
+            const QRectF newR = QRectF(m_selRectStart, m_selRectEnd).normalized();
+            const QRectF dirtyPage = oldR.united(newR).adjusted(-8.0, -8.0, 8.0, 8.0);
             update(pageRectToWidgetRect(m_activePage, dirtyPage).toAlignedRect());
             return;
         }
@@ -1993,6 +2327,9 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
     QPointF end = pagePos;
     if (m_snapToGrid) {
         end = Beautifier::snapPointToGrid(end, pg.gridSize);
+    }
+    if (m_guidesVisible && m_snapToGuides) {
+        end = snapPointToGuides(m_activePage, end);
     }
     if (QApplication::keyboardModifiers() & Qt::ShiftModifier) {
         if (m_activeEffectiveTool == ToolKind::Line ||
@@ -2054,6 +2391,11 @@ void CanvasWidget::endPointer() {
                         }
                     }
                 }
+                for (auto& wh : pg.wordHighlights) {
+                    if (m_selectedWordHighlightIds.contains(wh.id)) {
+                        wh.pos += totalDelta;
+                    }
+                }
                 for (auto& t : pg.texts) {
                     if (m_selectedTextIds.contains(t.id)) {
                         t.pos += totalDelta;
@@ -2085,63 +2427,27 @@ void CanvasWidget::endPointer() {
             pushPageSnapshot(pgIdx, QStringLiteral("Escalar selección"), m_beforeEditSnapshot);
             return;
         }
-        QPolygonF poly;
-        poly.reserve(m_lassoPoly.size());
-        for (const auto& pt : m_lassoPoly) {
-            poly << pt;
-        }
-        const bool clickOnly = (m_lassoPoly.size() < 4);
-        const QPointF clickPt = m_lassoPoly.isEmpty() ? QPointF() : m_lassoPoly.first();
-        m_lassoPoly.clear();
-        m_lassoBoundsPage = QRectF();
-        const QRectF polyBounds = poly.boundingRect();
-
-        for (const auto& s : pg.strokes) {
-            if (clickOnly) {
-                if (strokeHitsPoint(s, clickPt, 8.0 / m_zoom)) {
-                    m_selectedStrokeIds.insert(s.id);
-                    break;
-                }
-            } else {
-                if (!s.boundingBox().intersects(polyBounds)) {
-                    continue;
-                }
-                const int step = (s.points.size() > 160) ? 2 : 1;
-                for (int pi = 0; pi < s.points.size(); pi += step) {
-                    if (poly.containsPoint({s.points[pi].x, s.points[pi].y}, Qt::OddEvenFill)) {
-                        m_selectedStrokeIds.insert(s.id);
-                        break;
-                    }
-                }
+        if (m_selectionMode == SelectionMode::Rect) {
+            const QRectF rawBox = QRectF(m_selRectStart, m_selRectEnd).normalized();
+            const bool clickOnly = (rawBox.width() < 4.0 / m_zoom && rawBox.height() < 4.0 / m_zoom);
+            const QPointF clickPt = m_selRectStart;
+            m_lassoPoly.clear();
+            m_lassoBoundsPage = QRectF();
+            selectItemsByShape(pgIdx, rawBox, {}, /*isRectMode=*/true, clickOnly, clickPt);
+        } else {
+            QPolygonF poly;
+            poly.reserve(m_lassoPoly.size());
+            for (const auto& pt : m_lassoPoly) {
+                poly << pt;
             }
+            const QRectF polyBounds = poly.boundingRect();
+            const bool clickOnly = (m_lassoPoly.size() < 4) ||
+                                   (polyBounds.width() < 4.0 / m_zoom && polyBounds.height() < 4.0 / m_zoom);
+            const QPointF clickPt = m_lassoPoly.isEmpty() ? m_selRectStart : m_lassoPoly.first();
+            m_lassoPoly.clear();
+            m_lassoBoundsPage = QRectF();
+            selectItemsByShape(pgIdx, polyBounds, poly, /*isRectMode=*/false, clickOnly, clickPt);
         }
-        for (const auto& t : pg.texts) {
-            const QRectF tb = textItemBounds(t, pg.width);
-            if ((clickOnly && tb.contains(clickPt)) ||
-                (!clickOnly && polyBounds.contains(tb.center()) && poly.containsPoint(tb.center(), Qt::OddEvenFill))) {
-                m_selectedTextIds.insert(t.id);
-            }
-        }
-        for (const auto& m : pg.maths) {
-            const QRectF mb = MathLayout::bounds(m);
-            if ((clickOnly && mb.contains(clickPt)) ||
-                (!clickOnly && polyBounds.contains(mb.center()) && poly.containsPoint(mb.center(), Qt::OddEvenFill))) {
-                m_selectedMathIds.insert(m.id);
-            }
-        }
-        if (m_selectedStrokeIds.isEmpty() && m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
-            for (int i = pg.images.size() - 1; i >= 0; --i) {
-                const auto& im = pg.images[i];
-                if ((clickOnly && im.rect.contains(clickPt)) ||
-                    (!clickOnly && polyBounds.contains(im.rect.center()) && poly.containsPoint(im.rect.center(), Qt::OddEvenFill))) {
-                    m_selectedImageIds.insert(im.id);
-                    if (clickOnly) break;
-                }
-            }
-        }
-        m_selBoxDirty = true;
-        emit selectionChanged(!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() ||
-                              !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty());
         m_drawing = false;
         m_activePage = -1;
         update(pageRectWidget(pgIdx).toAlignedRect());
@@ -2157,6 +2463,9 @@ void CanvasWidget::endPointer() {
              m_activeEffectiveTool == ToolKind::FreePen ||
              m_activeEffectiveTool == ToolKind::MathPen) && m_liveSmoothing > 0) {
             m_activeStroke.points = Beautifier::smoothStroke(m_activeStroke.points, m_liveSmoothing);
+        }
+        if (m_activeEffectiveTool == ToolKind::Highlighter) {
+            replaceOverlappedHighlighterStrokes(pg, m_activeStroke);
         }
         pg.strokes.push_back(m_activeStroke);
         const uint64_t addedId = m_activeStroke.id;
@@ -2586,8 +2895,7 @@ void CanvasWidget::insertImage(const QImage& img) {
     item.image = img;
     pg.images.push_back(item);
 
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
+    clearSelection(false);
     m_selectedImageIds = {item.id};
     m_selectionPage = pgIdx;
     pushPageSnapshot(pgIdx, QStringLiteral("Insertar imagen"), before);
@@ -2616,6 +2924,14 @@ QRectF CanvasWidget::selectionBounds(int pageIdx) const {
     for (const auto& s : pg.strokes) {
         if (m_selectedStrokeIds.contains(s.id)) {
             box = box.isEmpty() ? s.boundingBox() : box.united(s.boundingBox());
+        }
+    }
+    for (const auto& wh : pg.wordHighlights) {
+        if (m_selectedWordHighlightIds.contains(wh.id)) {
+            const QRectF wb = Beautifier::wordHighlightBounds(wh);
+            if (!wb.isEmpty()) {
+                box = box.isEmpty() ? wb : box.united(wb);
+            }
         }
     }
     for (const auto& t : pg.texts) {
@@ -3304,10 +3620,7 @@ void CanvasWidget::insertMathLatex(const QString& latex) {
                      std::clamp(center.y() - 18.0, 24.0, pg.height - 60.0));
     pg.maths.push_back(mi);
 
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    clearSelection(false);
     m_selectedMathIds = {mi.id};
     m_selectionPage = pgIdx;
     pushPageSnapshot(pgIdx, QStringLiteral("Insertar fórmula"), before);
@@ -3362,10 +3675,7 @@ void CanvasWidget::insertCartesian2D() {
                           std::clamp(center.y(), 140.0, pg.height - 140.0));
 
     const GeneratedDiagram diag = Beautifier::makeCartesian2D(clamped, pg.gridSize * 6.0, pg.gridSize, m_color, std::max(1.3, m_strokeWidth));
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    clearSelection(false);
     m_selectionPage = pgIdx;
     for (const auto& s : diag.strokes) {
         pg.strokes.push_back(s);
@@ -3396,10 +3706,7 @@ void CanvasWidget::insertCartesian3D() {
                           std::clamp(center.y(), 150.0, pg.height - 150.0));
 
     const GeneratedDiagram diag = Beautifier::makeCartesian3D(clamped, pg.gridSize * 6.5, pg.gridSize, m_color, std::max(1.3, m_strokeWidth));
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    clearSelection(false);
     m_selectionPage = pgIdx;
     for (const auto& s : diag.strokes) {
         pg.strokes.push_back(s);
@@ -3419,8 +3726,7 @@ void CanvasWidget::deleteSelection() {
     if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size()) {
         return;
     }
-    if (m_selectedStrokeIds.isEmpty() && m_selectedTextIds.isEmpty() &&
-        m_selectedMathIds.isEmpty() && m_selectedImageIds.isEmpty()) {
+    if (!hasSelection()) {
         return;
     }
     Page& pg = m_notebook->pages[m_selectionPage];
@@ -3428,6 +3734,11 @@ void CanvasWidget::deleteSelection() {
     for (int i = pg.strokes.size() - 1; i >= 0; --i) {
         if (m_selectedStrokeIds.contains(pg.strokes[i].id)) {
             pg.strokes.removeAt(i);
+        }
+    }
+    for (int i = pg.wordHighlights.size() - 1; i >= 0; --i) {
+        if (m_selectedWordHighlightIds.contains(pg.wordHighlights[i].id)) {
+            pg.wordHighlights.removeAt(i);
         }
     }
     for (int i = pg.texts.size() - 1; i >= 0; --i) {
@@ -3445,10 +3756,7 @@ void CanvasWidget::deleteSelection() {
             pg.images.removeAt(i);
         }
     }
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    clearSelection(false);
     pushPageSnapshot(m_selectionPage, QStringLiteral("Eliminar selección"), before);
     emit selectionChanged(false);
 }
@@ -3459,12 +3767,18 @@ void CanvasWidget::copySelection() {
     }
     const Page& pg = m_notebook->pages[m_selectionPage];
     m_clipboardStrokes.clear();
+    m_clipboardWordHighlights.clear();
     m_clipboardTexts.clear();
     m_clipboardMaths.clear();
     m_clipboardImages.clear();
     for (const auto& s : pg.strokes) {
         if (m_selectedStrokeIds.contains(s.id)) {
             m_clipboardStrokes.push_back(s);
+        }
+    }
+    for (const auto& wh : pg.wordHighlights) {
+        if (m_selectedWordHighlightIds.contains(wh.id)) {
+            m_clipboardWordHighlights.push_back(wh);
         }
     }
     for (const auto& t : pg.texts) {
@@ -3482,15 +3796,15 @@ void CanvasWidget::copySelection() {
             m_clipboardImages.push_back(im);
         }
     }
-    if (!m_clipboardStrokes.isEmpty() || !m_clipboardTexts.isEmpty() ||
-        !m_clipboardMaths.isEmpty() || !m_clipboardImages.isEmpty()) {
+    if (!m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
+        !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() || !m_clipboardImages.isEmpty()) {
         emit statusMessage(QStringLiteral("Selección copiada."));
     }
 }
 
 void CanvasWidget::pasteClipboard() {
-    if (m_clipboardStrokes.isEmpty() && m_clipboardTexts.isEmpty() &&
-        m_clipboardMaths.isEmpty() && m_clipboardImages.isEmpty()) {
+    if (m_clipboardStrokes.isEmpty() && m_clipboardWordHighlights.isEmpty() &&
+        m_clipboardTexts.isEmpty() && m_clipboardMaths.isEmpty() && m_clipboardImages.isEmpty()) {
         if (const auto* cb = QApplication::clipboard()) {
             const QImage clipImg = cb->image();
             if (!clipImg.isNull()) {
@@ -3507,10 +3821,7 @@ void CanvasWidget::pasteClipboard() {
     Page& pg = m_notebook->pages[pgIdx];
     Page before = pg;
 
-    m_selectedStrokeIds.clear();
-    m_selectedTextIds.clear();
-    m_selectedMathIds.clear();
-    m_selectedImageIds.clear();
+    clearSelection(false);
     m_selectionPage = pgIdx;
     for (auto s : m_clipboardStrokes) {
         s.id = nextItemId();
@@ -3520,6 +3831,12 @@ void CanvasWidget::pasteClipboard() {
         }
         pg.strokes.push_back(s);
         m_selectedStrokeIds.insert(s.id);
+    }
+    for (auto wh : m_clipboardWordHighlights) {
+        wh.id = nextItemId();
+        wh.pos += QPointF(18.0, 18.0);
+        pg.wordHighlights.push_back(wh);
+        m_selectedWordHighlightIds.insert(wh.id);
     }
     for (auto t : m_clipboardTexts) {
         t.id = nextItemId();
@@ -3539,8 +3856,745 @@ void CanvasWidget::pasteClipboard() {
         pg.images.push_back(im);
         m_selectedImageIds.insert(im.id);
     }
+    m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Pegar"), before);
     emit selectionChanged(true);
+}
+
+void CanvasWidget::selectAllOnCurrentPage() {
+    if (!m_notebook || m_notebook->pages.isEmpty()) {
+        return;
+    }
+    commitInlineTextEdit();
+    const int pgIdx = std::clamp(m_currentPage, 0, static_cast<int>(m_notebook->pages.size()) - 1);
+    const Page& pg = m_notebook->pages[pgIdx];
+    clearSelection(false);
+    m_selectionPage = pgIdx;
+    for (const auto& s : pg.strokes) {
+        m_selectedStrokeIds.insert(s.id);
+    }
+    for (const auto& wh : pg.wordHighlights) {
+        m_selectedWordHighlightIds.insert(wh.id);
+    }
+    for (const auto& t : pg.texts) {
+        m_selectedTextIds.insert(t.id);
+    }
+    for (const auto& m : pg.maths) {
+        m_selectedMathIds.insert(m.id);
+    }
+    for (const auto& im : pg.images) {
+        m_selectedImageIds.insert(im.id);
+    }
+    m_selBoxDirty = true;
+    setTool(ToolKind::Lasso);
+    emit toolChangedExternally(ToolKind::Lasso);
+    emit selectionChanged(hasSelection());
+    update();
+}
+
+bool CanvasWidget::hasSelection() const {
+    return !m_selectedStrokeIds.isEmpty() || !m_selectedWordHighlightIds.isEmpty() ||
+           !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty();
+}
+
+void CanvasWidget::clearSelection(bool emitSignal) {
+    const bool had = hasSelection();
+    m_selectedStrokeIds.clear();
+    m_selectedWordHighlightIds.clear();
+    m_selectedTextIds.clear();
+    m_selectedMathIds.clear();
+    m_selectedImageIds.clear();
+    m_excludeSelectionFromCache = false;
+    m_draggingSelection = false;
+    m_scalingSelection = false;
+    m_selectionDragCache = QPixmap();
+    m_selBoxDirty = true;
+    if (emitSignal && had) {
+        emit selectionChanged(false);
+    }
+}
+
+void CanvasWidget::selectItemsByShape(int pageIdx,
+                                      const QRectF& rectShape,
+                                      const QPolygonF& polyShape,
+                                      bool isRectMode,
+                                      bool clickOnly,
+                                      QPointF clickPt) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return;
+    }
+    const Page& pg = m_notebook->pages[pageIdx];
+    const double clickTol = 8.0 / std::max(0.35, m_zoom);
+
+    if (clickOnly) {
+        for (int i = pg.texts.size() - 1; i >= 0; --i) {
+            if (textItemBounds(pg.texts[i], pg.width).adjusted(-3.0, -3.0, 3.0, 3.0).contains(clickPt)) {
+                m_selectedTextIds.insert(pg.texts[i].id);
+                break;
+            }
+        }
+        if (m_selectedTextIds.isEmpty()) {
+            for (int i = pg.maths.size() - 1; i >= 0; --i) {
+                if (MathLayout::bounds(pg.maths[i]).adjusted(-4.0, -4.0, 4.0, 4.0).contains(clickPt)) {
+                    m_selectedMathIds.insert(pg.maths[i].id);
+                    break;
+                }
+            }
+        }
+        if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+            for (int i = pg.strokes.size() - 1; i >= 0; --i) {
+                const Stroke& s = pg.strokes[i];
+                if (s.layer != 0 && !s.isHighlighter && strokeHitsPoint(s, clickPt, clickTol)) {
+                    m_selectedStrokeIds.insert(s.id);
+                    break;
+                }
+            }
+        }
+        if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() && m_selectedStrokeIds.isEmpty()) {
+            for (int i = pg.wordHighlights.size() - 1; i >= 0; --i) {
+                if (Beautifier::wordHighlightBounds(pg.wordHighlights[i]).contains(clickPt)) {
+                    m_selectedWordHighlightIds.insert(pg.wordHighlights[i].id);
+                    break;
+                }
+            }
+        }
+        if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() &&
+            m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty()) {
+            for (int i = pg.strokes.size() - 1; i >= 0; --i) {
+                const Stroke& s = pg.strokes[i];
+                if (s.layer != 0 && s.isHighlighter && strokeHitsPoint(s, clickPt, clickTol + 2.0)) {
+                    m_selectedStrokeIds.insert(s.id);
+                    break;
+                }
+            }
+        }
+        if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() &&
+            m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty()) {
+            for (int i = pg.images.size() - 1; i >= 0; --i) {
+                if (pg.images[i].rect.contains(clickPt)) {
+                    m_selectedImageIds.insert(pg.images[i].id);
+                    break;
+                }
+            }
+        }
+        if (!hasSelection()) {
+            for (int i = pg.strokes.size() - 1; i >= 0; --i) {
+                if (pg.strokes[i].layer == 0 && strokeHitsPoint(pg.strokes[i], clickPt, clickTol)) {
+                    m_selectedStrokeIds.insert(pg.strokes[i].id);
+                    break;
+                }
+            }
+        }
+    } else {
+        for (const auto& s : pg.strokes) {
+            if (s.layer == 0) {
+                const QRectF sb = s.boundingBox();
+                const bool hit = isRectMode
+                                     ? (rectShape.contains(sb.center()) || rectOverlapFraction(sb, rectShape) >= 0.45)
+                                     : polyShape.containsPoint(sb.center(), Qt::OddEvenFill);
+                if (hit) {
+                    m_selectedStrokeIds.insert(s.id);
+                }
+            } else {
+                const bool hit = isRectMode
+                                     ? strokeIntersectsRect(s, rectShape)
+                                     : strokeIntersectsPolygon(s, polyShape, rectShape);
+                if (hit) {
+                    m_selectedStrokeIds.insert(s.id);
+                }
+            }
+        }
+        for (const auto& wh : pg.wordHighlights) {
+            const QRectF wb = Beautifier::wordHighlightBounds(wh);
+            const bool hit = isRectMode
+                                 ? wb.intersects(rectShape)
+                                 : (wb.intersects(rectShape) && QPolygonF(wb).intersects(polyShape));
+            if (hit) {
+                m_selectedWordHighlightIds.insert(wh.id);
+            }
+        }
+        for (const auto& t : pg.texts) {
+            const QRectF tb = textItemBounds(t, pg.width);
+            const bool hit = isRectMode
+                                 ? tb.intersects(rectShape)
+                                 : (tb.intersects(rectShape) && QPolygonF(tb).intersects(polyShape));
+            if (hit) {
+                m_selectedTextIds.insert(t.id);
+            }
+        }
+        for (const auto& m : pg.maths) {
+            const QRectF mb = MathLayout::bounds(m);
+            const bool hit = isRectMode
+                                 ? mb.intersects(rectShape)
+                                 : (mb.intersects(rectShape) && QPolygonF(mb).intersects(polyShape));
+            if (hit) {
+                m_selectedMathIds.insert(m.id);
+            }
+        }
+        for (const auto& im : pg.images) {
+            const bool hit = isRectMode
+                                 ? (rectShape.contains(im.rect.center()) || rectOverlapFraction(im.rect, rectShape) >= 0.30)
+                                 : (polyShape.containsPoint(im.rect.center(), Qt::OddEvenFill) ||
+                                    (rectOverlapFraction(im.rect, rectShape) >= 0.40 && QPolygonF(im.rect).intersects(polyShape)));
+            if (hit) {
+                m_selectedImageIds.insert(im.id);
+            }
+        }
+    }
+
+    attachOverlappingHighlightsToSelection(pageIdx, clickOnly);
+    m_selBoxDirty = true;
+    emit selectionChanged(hasSelection());
+}
+
+void CanvasWidget::attachOverlappingHighlightsToSelection(int pageIdx, bool clickOnly) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return;
+    }
+    const Page& pg = m_notebook->pages[pageIdx];
+    QVector<QRectF> selTextBoxes;
+    for (const auto& t : pg.texts) {
+        if (m_selectedTextIds.contains(t.id)) {
+            selTextBoxes.push_back(textItemBounds(t, pg.width));
+        }
+    }
+    QVector<QRectF> selInkBoxes;
+    if (clickOnly) {
+        for (const auto& s : pg.strokes) {
+            if (s.layer != 0 && !s.isHighlighter && m_selectedStrokeIds.contains(s.id)) {
+                selInkBoxes.push_back(s.boundingBox());
+            }
+        }
+    }
+
+    if (!selTextBoxes.isEmpty()) {
+        for (const auto& wh : pg.wordHighlights) {
+            if (m_selectedWordHighlightIds.contains(wh.id)) {
+                continue;
+            }
+            const QRectF wb = Beautifier::wordHighlightBounds(wh);
+            for (const auto& tb : selTextBoxes) {
+                const QRectF inter = tb.adjusted(-2.0, -2.0, 2.0, 2.0).intersected(wb);
+                if (!inter.isEmpty() && inter.width() >= 2.0 && inter.height() >= 2.0) {
+                    m_selectedWordHighlightIds.insert(wh.id);
+                    break;
+                }
+            }
+        }
+    }
+
+    for (const auto& s : pg.strokes) {
+        if (s.layer == 0 || !s.isHighlighter || m_selectedStrokeIds.contains(s.id)) {
+            continue;
+        }
+        const QRectF hb = s.boundingBox();
+        bool attach = false;
+        for (const auto& tb : selTextBoxes) {
+            const QRectF inter = tb.adjusted(-3.0, -3.0, 3.0, 3.0).intersected(hb);
+            if (!inter.isEmpty() &&
+                hb.width() <= tb.width() * 1.45 + 24.0 &&
+                hb.height() <= tb.height() * 1.65 + 18.0) {
+                attach = true;
+                break;
+            }
+        }
+        if (!attach && clickOnly) {
+            for (const auto& ib : selInkBoxes) {
+                const QRectF inter = ib.adjusted(-3.0, -3.0, 3.0, 3.0).intersected(hb);
+                if (!inter.isEmpty() &&
+                    hb.width() <= ib.width() * 1.60 + 24.0 &&
+                    hb.height() <= ib.height() * 1.65 + 18.0) {
+                    attach = true;
+                    break;
+                }
+            }
+        }
+        if (attach) {
+            m_selectedStrokeIds.insert(s.id);
+        }
+    }
+}
+
+void CanvasWidget::replaceOverlappedHighlighterStrokes(Page& pg, const Stroke& newHlStroke) {
+    if (newHlStroke.points.isEmpty()) {
+        return;
+    }
+    const QRectF newBox = newHlStroke.boundingBox();
+    // 1) Replace any WordHighlights covered along the freehand highlighter swipe.
+    for (int wi = pg.wordHighlights.size() - 1; wi >= 0; --wi) {
+        const QRectF wb = Beautifier::wordHighlightBounds(pg.wordHighlights[wi]);
+        if (!wb.intersects(newBox)) {
+            continue;
+        }
+        const double probeR = std::max(newHlStroke.baseWidth * 0.65, wb.height() * 0.45);
+        int hits = 0;
+        constexpr int kProbes = 5;
+        for (int k = 0; k < kProbes; ++k) {
+            const double px = wb.left() + wb.width() * (k + 0.5) / kProbes;
+            if (strokeHitsPoint(newHlStroke, QPointF(px, wb.center().y()), probeR)) {
+                ++hits;
+            }
+        }
+        if (hits >= 2) {
+            pg.wordHighlights.removeAt(wi);
+        }
+    }
+
+    // 2) Replace or carve existing highlighter strokes covered by the new highlighter stroke.
+    QVector<QPointF> pathSamples;
+    if (!newHlStroke.points.isEmpty()) {
+        pathSamples.push_back({newHlStroke.points[0].x, newHlStroke.points[0].y});
+        const double stepMin = std::max(3.0, newHlStroke.baseWidth * 0.35);
+        for (int i = 1; i < newHlStroke.points.size(); ++i) {
+            const QPointF cur(newHlStroke.points[i].x, newHlStroke.points[i].y);
+            if (std::hypot(cur.x() - pathSamples.last().x(), cur.y() - pathSamples.last().y()) >= stepMin ||
+                i + 1 == newHlStroke.points.size()) {
+                pathSamples.push_back(cur);
+            }
+        }
+    }
+
+    for (int si = pg.strokes.size() - 1; si >= 0; --si) {
+        const Stroke ex = pg.strokes[si];
+        if (!ex.isHighlighter || ex.layer == 0 || !ex.boundingBox().intersects(newBox)) {
+            continue;
+        }
+        if (ex.isHighlightRect) {
+            const QRectF eb = ex.boundingBox();
+            int rectHits = 0;
+            const double hitR = std::max(newHlStroke.baseWidth * 0.65, 6.0);
+            for (int ry = 0; ry < 2; ++ry) {
+                for (int rx = 0; rx < 4; ++rx) {
+                    const QPointF probe(eb.left() + eb.width() * (rx + 0.5) / 4.0,
+                                        eb.top() + eb.height() * (ry + 0.5) / 2.0);
+                    if (strokeHitsPoint(newHlStroke, probe, hitR)) {
+                        ++rectHits;
+                    }
+                }
+            }
+            if (rectHits >= 3) {
+                pg.strokes.removeAt(si);
+            }
+            continue;
+        }
+
+        const double hitR = std::max(ex.baseWidth, newHlStroke.baseWidth) * 0.72;
+        const int step = std::max(1, static_cast<int>(ex.points.size() / 24));
+        int checked = 0;
+        int hits = 0;
+        for (int pi = 0; pi < ex.points.size(); pi += step) {
+            ++checked;
+            if (strokeHitsPoint(newHlStroke, QPointF(ex.points[pi].x, ex.points[pi].y), hitR)) {
+                ++hits;
+            }
+        }
+        const double frac = (checked > 0) ? (static_cast<double>(hits) / checked) : 0.0;
+        if (frac >= 0.50) {
+            pg.strokes.removeAt(si);
+        } else if (frac >= 0.08 && !pathSamples.isEmpty()) {
+            const double carveR = std::max(4.0, newHlStroke.baseWidth * 0.45);
+            QVector<Stroke> curList = {ex};
+            for (const QPointF& sp : pathSamples) {
+                QVector<Stroke> nextList;
+                for (const Stroke& segSt : curList) {
+                    if (!segSt.boundingBox().adjusted(-carveR, -carveR, carveR, carveR).contains(sp)) {
+                        nextList.push_back(segSt);
+                        continue;
+                    }
+                    QVector<Stroke> pieces;
+                    if (eraseStrokeByCircle(segSt, sp, carveR, pieces)) {
+                        for (const Stroke& pc : pieces) {
+                            nextList.push_back(pc);
+                        }
+                    } else {
+                        nextList.push_back(segSt);
+                    }
+                }
+                curList = std::move(nextList);
+                if (curList.isEmpty()) {
+                    break;
+                }
+            }
+            pg.strokes.removeAt(si);
+            for (int k = 0; k < curList.size(); ++k) {
+                pg.strokes.insert(si + k, std::move(curList[k]));
+            }
+        }
+    }
+}
+
+QRect CanvasWidget::viewportBoundsInWidget() const {
+    if (auto* sa = qobject_cast<QScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr)) {
+        if (sa->viewport()) {
+            return QRect(sa->horizontalScrollBar()->value(),
+                         sa->verticalScrollBar()->value(),
+                         sa->viewport()->width(),
+                         sa->viewport()->height());
+        }
+    }
+    return rect();
+}
+
+int CanvasWidget::targetGuidePageForWidgetPos(const QPointF& widgetPos) const {
+    const int direct = hitTestPage(widgetPos);
+    if (direct >= 0) {
+        return direct;
+    }
+    if (m_layouts.isEmpty()) {
+        return -1;
+    }
+    int best = std::clamp(m_currentPage, 0, static_cast<int>(m_layouts.size()) - 1);
+    double bestDist = 1e18;
+    for (int i = 0; i < m_layouts.size(); ++i) {
+        const QRectF& r = m_layouts[i].rect;
+        const double dy = (widgetPos.y() < r.top()) ? (r.top() - widgetPos.y())
+                                                    : (widgetPos.y() > r.bottom() ? (widgetPos.y() - r.bottom()) : 0.0);
+        if (dy < bestDist) {
+            bestDist = dy;
+            best = i;
+        }
+    }
+    return best;
+}
+
+int CanvasWidget::hitTestGuide(const QPointF& widgetPos) const {
+    if (!m_guidesVisible || m_guides.isEmpty()) {
+        return -1;
+    }
+    constexpr double kTolPx = 5.5;
+    for (int i = m_guides.size() - 1; i >= 0; --i) {
+        const VisualGuide& g = m_guides[i];
+        if (g.pageIdx < 0 || g.pageIdx >= m_layouts.size()) {
+            continue;
+        }
+        const QRectF& r = m_layouts[g.pageIdx].rect;
+        if (g.orientation == Qt::Horizontal) {
+            const double gy = r.top() + g.pagePos * m_zoom;
+            if (widgetPos.x() >= r.left() - 6.0 && widgetPos.x() <= r.right() + 6.0 &&
+                std::abs(widgetPos.y() - gy) <= kTolPx) {
+                return i;
+            }
+        } else {
+            const double gx = r.left() + g.pagePos * m_zoom;
+            if (widgetPos.y() >= r.top() - 6.0 && widgetPos.y() <= r.bottom() + 6.0 &&
+                std::abs(widgetPos.x() - gx) <= kTolPx) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+QPointF CanvasWidget::snapPointToGuides(int pageIdx, QPointF pt) const {
+    if (!m_guidesVisible || !m_snapToGuides || m_guides.isEmpty()) {
+        return pt;
+    }
+    const double tol = 5.5 / std::max(0.35, m_zoom);
+    double bestDx = tol + 1.0;
+    double bestDy = tol + 1.0;
+    double bestX = pt.x();
+    double bestY = pt.y();
+    for (const auto& g : m_guides) {
+        if (g.pageIdx != pageIdx) {
+            continue;
+        }
+        if (g.orientation == Qt::Vertical) {
+            const double d = std::abs(pt.x() - g.pagePos);
+            if (d < bestDx) {
+                bestDx = d;
+                bestX = g.pagePos;
+            }
+        } else {
+            const double d = std::abs(pt.y() - g.pagePos);
+            if (d < bestDy) {
+                bestDy = d;
+                bestY = g.pagePos;
+            }
+        }
+    }
+    return QPointF(bestX, bestY);
+}
+
+QString CanvasWidget::formatRulerCoord(double pagePt) const {
+    if (m_rulerUnit == RulerUnit::Centimeters) {
+        return QStringLiteral("%1 cm").arg(pagePt / kPtPerCm, 0, 'f', 2);
+    }
+    return QStringLiteral("%1 pt").arg(qRound(pagePt));
+}
+
+bool CanvasWidget::beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective) {
+    if (!m_showRulers || !m_notebook || m_notebook->pages.isEmpty()) {
+        return false;
+    }
+    const QRect vp = viewportBoundsInWidget();
+    const bool inCorner = (widgetPos.x() >= vp.left() && widgetPos.x() <= vp.left() + kRulerSizePx &&
+                           widgetPos.y() >= vp.top() && widgetPos.y() <= vp.top() + kRulerSizePx);
+    if (inCorner) {
+        setRulerUnit(m_rulerUnit == RulerUnit::Centimeters ? RulerUnit::Points : RulerUnit::Centimeters);
+        return true;
+    }
+    const bool inTopRuler = (widgetPos.y() >= vp.top() && widgetPos.y() <= vp.top() + kRulerSizePx &&
+                             widgetPos.x() > vp.left() + kRulerSizePx);
+    const bool inLeftRuler = (widgetPos.x() >= vp.left() && widgetPos.x() <= vp.left() + kRulerSizePx &&
+                              widgetPos.y() > vp.top() + kRulerSizePx);
+    if (inTopRuler || inLeftRuler) {
+        m_draggingGuide = true;
+        m_creatingNewGuide = true;
+        m_dragGuideOrientation = inTopRuler ? Qt::Horizontal : Qt::Vertical;
+        m_dragGuideIndex = -1;
+        m_dragGuidePage = targetGuidePageForWidgetPos(widgetPos);
+        m_dragGuideWidgetPos = widgetPos;
+        m_dragGuidePagePos = 0.0;
+        setCursor(m_dragGuideOrientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+        update();
+        return true;
+    }
+    if (m_guidesVisible && (effective == ToolKind::Lasso || effective == ToolKind::Hand)) {
+        const int pgCheck = hitTestPage(widgetPos);
+        const QRectF selB = (pgCheck == m_selectionPage && hasSelection()) ? cachedSelectionBounds(pgCheck) : QRectF();
+        const QPointF pPt = (pgCheck >= 0) ? widgetToPage(pgCheck, widgetPos) : QPointF();
+        const int gi = hitTestGuide(widgetPos);
+        if (gi >= 0 && (selB.isEmpty() || !selB.contains(pPt))) {
+            m_draggingGuide = true;
+            m_creatingNewGuide = false;
+            m_dragGuideIndex = gi;
+            m_dragGuideOrientation = m_guides[gi].orientation;
+            m_dragGuidePage = m_guides[gi].pageIdx;
+            m_dragGuidePagePos = m_guides[gi].pagePos;
+            m_dragGuideWidgetPos = widgetPos;
+            setCursor(m_dragGuideOrientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+            update();
+            return true;
+        }
+    }
+    return false;
+}
+
+void CanvasWidget::moveRulerOrGuideDrag(const QPointF& widgetPos) {
+    if (!m_draggingGuide || !m_notebook || m_notebook->pages.isEmpty()) {
+        return;
+    }
+    m_dragGuideWidgetPos = widgetPos;
+    const int targetPg = targetGuidePageForWidgetPos(widgetPos);
+    if (targetPg >= 0 && targetPg < m_notebook->pages.size()) {
+        m_dragGuidePage = targetPg;
+        const QPointF pPt = widgetToPage(targetPg, widgetPos);
+        const Page& pg = m_notebook->pages[targetPg];
+        m_dragGuidePagePos = (m_dragGuideOrientation == Qt::Horizontal)
+                                 ? std::clamp(pPt.y(), 0.0, pg.height)
+                                 : std::clamp(pPt.x(), 0.0, pg.width);
+    }
+    update();
+}
+
+void CanvasWidget::endRulerOrGuideDrag(const QPointF& widgetPos) {
+    if (!m_draggingGuide) {
+        return;
+    }
+    const QRect vp = viewportBoundsInWidget();
+    const bool droppedOnRuler = (m_dragGuideOrientation == Qt::Horizontal)
+                                    ? (widgetPos.y() <= vp.top() + kRulerSizePx + 2.0)
+                                    : (widgetPos.x() <= vp.left() + kRulerSizePx + 2.0);
+    if (!droppedOnRuler && m_notebook && m_dragGuidePage >= 0 && m_dragGuidePage < m_notebook->pages.size()) {
+        const QPointF pPt = widgetToPage(m_dragGuidePage, widgetPos);
+        const Page& pg = m_notebook->pages[m_dragGuidePage];
+        const double pos = (m_dragGuideOrientation == Qt::Horizontal)
+                               ? std::clamp(pPt.y(), 0.0, pg.height)
+                               : std::clamp(pPt.x(), 0.0, pg.width);
+        if (m_creatingNewGuide) {
+            m_guides.push_back({nextItemId(), m_dragGuidePage, m_dragGuideOrientation, pos});
+            m_guidesVisible = true;
+        } else if (m_dragGuideIndex >= 0 && m_dragGuideIndex < m_guides.size()) {
+            m_guides[m_dragGuideIndex].pageIdx = m_dragGuidePage;
+            m_guides[m_dragGuideIndex].pagePos = pos;
+        }
+    } else if (!m_creatingNewGuide && m_dragGuideIndex >= 0 && m_dragGuideIndex < m_guides.size()) {
+        m_guides.removeAt(m_dragGuideIndex);
+    }
+    m_draggingGuide = false;
+    m_creatingNewGuide = false;
+    m_dragGuideIndex = -1;
+    setTool(m_tool);
+    emit guidesCountChanged(static_cast<int>(m_guides.size()));
+    update();
+}
+
+void CanvasWidget::drawRulersAndGuides(QPainter& p) {
+    if (!m_notebook || m_layouts.isEmpty()) {
+        return;
+    }
+    const QRect vp = viewportBoundsInWidget();
+
+    // 1) Draw purely visual Photoshop-style guide lines (never exported to PDF).
+    if (m_showRulers && m_guidesVisible) {
+        p.save();
+        for (int i = 0; i < m_guides.size(); ++i) {
+            const VisualGuide& g = m_guides[i];
+            if (g.pageIdx < 0 || g.pageIdx >= m_layouts.size()) {
+                continue;
+            }
+            const QRectF& r = m_layouts[g.pageIdx].rect;
+            if (!r.intersects(vp)) {
+                continue;
+            }
+            const bool isDragged = (m_draggingGuide && !m_creatingNewGuide && i == m_dragGuideIndex);
+            p.setPen(QPen(isDragged ? QColor(37, 99, 235) : QColor(6, 182, 212, 220),
+                          isDragged ? 1.5 : 1.1, isDragged ? Qt::DashLine : Qt::SolidLine));
+            if (g.orientation == Qt::Horizontal) {
+                const double y = r.top() + g.pagePos * m_zoom;
+                p.drawLine(QPointF(r.left() - 6.0, y), QPointF(r.right() + 6.0, y));
+            } else {
+                const double x = r.left() + g.pagePos * m_zoom;
+                p.drawLine(QPointF(x, r.top() - 6.0), QPointF(x, r.bottom() + 6.0));
+            }
+        }
+        if (m_draggingGuide && m_dragGuidePage >= 0 && m_dragGuidePage < m_layouts.size()) {
+            const QRectF& r = m_layouts[m_dragGuidePage].rect;
+            p.setPen(QPen(QColor(37, 99, 235), 1.5, Qt::DashLine));
+            if (m_dragGuideOrientation == Qt::Horizontal) {
+                const double y = r.top() + m_dragGuidePagePos * m_zoom;
+                p.drawLine(QPointF(r.left() - 8.0, y), QPointF(r.right() + 8.0, y));
+            } else {
+                const double x = r.left() + m_dragGuidePagePos * m_zoom;
+                p.drawLine(QPointF(x, r.top() - 8.0), QPointF(x, r.bottom() + 8.0));
+            }
+            const QString tag = QStringLiteral("%1: %2")
+                                    .arg(m_dragGuideOrientation == Qt::Horizontal ? QStringLiteral("Y") : QStringLiteral("X"),
+                                         formatRulerCoord(m_dragGuidePagePos));
+            QFont badgeFont(QStringLiteral("DejaVu Sans"), 8);
+            p.setFont(badgeFont);
+            const QFontMetrics fm(badgeFont);
+            const QRectF pill(m_dragGuideWidgetPos.x() + 12.0, m_dragGuideWidgetPos.y() + 12.0,
+                              fm.horizontalAdvance(tag) + 12.0, fm.height() + 6.0);
+            p.setBrush(QColor(15, 23, 42, 225));
+            p.setPen(QPen(QColor(56, 189, 248), 1.0));
+            p.drawRoundedRect(pill, 4.0, 4.0);
+            p.setPen(Qt::white);
+            p.drawText(pill, Qt::AlignCenter, tag);
+        }
+        p.restore();
+    }
+
+    if (!m_showRulers) {
+        return;
+    }
+
+    // 2) Top Horizontal & Left Vertical Rulers pinned to visible viewport edges.
+    int refPage = std::clamp(m_currentPage, 0, static_cast<int>(m_layouts.size()) - 1);
+    const QRectF rulerProbe(vp.left() + kRulerSizePx, vp.top() + kRulerSizePx,
+                            std::max(10.0, static_cast<double>(vp.width()) - kRulerSizePx),
+                            std::max(10.0, static_cast<double>(vp.height()) - kRulerSizePx));
+    double bestOverlap = -1.0;
+    for (int i = 0; i < m_layouts.size(); ++i) {
+        const QRectF inter = m_layouts[i].rect.intersected(rulerProbe);
+        if (!inter.isEmpty()) {
+            const double area = inter.width() * inter.height();
+            if (area > bestOverlap) {
+                bestOverlap = area;
+                refPage = i;
+            }
+        }
+    }
+    const Page& pg = m_notebook->pages[refPage];
+    const QRectF& pageWRect = m_layouts[refPage].rect;
+    const double unitPt = (m_rulerUnit == RulerUnit::Centimeters) ? kPtPerCm : 72.0;
+    const double majorStepU = (m_rulerUnit == RulerUnit::Centimeters)
+                                  ? ((m_zoom < 0.72) ? 2.0 : 1.0)
+                                  : ((m_zoom < 0.72) ? 2.0 : 1.0);
+    const int subDivs = (m_rulerUnit == RulerUnit::Centimeters)
+                            ? ((m_zoom >= 1.15) ? 10 : 2)
+                            : ((m_zoom >= 0.90) ? 4 : 2);
+    const double subStepU = majorStepU / subDivs;
+
+    p.save();
+    const int rSz = static_cast<int>(kRulerSizePx);
+    const QRect topBar(vp.left() + rSz, vp.top(), std::max(0, vp.width() - rSz), rSz);
+    const QRect leftBar(vp.left(), vp.top() + rSz, rSz, std::max(0, vp.height() - rSz));
+    const QRect cornerBox(vp.left(), vp.top(), rSz, rSz);
+
+    p.fillRect(topBar, QColor(30, 34, 42, 244));
+    p.fillRect(leftBar, QColor(30, 34, 42, 244));
+    p.fillRect(cornerBox, QColor(24, 28, 35, 250));
+
+    QFont rulerFont(QStringLiteral("DejaVu Sans"), 7);
+    p.setFont(rulerFont);
+
+    // Top ruler ticks
+    p.setClipRect(topBar);
+    const double maxU_X = pg.width / unitPt;
+    for (int k = 0;; ++k) {
+        const double uVal = k * subStepU;
+        if (uVal > maxU_X + 0.001) {
+            break;
+        }
+        const double xPx = pageWRect.left() + uVal * unitPt * m_zoom;
+        if (xPx < topBar.left() - 20.0 || xPx > topBar.right() + 20.0) {
+            continue;
+        }
+        const bool isMajor = (k % subDivs == 0);
+        const bool isMid = (!isMajor && subDivs >= 2 && (k % (subDivs / 2) == 0));
+        const double tickH = isMajor ? 10.0 : (isMid ? 6.5 : 3.5);
+        p.setPen(QPen(isMajor ? QColor(203, 213, 225) : QColor(100, 116, 139), 1.0));
+        p.drawLine(QPointF(xPx, topBar.bottom() - tickH), QPointF(xPx, topBar.bottom()));
+        if (isMajor) {
+            const int labelNum = (m_rulerUnit == RulerUnit::Centimeters)
+                                     ? static_cast<int>(std::round(uVal))
+                                     : static_cast<int>(std::round(uVal * unitPt));
+            p.setPen(QColor(226, 232, 240));
+            p.drawText(QRectF(xPx + 2.0, topBar.top() + 1.0, 34.0, 11.0), Qt::AlignLeft | Qt::AlignTop,
+                       QString::number(labelNum));
+        }
+    }
+    if (m_hoverVisible) {
+        p.setPen(QPen(QColor(56, 189, 248), 1.3));
+        p.drawLine(QPointF(m_hoverWidgetPos.x(), topBar.top()), QPointF(m_hoverWidgetPos.x(), topBar.bottom()));
+    }
+    p.setPen(QColor(56, 65, 82));
+    p.drawLine(topBar.bottomLeft(), topBar.bottomRight());
+
+    // Left ruler ticks
+    p.setClipRect(leftBar);
+    const double maxU_Y = pg.height / unitPt;
+    for (int k = 0;; ++k) {
+        const double uVal = k * subStepU;
+        if (uVal > maxU_Y + 0.001) {
+            break;
+        }
+        const double yPx = pageWRect.top() + uVal * unitPt * m_zoom;
+        if (yPx < leftBar.top() - 20.0 || yPx > leftBar.bottom() + 20.0) {
+            continue;
+        }
+        const bool isMajor = (k % subDivs == 0);
+        const bool isMid = (!isMajor && subDivs >= 2 && (k % (subDivs / 2) == 0));
+        const double tickW = isMajor ? 10.0 : (isMid ? 6.5 : 3.5);
+        p.setPen(QPen(isMajor ? QColor(203, 213, 225) : QColor(100, 116, 139), 1.0));
+        p.drawLine(QPointF(leftBar.right() - tickW, yPx), QPointF(leftBar.right(), yPx));
+        if (isMajor) {
+            const int labelNum = (m_rulerUnit == RulerUnit::Centimeters)
+                                     ? static_cast<int>(std::round(uVal))
+                                     : static_cast<int>(std::round(uVal * unitPt));
+            p.setPen(QColor(226, 232, 240));
+            p.save();
+            p.translate(leftBar.left() + 10.0, yPx + 2.0);
+            p.rotate(-90.0);
+            p.drawText(QRectF(-34.0, -9.0, 34.0, 11.0), Qt::AlignRight | Qt::AlignTop, QString::number(labelNum));
+            p.restore();
+        }
+    }
+    if (m_hoverVisible) {
+        p.setPen(QPen(QColor(56, 189, 248), 1.3));
+        p.drawLine(QPointF(leftBar.left(), m_hoverWidgetPos.y()), QPointF(leftBar.right(), m_hoverWidgetPos.y()));
+    }
+    p.setPen(QColor(56, 65, 82));
+    p.drawLine(leftBar.topRight(), leftBar.bottomRight());
+
+    // Corner unit button badge
+    p.setClipping(false);
+    p.setPen(QColor(56, 65, 82));
+    p.drawRect(cornerBox);
+    p.setPen(QColor(148, 163, 184));
+    p.drawText(cornerBox, Qt::AlignCenter, (m_rulerUnit == RulerUnit::Centimeters) ? QStringLiteral("cm") : QStringLiteral("pt"));
+    p.restore();
 }
 
 }  // namespace judanotes

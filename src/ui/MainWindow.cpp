@@ -114,6 +114,8 @@ void MainWindow::setupUi() {
     setCentralWidget(m_scrollArea);
 
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::onScrollBarMoved);
+    connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
+    connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
 
     connect(m_canvas, &CanvasWidget::documentModified, this, [this]() {
         m_dirty = true;
@@ -272,6 +274,7 @@ void MainWindow::setupMenuAndToolbars() {
     });
     editMenu->addAction(QStringLiteral("Alinear trazos sin convertir a texto"), QKeySequence(QStringLiteral("Ctrl+L")), this, &MainWindow::onBeautifyInkClicked);
     editMenu->addSeparator();
+    editMenu->addAction(QStringLiteral("Seleccionar todo"), QKeySequence::SelectAll, m_canvas, &CanvasWidget::selectAllOnCurrentPage);
     editMenu->addAction(QStringLiteral("Copiar selección"), QKeySequence::Copy, m_canvas, &CanvasWidget::copySelection);
     editMenu->addAction(QStringLiteral("Pegar (selección o imagen)"), QKeySequence::Paste, m_canvas, &CanvasWidget::pasteClipboard);
     editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
@@ -286,6 +289,67 @@ void MainWindow::setupMenuAndToolbars() {
     viewMenu->addAction(QStringLiteral("Ajustar al ancho"), this, [this]() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
     });
+    viewMenu->addSeparator();
+    auto* actToggleRulers = new QAction(QStringLiteral("📏 Reglas"), this);
+    actToggleRulers->setCheckable(true);
+    actToggleRulers->setChecked(m_canvas->rulersVisible());
+    actToggleRulers->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
+    actToggleRulers->setToolTip(QStringLiteral("Mostrar u ocultar reglas tipo Photoshop (Ctrl+R). Arrastra desde una regla para sacar guías."));
+    connect(actToggleRulers, &QAction::toggled, m_canvas, &CanvasWidget::setRulersVisible);
+    connect(m_canvas, &CanvasWidget::rulersVisibilityChanged, actToggleRulers, &QAction::setChecked);
+    viewMenu->addAction(actToggleRulers);
+
+    auto* mRulerOpts = new QMenu(this);
+    auto* actShowGuides = mRulerOpts->addAction(QStringLiteral("Mostrar guías visuales"));
+    actShowGuides->setCheckable(true);
+    actShowGuides->setChecked(true);
+    connect(actShowGuides, &QAction::toggled, m_canvas, &CanvasWidget::setGuidesVisible);
+
+    auto* actSnapGuides = mRulerOpts->addAction(QStringLiteral("Imán a guías"));
+    actSnapGuides->setCheckable(true);
+    actSnapGuides->setChecked(true);
+    connect(actSnapGuides, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGuides);
+
+    mRulerOpts->addSeparator();
+    auto* unitGroup = new QActionGroup(mRulerOpts);
+    unitGroup->setExclusive(true);
+    auto* actUnitCm = mRulerOpts->addAction(QStringLiteral("Unidades: Centímetros (cm)"));
+    actUnitCm->setCheckable(true);
+    actUnitCm->setChecked(true);
+    auto* actUnitPt = mRulerOpts->addAction(QStringLiteral("Unidades: Puntos (pt)"));
+    actUnitPt->setCheckable(true);
+    unitGroup->addAction(actUnitCm);
+    unitGroup->addAction(actUnitPt);
+    connect(actUnitCm, &QAction::triggered, this, [this]() { m_canvas->setRulerUnit(CanvasWidget::RulerUnit::Centimeters); });
+    connect(actUnitPt, &QAction::triggered, this, [this]() { m_canvas->setRulerUnit(CanvasWidget::RulerUnit::Points); });
+
+    mRulerOpts->addSeparator();
+    mRulerOpts->addAction(QStringLiteral("+ Añadir guía horizontal..."), this, [this]() {
+        const bool isCm = (m_canvas->rulerUnit() == CanvasWidget::RulerUnit::Centimeters);
+        bool ok = false;
+        const double val = QInputDialog::getDouble(
+            this, QStringLiteral("Nueva guía horizontal"),
+            isCm ? QStringLiteral("Posición vertical desde arriba (cm):") : QStringLiteral("Posición vertical desde arriba (pt):"),
+            isCm ? 5.0 : 144.0, 0.0, isCm ? 28.0 : 792.0, isCm ? 2 : 0, &ok);
+        if (ok) {
+            m_canvas->addGuide(m_canvas->currentPageIndex(), Qt::Horizontal, isCm ? val * (72.0 / 2.54) : val);
+        }
+    });
+    mRulerOpts->addAction(QStringLiteral("+ Añadir guía vertical..."), this, [this]() {
+        const bool isCm = (m_canvas->rulerUnit() == CanvasWidget::RulerUnit::Centimeters);
+        bool ok = false;
+        const double val = QInputDialog::getDouble(
+            this, QStringLiteral("Nueva guía vertical"),
+            isCm ? QStringLiteral("Posición horizontal desde la izquierda (cm):") : QStringLiteral("Posición horizontal desde la izquierda (pt):"),
+            isCm ? 3.0 : 72.0, 0.0, isCm ? 22.0 : 612.0, isCm ? 2 : 0, &ok);
+        if (ok) {
+            m_canvas->addGuide(m_canvas->currentPageIndex(), Qt::Vertical, isCm ? val * (72.0 / 2.54) : val);
+        }
+    });
+    mRulerOpts->addAction(QStringLiteral("Limpiar todas las guías"), this, [this]() {
+        m_canvas->clearGuides(-1);
+    });
+    viewMenu->addMenu(mRulerOpts)->setText(QStringLiteral("Opciones de reglas y guías"));
 
     const QString compactBarCss = QStringLiteral(
         "QToolBar { spacing: 5px; padding: 3px 8px; border: none; }"
@@ -391,6 +455,11 @@ void MainWindow::setupMenuAndToolbars() {
         m_actToggleSidebar->setToolTip(QStringLiteral("Mostrar u ocultar panel organizador (F9)"));
         tbMain->addAction(m_actToggleSidebar);
     }
+    auto* btnRulers = new QToolButton(this);
+    btnRulers->setDefaultAction(actToggleRulers);
+    btnRulers->setPopupMode(QToolButton::MenuButtonPopup);
+    btnRulers->setMenu(mRulerOpts);
+    tbMain->addWidget(btnRulers);
 
     addToolBarBreak();
 
@@ -463,8 +532,35 @@ void MainWindow::setupMenuAndToolbars() {
     btnEraser->setMenu(mEraserMenu);
     tbTools->addWidget(btnEraser);
 
-    registerToolAction(QStringLiteral("⬚ Lazo"), ToolKind::Lasso,
-                       QStringLiteral("Seleccionar, mover, escalar o cambiar color (6)"), QStringLiteral("6"));
+    auto* actSelectTool = registerToolAction(
+        QStringLiteral("⬚ Seleccionar"), ToolKind::Lasso,
+        QStringLiteral("Seleccionar marco rectangular o lazo para mover, escalar y recolorear (6). Arrastra para seleccionar todo lo incluido."),
+        QStringLiteral("6"), false);
+    auto* btnSelect = new QToolButton(this);
+    btnSelect->setDefaultAction(actSelectTool);
+    btnSelect->setPopupMode(QToolButton::MenuButtonPopup);
+    auto* mSelectMenu = new QMenu(btnSelect);
+    auto* selModeGroup = new QActionGroup(mSelectMenu);
+    selModeGroup->setExclusive(true);
+    auto* actSelRect = mSelectMenu->addAction(QStringLiteral("▭ Marco rectangular (Tablas, bloques y resaltados)"));
+    actSelRect->setCheckable(true);
+    actSelRect->setChecked(true);
+    auto* actSelLasso = mSelectMenu->addAction(QStringLiteral("〰 Lazo libre"));
+    actSelLasso->setCheckable(true);
+    selModeGroup->addAction(actSelRect);
+    selModeGroup->addAction(actSelLasso);
+    connect(actSelRect, &QAction::triggered, this, [this, actSelectTool]() {
+        m_canvas->setSelectionMode(CanvasWidget::SelectionMode::Rect);
+        actSelectTool->setText(QStringLiteral("⬚ Seleccionar"));
+        actSelectTool->trigger();
+    });
+    connect(actSelLasso, &QAction::triggered, this, [this, actSelectTool]() {
+        m_canvas->setSelectionMode(CanvasWidget::SelectionMode::Lasso);
+        actSelectTool->setText(QStringLiteral("〰 Lazo"));
+        actSelectTool->trigger();
+    });
+    btnSelect->setMenu(mSelectMenu);
+    tbTools->addWidget(btnSelect);
     registerToolAction(QStringLiteral("✋ Mover"), ToolKind::Hand,
                        QStringLiteral("Mover hoja (7)"), QStringLiteral("7"));
     registerToolAction(QStringLiteral("T Texto"), ToolKind::Text,

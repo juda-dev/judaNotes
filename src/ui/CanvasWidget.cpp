@@ -13,6 +13,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabletEvent>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QUndoCommand>
 #include <QWheelEvent>
 #include <poppler/qt6/poppler-qt6.h>
@@ -47,11 +49,23 @@ QFont makeFontAtPageScale(const QString& family, double fontSizePt, const QPaint
     return f;
 }
 
-QFontMetricsF metricsInPageCoords(const QString& family, double fontSizePt) {
+QFont makeFontInPageCoords(const QString& family, double fontSizePt) {
     QFont f(family.isEmpty() ? QStringLiteral("Caveat") : family);
     f.setPointSizeF(std::max(6.0, fontSizePt));
     f.setWeight(QFont::Light);
-    return QFontMetricsF(f, &dpi72ReferenceDevice());
+    return f;
+}
+
+QFontMetricsF metricsInPageCoords(const QString& family, double fontSizePt) {
+    return QFontMetricsF(makeFontInPageCoords(family, fontSizePt), &dpi72ReferenceDevice());
+}
+
+bool rectHitsCircle(const QRectF& r, QPointF c, double radius) {
+    const double cx = std::clamp(c.x(), r.left(), r.right());
+    const double cy = std::clamp(c.y(), r.top(), r.bottom());
+    const double dx = c.x() - cx;
+    const double dy = c.y() - cy;
+    return (dx * dx + dy * dy) <= radius * radius;
 }
 
 double pointToSegmentDist(QPointF p, QPointF a, QPointF b) {
@@ -70,7 +84,7 @@ bool strokeHitsPoint(const Stroke& s, QPointF pt, double radius) {
         return false;
     }
     if (s.isHighlightRect && s.points.size() >= 4) {
-        return s.boundingBox().contains(pt);
+        return rectHitsCircle(s.boundingBox(), pt, radius);
     }
     if (s.points.size() == 1) {
         return std::hypot(pt.x() - s.points[0].x, pt.y() - s.points[0].y) <= radius;
@@ -81,6 +95,218 @@ bool strokeHitsPoint(const Stroke& s, QPointF pt, double radius) {
         }
     }
     return false;
+}
+
+/// Splits a freehand/highlighter stroke by an eraser circle so only touched segments vanish.
+bool eraseStrokeByCircle(const Stroke& s, QPointF center, double radius, QVector<Stroke>& outPieces) {
+    outPieces.clear();
+    if (!strokeHitsPoint(s, center, radius)) {
+        return false;
+    }
+    // Shapes, rectangles, or 1-point dots erase as a single unit.
+    if (s.isShape || s.isHighlightRect || s.points.size() <= 1) {
+        return true;
+    }
+
+    const double rSq = radius * radius;
+    auto inside = [&](const StrokePoint& pt) {
+        const double dx = pt.x - center.x();
+        const double dy = pt.y - center.y();
+        return (dx * dx + dy * dy) <= rSq;
+    };
+    auto lerpPt = [](const StrokePoint& a, const StrokePoint& b, double t) -> StrokePoint {
+        return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                static_cast<float>(a.pressure + (b.pressure - a.pressure) * t)};
+    };
+
+    QVector<QVector<StrokePoint>> runs;
+    QVector<StrokePoint> curRun;
+    auto flushRun = [&]() {
+        if (curRun.size() >= 2) {
+            runs.push_back(curRun);
+        }
+        curRun.clear();
+    };
+
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        const StrokePoint& a = s.points[i];
+        const StrokePoint& b = s.points[i + 1];
+        const bool aIn = inside(a);
+        const bool bIn = inside(b);
+
+        if (aIn && bIn) {
+            flushRun();
+            continue;
+        }
+
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double fx = a.x - center.x();
+        const double fy = a.y - center.y();
+        const double A = dx * dx + dy * dy;
+        const double B = 2.0 * (fx * dx + fy * dy);
+        const double C = fx * fx + fy * fy - rSq;
+        const double disc = B * B - 4.0 * A * C;
+
+        if (A < 1e-8 || disc <= 0.0) {
+            // Segment strictly outside circle.
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(b);
+            continue;
+        }
+
+        const double sqrtD = std::sqrt(disc);
+        const double t1 = (-B - sqrtD) / (2.0 * A);
+        const double t2 = (-B + sqrtD) / (2.0 * A);
+
+        if (!aIn && bIn) {
+            const double tCut = std::clamp(t1, 0.0, 1.0);
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(lerpPt(a, b, tCut));
+            flushRun();
+        } else if (aIn && !bIn) {
+            const double tCut = std::clamp(t2, 0.0, 1.0);
+            flushRun();
+            curRun.push_back(lerpPt(a, b, tCut));
+            curRun.push_back(b);
+        } else {
+            // Both outside: crosses through circle if 0 < t1 < t2 < 1.
+            if (t2 > 0.0 && t1 < 1.0 && t1 < t2) {
+                if (curRun.isEmpty()) {
+                    curRun.push_back(a);
+                }
+                curRun.push_back(lerpPt(a, b, std::clamp(t1, 0.0, 1.0)));
+                flushRun();
+                curRun.push_back(lerpPt(a, b, std::clamp(t2, 0.0, 1.0)));
+                curRun.push_back(b);
+            } else {
+                if (curRun.isEmpty()) {
+                    curRun.push_back(a);
+                }
+                curRun.push_back(b);
+            }
+        }
+    }
+    flushRun();
+
+    for (int k = 0; k < runs.size(); ++k) {
+        Stroke piece = s;
+        piece.id = (k == 0) ? s.id : nextItemId();
+        piece.points = std::move(runs[k]);
+        outPieces.push_back(std::move(piece));
+    }
+    return true;
+}
+
+/// Erases only the characters of a TextItem touched by the eraser circle, preserving remaining parts in place.
+bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, double radius, QVector<TextItem>& outRemaining) {
+    outRemaining.clear();
+    const QFont f = makeFontInPageCoords(t.fontFamily, t.fontSize);
+    const QFontMetricsF fm(f, &dpi72ReferenceDevice());
+    const double maxW = std::max(40.0, pageWidth - t.pos.x() - 16.0);
+    const double lineSpacing = fm.lineSpacing();
+    const double glyphTopOffset = std::max(0.0, fm.ascent() - fm.capHeight() * 1.12);
+    const double glyphBotOffset = fm.ascent() + fm.descent() * 0.55;
+
+    struct CharSpan {
+        QString ch;
+        QRectF rect;
+        bool erased = false;
+    };
+    struct VisualLine {
+        double yTop = 0.0;
+        QVector<CharSpan> chars;
+    };
+
+    QVector<VisualLine> visualLines;
+    const QStringList paragraphs = t.text.split(QLatin1Char('\n'));
+    double curY = t.pos.y();
+    bool anyErased = false;
+
+    for (const QString& para : paragraphs) {
+        if (para.isEmpty()) {
+            curY += lineSpacing;
+            continue;
+        }
+        QTextLayout layout(para, f, &dpi72ReferenceDevice());
+        QTextOption opt;
+        opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(opt);
+        layout.beginLayout();
+        while (true) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid()) {
+                break;
+            }
+            line.setLineWidth(maxW);
+            line.setPosition(QPointF(0.0, curY - t.pos.y()));
+
+            VisualLine vl;
+            vl.yTop = curY;
+            const int start = line.textStart();
+            const int len = line.textLength();
+            for (int k = 0; k < len; ++k) {
+                const int idx = start + k;
+                const double x0 = t.pos.x() + line.cursorToX(idx);
+                const double x1 = t.pos.x() + line.cursorToX(idx + 1);
+                const double left = std::min(x0, x1);
+                const double width = std::max(4.0, std::abs(x1 - x0));
+                const QRectF cRect(left, curY + glyphTopOffset, width, std::max(8.0, glyphBotOffset - glyphTopOffset));
+                const QString chStr = para.mid(idx, 1);
+                const bool isSpace = chStr.at(0).isSpace();
+                const bool hit = !isSpace && rectHitsCircle(cRect, center, radius);
+                if (hit) {
+                    anyErased = true;
+                }
+                vl.chars.push_back({chStr, cRect, hit});
+            }
+            visualLines.push_back(std::move(vl));
+            curY += lineSpacing;
+        }
+        layout.endLayout();
+    }
+
+    if (!anyErased) {
+        return false;
+    }
+
+    bool usedOrigId = false;
+    for (const VisualLine& vl : visualLines) {
+        int i = 0;
+        const int n = vl.chars.size();
+        while (i < n) {
+            while (i < n && (vl.chars[i].erased || vl.chars[i].ch.at(0).isSpace())) {
+                ++i;
+            }
+            if (i >= n) {
+                break;
+            }
+            const double runX = vl.chars[i].rect.left();
+            QString runText;
+            int endIdx = i;
+            while (endIdx < n && !vl.chars[endIdx].erased) {
+                runText += vl.chars[endIdx].ch;
+                ++endIdx;
+            }
+            while (!runText.isEmpty() && runText.back().isSpace()) {
+                runText.chop(1);
+            }
+            if (!runText.isEmpty()) {
+                TextItem piece = t;
+                piece.id = usedOrigId ? nextItemId() : t.id;
+                usedOrigId = true;
+                piece.pos = QPointF(runX, vl.yTop);
+                piece.text = runText;
+                outRemaining.push_back(std::move(piece));
+            }
+            i = endIdx;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -159,7 +385,6 @@ void CanvasWidget::setTool(ToolKind tool) {
         m_selectedTextIds.clear();
         m_selectedImageIds.clear();
         emit selectionChanged(false);
-        update();
     }
     switch (tool) {
         case ToolKind::Hand:
@@ -168,10 +393,14 @@ void CanvasWidget::setTool(ToolKind tool) {
         case ToolKind::Text:
             setCursor(Qt::IBeamCursor);
             break;
+        case ToolKind::Eraser:
+            setCursor(Qt::BlankCursor);
+            break;
         default:
             setCursor(Qt::CrossCursor);
             break;
     }
+    update();
 }
 
 void CanvasWidget::setColor(const QColor& c) {
@@ -210,8 +439,19 @@ void CanvasWidget::setStrokeWidth(double w) {
     m_strokeWidth = std::clamp(w, 0.5, 24.0);
 }
 
+void CanvasWidget::setEraserRadius(double r) {
+    m_eraserRadius = std::clamp(r, 3.0, 48.0);
+    if (m_hoverVisible) {
+        update();
+    }
+}
+
 void CanvasWidget::setZoom(double z) {
-    const double clamped = std::clamp(z, 0.40, 4.00);
+    if (m_zoomMode != ZoomMode::Manual) {
+        m_zoomMode = ZoomMode::Manual;
+        emit zoomModeChanged(m_zoomMode);
+    }
+    const double clamped = std::clamp(z, 0.35, 4.00);
     if (std::abs(clamped - m_zoom) < 1e-4) {
         return;
     }
@@ -222,11 +462,63 @@ void CanvasWidget::setZoom(double z) {
     emit zoomChanged(m_zoom);
 }
 
+void CanvasWidget::setZoomMode(ZoomMode mode, QSize viewportSize) {
+    if (viewportSize.isValid() && viewportSize.width() > 64 && viewportSize.height() > 64) {
+        m_lastViewportSize = viewportSize;
+    }
+    if (m_zoomMode != mode) {
+        m_zoomMode = mode;
+        emit zoomModeChanged(m_zoomMode);
+    }
+    if (mode != ZoomMode::Manual) {
+        applyFitToViewport(m_lastViewportSize);
+    }
+}
+
+void CanvasWidget::applyFitToViewport(QSize viewportSize) {
+    if (viewportSize.isValid() && viewportSize.width() >= 120 && viewportSize.height() >= 120) {
+        m_lastViewportSize = viewportSize;
+    }
+    if (m_zoomMode == ZoomMode::Manual || !m_notebook || m_notebook->pages.isEmpty()) {
+        return;
+    }
+    if (m_lastViewportSize.width() < 120 || m_lastViewportSize.height() < 120) {
+        return;
+    }
+
+    const int pgIdx = std::clamp(m_currentPage, 0, static_cast<int>(m_notebook->pages.size()) - 1);
+    const Page& pg = m_notebook->pages[pgIdx];
+    const double pad = (m_zoomMode == ZoomMode::FitPage) ? 10.0 : 14.0;
+    const double availW = std::max(80.0, static_cast<double>(m_lastViewportSize.width()) - 2.0 * pad - 2.0);
+    const double availH = std::max(80.0, static_cast<double>(m_lastViewportSize.height()) - 2.0 * pad - 2.0);
+
+    double fitZoom = availW / std::max(1.0, pg.width);
+    if (m_zoomMode == ZoomMode::FitPage) {
+        fitZoom = std::min(fitZoom, availH / std::max(1.0, pg.height));
+    }
+    fitZoom = std::clamp(fitZoom, 0.35, 4.00);
+
+    const bool changed = std::abs(fitZoom - m_zoom) >= 1e-3;
+    if (changed) {
+        m_zoom = fitZoom;
+        m_pageCache.clear();
+    }
+    updateLayout();
+    update();
+    if (changed) {
+        emit zoomChanged(m_zoom);
+    }
+}
+
 void CanvasWidget::refreshAllPages() {
     m_pageCache.clear();
-    updateLayout();
+    if (m_zoomMode != ZoomMode::Manual && m_lastViewportSize.width() >= 120) {
+        applyFitToViewport(m_lastViewportSize);
+    } else {
+        updateLayout();
+        update();
+    }
     emit pageCountChanged();
-    update();
 }
 
 void CanvasWidget::invalidatePageCache(int pageIndex) {
@@ -243,19 +535,63 @@ void CanvasWidget::updateLayout() {
     for (const auto& pg : m_notebook->pages) {
         maxWidth = std::max(maxWidth, pg.width * m_zoom);
     }
-    const int availW = parentWidget() ? parentWidget()->width() : width();
-    const double totalW = std::max<double>(availW, maxWidth + 2.0 * kOuterMarginPx);
+    const double margin = (m_zoomMode == ZoomMode::Manual) ? kOuterMarginPx : 10.0;
+    const int availW = m_lastViewportSize.width() > 64
+                           ? m_lastViewportSize.width()
+                           : (parentWidget() ? parentWidget()->width() : width());
+    const double totalW = std::max<double>(availW, maxWidth + 2.0 * margin);
 
-    double y = kOuterMarginPx;
-    for (const auto& pg : m_notebook->pages) {
+    double y = margin;
+    if (m_zoomMode == ZoomMode::FitPage && m_notebook->pages.size() == 1 && m_lastViewportSize.height() > 64) {
+        const double ph = m_notebook->pages[0].height * m_zoom;
+        y = std::max(margin, 0.5 * (static_cast<double>(m_lastViewportSize.height()) - ph));
+    }
+    for (int i = 0; i < m_notebook->pages.size(); ++i) {
+        const auto& pg = m_notebook->pages[i];
         const double pw = pg.width * m_zoom;
         const double ph = pg.height * m_zoom;
-        const double x = std::max(kOuterMarginPx, 0.5 * (totalW - pw));
+        const double x = std::max(margin, 0.5 * (totalW - pw));
         m_layouts.push_back({QRectF(x, y, pw, ph)});
-        y += ph + kPageGapPx;
+        y += ph;
+        if (i + 1 < m_notebook->pages.size()) {
+            y += kPageGapPx;
+        }
     }
-    setMinimumSize(static_cast<int>(std::ceil(totalW)), static_cast<int>(std::ceil(y + kOuterMarginPx)));
+    double totalH = y + margin;
+    if (m_zoomMode == ZoomMode::FitPage && m_notebook->pages.size() == 1 && m_lastViewportSize.height() > 64) {
+        totalH = std::max<double>(m_lastViewportSize.height(), totalH);
+    }
+    setMinimumSize(static_cast<int>(std::floor(totalW)), static_cast<int>(std::floor(totalH)));
     resize(minimumSize());
+}
+
+void CanvasWidget::updateHoverCursor(const QPointF& widgetPos, bool isEraser) {
+    const bool showRing = isEraser || (m_tool == ToolKind::Eraser);
+    const QRectF oldDirty = m_hoverVisible
+                                ? QRectF(m_hoverWidgetPos.x() - m_eraserRadius * m_zoom - 6.0,
+                                         m_hoverWidgetPos.y() - m_eraserRadius * m_zoom - 6.0,
+                                         (m_eraserRadius * m_zoom + 6.0) * 2.0,
+                                         (m_eraserRadius * m_zoom + 6.0) * 2.0)
+                                : QRectF();
+    m_hoverWidgetPos = widgetPos;
+    m_hoverEraser = isEraser;
+    m_hoverVisible = true;
+    if (showRing) {
+        const QRectF newDirty(widgetPos.x() - m_eraserRadius * m_zoom - 6.0,
+                              widgetPos.y() - m_eraserRadius * m_zoom - 6.0,
+                              (m_eraserRadius * m_zoom + 6.0) * 2.0,
+                              (m_eraserRadius * m_zoom + 6.0) * 2.0);
+        update(oldDirty.united(newDirty).toAlignedRect());
+    }
+}
+
+void CanvasWidget::leaveEvent(QEvent* event) {
+    if (m_hoverVisible) {
+        m_hoverVisible = false;
+        m_hoverEraser = false;
+        update();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void CanvasWidget::resizeEvent(QResizeEvent* event) {
@@ -526,7 +862,7 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
     Page& pg = m_notebook->pages[pageIdx];
     const QRectF dragRect = QRectF(startPos, endPos).normalized().adjusted(-3.0, -3.0, 3.0, 3.0);
     const QColor hlColor = effectiveHighlightColor();
-    QRectF highlightBox;
+    QVector<Stroke> newHighlights;
 
     for (const auto& t : pg.texts) {
         const QRectF tb = textItemBounds(t, pg.width);
@@ -535,6 +871,8 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
         }
         const QFontMetricsF fm = metricsInPageCoords(t.fontFamily, t.fontSize);
         const double lineSpacing = fm.lineSpacing();
+        const double bodyH = std::clamp(fm.xHeight() * 1.48, 7.0, std::max(9.0, fm.capHeight() * 1.15));
+        const double midOffset = fm.ascent() - fm.xHeight() * 0.50;
         const QStringList lines = t.text.split('\n');
         double curY = t.pos.y();
 
@@ -548,42 +886,91 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
             }
             static const QRegularExpression wordRe(QStringLiteral("\\S+"));
             auto it = wordRe.globalMatch(ln);
+            bool lineHasHit = false;
+            double lineMinX = 1e9;
+            double lineMaxX = -1e9;
             while (it.hasNext()) {
                 const auto m = it.next();
                 const QString beforeWord = ln.left(m.capturedStart());
                 const QString word = m.captured(0);
                 const double wx0 = t.pos.x() + fm.horizontalAdvance(beforeWord);
                 const double wx1 = wx0 + fm.horizontalAdvance(word);
-                const QRectF wRect(wx0, lineTop + 1.0, wx1 - wx0, fm.height() - 1.0);
+                const double midY = lineTop + midOffset;
+                const QRectF wRect(wx0, midY - bodyH * 0.55, std::max(4.0, wx1 - wx0), bodyH * 1.10);
                 if (wRect.intersects(dragRect)) {
-                    highlightBox = highlightBox.isEmpty() ? wRect : highlightBox.united(wRect);
+                    lineHasHit = true;
+                    lineMinX = std::min(lineMinX, wx0);
+                    lineMaxX = std::max(lineMaxX, wx1);
                 }
             }
+            if (lineHasHit) {
+                Stroke ribbon;
+                ribbon.id = nextItemId();
+                ribbon.color = hlColor;
+                ribbon.baseWidth = bodyH;
+                ribbon.isHighlighter = true;
+                ribbon.isHighlightRect = false;
+                ribbon.isShape = false;
+                ribbon.layer = 1;
+                const double x0 = lineMinX - 1.5;
+                const double x1 = lineMaxX + 1.5;
+                const double midY = lineTop + midOffset;
+                const int steps = std::max(2, static_cast<int>(std::ceil((x1 - x0) / 8.0)) + 1);
+                for (int k = 0; k < steps; ++k) {
+                    const double u = static_cast<double>(k) / (steps - 1);
+                    ribbon.points.push_back({x0 + (x1 - x0) * u, midY, 0.5f});
+                }
+                newHighlights.push_back(std::move(ribbon));
+            }
         }
-        if (!highlightBox.isEmpty()) {
+        if (!newHighlights.isEmpty()) {
             break;
         }
     }
 
-    if (highlightBox.isEmpty()) {
+    if (newHighlights.isEmpty()) {
+        // Highlight handwritten words/drawings along their actual stroke contours cleanly.
         for (const auto& s : pg.strokes) {
-            if (s.layer == 0 || s.isHighlighter) {
+            if (s.layer == 0 || s.isHighlighter || s.points.isEmpty()) {
                 continue;
             }
-            const QRectF sb = s.boundingBox();
-            if (sb.intersects(dragRect)) {
-                highlightBox = highlightBox.isEmpty() ? sb : highlightBox.united(sb);
+            if (!s.boundingBox().intersects(dragRect)) {
+                continue;
             }
+            bool pointInDrag = false;
+            for (const auto& pt : s.points) {
+                if (dragRect.contains(pt.x, pt.y)) {
+                    pointInDrag = true;
+                    break;
+                }
+            }
+            if (!pointInDrag && s.boundingBox().intersects(dragRect)) {
+                pointInDrag = strokeHitsPoint(s, dragRect.center(), std::max(dragRect.width(), dragRect.height()) * 0.5);
+            }
+            if (!pointInDrag) {
+                continue;
+            }
+            Stroke contourHl;
+            contourHl.id = nextItemId();
+            contourHl.color = hlColor;
+            contourHl.baseWidth = std::clamp(std::max(10.0, s.baseWidth * 5.6), 9.0, 22.0);
+            contourHl.isHighlighter = true;
+            contourHl.isHighlightRect = false;
+            contourHl.isShape = false;
+            contourHl.layer = 1;
+            contourHl.points = Beautifier::smoothStroke(s.points, 1);
+            newHighlights.push_back(std::move(contourHl));
         }
     }
 
-    if (highlightBox.isEmpty()) {
+    if (newHighlights.isEmpty()) {
         return;
     }
 
     Page before = pg;
-    highlightBox.adjust(-3.0, -1.0, 3.0, 1.0);
-    pg.strokes.push_back(Beautifier::makeHighlightRect(highlightBox, hlColor));
+    for (auto& hl : newHighlights) {
+        pg.strokes.push_back(std::move(hl));
+    }
     pushPageSnapshot(pageIdx, QStringLiteral("Resaltar palabra"), before);
 }
 
@@ -746,8 +1133,11 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
             } else if (m_activeEffectiveTool == ToolKind::WordHighlighter) {
                 const QRectF box = QRectF(m_shapeStart, m_shapeEnd).normalized();
                 QColor hc = effectiveHighlightColor();
-                hc.setAlpha(115);
-                p.fillRect(box, hc);
+                QColor fillHc = hc;
+                fillHc.setAlpha(45);
+                p.setBrush(fillHc);
+                p.setPen(QPen(hc.darker(115), 1.0 / m_zoom, Qt::DashLine));
+                p.drawRoundedRect(box, 4.0, 4.0);
             } else if (m_activeEffectiveTool == ToolKind::Line ||
                        m_activeEffectiveTool == ToolKind::Arrow ||
                        m_activeEffectiveTool == ToolKind::DoubleArrow ||
@@ -801,6 +1191,23 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
             }
         }
     }
+
+    if (m_hoverVisible && (m_tool == ToolKind::Eraser || m_hoverEraser ||
+                           (m_drawing && m_activeEffectiveTool == ToolKind::Eraser))) {
+        const double rPx = std::max(3.5, m_eraserRadius * m_zoom);
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(QColor(239, 68, 68, 28));
+        p.setPen(QPen(QColor(255, 255, 255, 225), 2.4));
+        p.drawEllipse(m_hoverWidgetPos, rPx, rPx);
+        p.setPen(QPen(QColor(220, 38, 38, 235), 1.3));
+        p.drawEllipse(m_hoverWidgetPos, rPx, rPx);
+        p.drawLine(QPointF(m_hoverWidgetPos.x() - 2.5, m_hoverWidgetPos.y()),
+                   QPointF(m_hoverWidgetPos.x() + 2.5, m_hoverWidgetPos.y()));
+        p.drawLine(QPointF(m_hoverWidgetPos.x(), m_hoverWidgetPos.y() - 2.5),
+                   QPointF(m_hoverWidgetPos.x(), m_hoverWidgetPos.y() + 2.5));
+        p.restore();
+    }
 }
 
 void CanvasWidget::tabletEvent(QTabletEvent* event) {
@@ -808,12 +1215,14 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
     const QPointF widgetPos = event->position();
 
     ToolKind effective = m_tool;
-    if (event->pointerType() == QPointingDevice::PointerType::Eraser ||
-        (event->buttons() & Qt::RightButton)) {
+    const bool isEraserInput = (event->pointerType() == QPointingDevice::PointerType::Eraser ||
+                                (event->buttons() & Qt::RightButton));
+    if (isEraserInput) {
         effective = ToolKind::Eraser;
     } else if (event->buttons() & Qt::MiddleButton) {
         effective = ToolKind::Hand;
     }
+    updateHoverCursor(widgetPos, isEraserInput);
 
     if (event->type() == QEvent::TabletPress) {
         if (effective == ToolKind::Hand) {
@@ -867,6 +1276,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 180) {
         return;
     }
+    updateHoverCursor(event->position(), event->button() == Qt::RightButton);
     if (event->button() == Qt::MiddleButton || (m_tool == ToolKind::Hand && event->button() == Qt::LeftButton)) {
         m_panning = true;
         m_lastPanGlobal = event->globalPosition();
@@ -892,6 +1302,7 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 180) {
         return;
     }
+    updateHoverCursor(event->position(), (event->buttons() & Qt::RightButton) != 0);
     if (m_panning) {
         const QPointF delta = event->globalPosition() - m_lastPanGlobal;
         m_lastPanGlobal = event->globalPosition();
@@ -950,6 +1361,18 @@ void CanvasWidget::wheelEvent(QWheelEvent* event) {
 }
 
 void CanvasWidget::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_BracketLeft) {
+        setEraserRadius(m_eraserRadius - 2.0);
+        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(qRound(m_eraserRadius)));
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_BracketRight) {
+        setEraserRadius(m_eraserRadius + 2.0);
+        emit statusMessage(QStringLiteral("Tamaño del borrador: %1 pt").arg(qRound(m_eraserRadius)));
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
         if (!m_selectedStrokeIds.isEmpty() || !m_selectedTextIds.isEmpty() || !m_selectedImageIds.isEmpty()) {
             deleteSelection();
@@ -977,7 +1400,7 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     if (effectiveTool == ToolKind::Eraser) {
         m_beforeEditSnapshot = pg;
         m_drawing = true;
-        eraseAt(pageIdx, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
+        m_eraseDirty = eraseAt(pageIdx, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
         return;
     }
 
@@ -1058,7 +1481,7 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
     Page& pg = m_notebook->pages[m_activePage];
 
     if (m_activeEffectiveTool == ToolKind::Eraser) {
-        eraseAt(m_activePage, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
+        m_eraseDirty |= eraseAt(m_activePage, pagePos, QApplication::keyboardModifiers() & Qt::AltModifier);
         return;
     }
 
@@ -1192,10 +1615,9 @@ void CanvasWidget::endPointer() {
     Page& pg = m_notebook->pages[pgIdx];
 
     if (m_activeEffectiveTool == ToolKind::Eraser) {
-        if (pg.strokes.size() != m_beforeEditSnapshot.strokes.size() ||
-            pg.texts.size() != m_beforeEditSnapshot.texts.size() ||
-            pg.images.size() != m_beforeEditSnapshot.images.size()) {
+        if (m_eraseDirty) {
             pushPageSnapshot(pgIdx, QStringLiteral("Borrar"), m_beforeEditSnapshot);
+            m_eraseDirty = false;
         }
         m_drawing = false;
         m_activePage = -1;
@@ -1324,29 +1746,49 @@ void CanvasWidget::endPointer() {
     update();
 }
 
-void CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages) {
+void CanvasWidget::eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages) {
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
+    Page before = m_notebook->pages[pageIdx];
+    if (eraseAt(pageIdx, pagePos, includeLayer0AndImages)) {
+        pushPageSnapshot(pageIdx, QStringLiteral("Borrar"), before);
+    }
+}
+
+bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return false;
+    }
     Page& pg = m_notebook->pages[pageIdx];
-    const double radius = std::max(7.0, 9.0 / m_zoom);
+    const double radius = m_eraserRadius;
     bool changed = false;
 
     for (int i = pg.strokes.size() - 1; i >= 0; --i) {
         if (!includeLayer0AndImages && pg.strokes[i].layer == 0) {
             continue;
         }
-        if (strokeHitsPoint(pg.strokes[i], pagePos, radius)) {
+        QVector<Stroke> pieces;
+        if (eraseStrokeByCircle(pg.strokes[i], pagePos, radius, pieces)) {
             pg.strokes.removeAt(i);
+            for (int k = 0; k < pieces.size(); ++k) {
+                pg.strokes.insert(i + k, std::move(pieces[k]));
+            }
             changed = true;
         }
     }
+
     for (int i = pg.texts.size() - 1; i >= 0; --i) {
-        if (textItemBounds(pg.texts[i], pg.width).adjusted(-4, -4, 4, 4).contains(pagePos)) {
+        QVector<TextItem> remaining;
+        if (eraseTextCharacters(pg.texts[i], pg.width, pagePos, radius, remaining)) {
             pg.texts.removeAt(i);
+            for (int k = 0; k < remaining.size(); ++k) {
+                pg.texts.insert(i + k, std::move(remaining[k]));
+            }
             changed = true;
         }
     }
+
     if (includeLayer0AndImages) {
         for (int i = pg.images.size() - 1; i >= 0; --i) {
             if (pg.images[i].rect.contains(pagePos)) {
@@ -1355,10 +1797,12 @@ void CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
             }
         }
     }
+
     if (changed) {
         invalidatePageCache(pageIdx);
         update(pageRectWidget(pageIdx).toAlignedRect());
     }
+    return changed;
 }
 
 void CanvasWidget::editOrCreateText(int pageIdx, const QPointF& pagePos) {
@@ -1504,28 +1948,93 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
         double fontSize = std::clamp(rl.estimatedCapHeight / capRatio, 9.5, 36.0);
         double targetTopY = rl.baselineY - fontSize * ascentRatio;
         double targetX = rl.bounds.left();
+        const double rx0 = rl.bounds.left();
+        const double rx1 = rl.bounds.right();
+        const double rcx = rl.bounds.center().x();
 
         int sameLineIdx = -1;
-        int closestMergeIdx = -1;
-        double bestGap = 1e9;
+        int leftSameWordIdx = -1;
+        double bestLeftSameGap = 1e9;
+        int rightSameWordIdx = -1;
+        double bestRightSameGap = 1e9;
+        int insideIdx = -1;
+        int nextWordMergeIdx = -1;
+        double bestNextWordGap = 1e9;
 
         for (int i = 0; i < pg.texts.size(); ++i) {
             const TextItem& ex = pg.texts[i];
             const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
             const double exBaseY = ex.pos.y() + exFm.ascent();
-            if (std::abs(exBaseY - rl.baselineY) <= std::max(10.0, fontSize * 0.72)) {
-                sameLineIdx = i;
-                const QRectF exBox = textItemBounds(ex, pg.width);
-                const double gap = targetX - exBox.right();
-                if (gap >= -8.0 && gap <= fontSize * 2.8 && gap < bestGap && !ex.text.contains('\n')) {
-                    bestGap = gap;
-                    closestMergeIdx = i;
-                }
+            if (std::abs(exBaseY - rl.baselineY) > std::max(14.0, std::max(fontSize, ex.fontSize) * 0.85)) {
+                continue;
+            }
+            sameLineIdx = i;
+            if (ex.text.contains(QLatin1Char('\n'))) {
+                continue;
+            }
+
+            const QRectF exBox = textItemBounds(ex, pg.width);
+            const double sameWordThreshold = std::clamp(ex.fontSize * 0.58, 8.5, 16.0);
+            const double nextWordThreshold = std::max(28.0, ex.fontSize * 2.3);
+            const double overlapMargin = std::max(4.0, ex.fontSize * 0.35);
+
+            const double gapRight = rx0 - exBox.right();
+            const double gapLeft = exBox.left() - rx1;
+
+            if (gapRight >= -overlapMargin && gapRight <= sameWordThreshold && std::abs(gapRight) < std::abs(bestLeftSameGap)) {
+                bestLeftSameGap = gapRight;
+                leftSameWordIdx = i;
+            }
+            if (gapLeft >= -overlapMargin && gapLeft <= sameWordThreshold && std::abs(gapLeft) < std::abs(bestRightSameGap)) {
+                bestRightSameGap = gapLeft;
+                rightSameWordIdx = i;
+            }
+            if (rcx >= exBox.left() && rcx <= exBox.right() && gapRight < -overlapMargin && gapLeft < -overlapMargin) {
+                insideIdx = i;
+            }
+            if (gapRight > sameWordThreshold && gapRight <= nextWordThreshold && gapRight < bestNextWordGap) {
+                bestNextWordGap = gapRight;
+                nextWordMergeIdx = i;
             }
         }
 
-        if (closestMergeIdx >= 0) {
-            pg.texts[closestMergeIdx].text += QStringLiteral(" ") + rl.text;
+        if (leftSameWordIdx >= 0 && rightSameWordIdx >= 0 && leftSameWordIdx != rightSameWordIdx) {
+            // Stitch fragment bridging a missing middle letter between two parts ("H" + "o" + "la" -> "Hola").
+            TextItem& leftEx = pg.texts[leftSameWordIdx];
+            const TextItem rightEx = pg.texts[rightSameWordIdx];
+            leftEx.text += rl.text + rightEx.text;
+            pg.texts.removeAt(rightSameWordIdx);
+        } else if (leftSameWordIdx >= 0) {
+            // Append directly to incomplete/edited word with no extra space.
+            pg.texts[leftSameWordIdx].text += rl.text;
+        } else if (rightSameWordIdx >= 0) {
+            // Prepend directly before existing word with no extra space.
+            TextItem& ex = pg.texts[rightSameWordIdx];
+            const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
+            ex.text = rl.text + ex.text;
+            ex.pos.setX(std::max(12.0, std::min(rx0, ex.pos.x() - exFm.horizontalAdvance(rl.text))));
+        } else if (insideIdx >= 0) {
+            // Insert directly into matching character position / gap inside existing TextItem.
+            TextItem& ex = pg.texts[insideIdx];
+            const QFontMetricsF exFm = metricsInPageCoords(ex.fontFamily, ex.fontSize);
+            int insertPos = ex.text.size();
+            double bestDist = 1e9;
+            for (int c = 0; c <= ex.text.size(); ++c) {
+                const double cx = ex.pos.x() + exFm.horizontalAdvance(ex.text.left(c));
+                const double d = std::abs(cx - rcx);
+                if (d < bestDist) {
+                    bestDist = d;
+                    insertPos = c;
+                }
+            }
+            if (insertPos > 0 && insertPos <= ex.text.size() && ex.text.at(insertPos - 1).isSpace()) {
+                ex.text.insert(insertPos - 1, rl.text);
+            } else {
+                ex.text.insert(insertPos, rl.text);
+            }
+        } else if (nextWordMergeIdx >= 0) {
+            // Separated word on the same line -> keep single space separation.
+            pg.texts[nextWordMergeIdx].text += QStringLiteral(" ") + rl.text;
         } else {
             if (sameLineIdx >= 0) {
                 const TextItem& ex = pg.texts[sameLineIdx];
@@ -1536,7 +2045,9 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             } else {
                 targetTopY = std::round(targetTopY / 4.0) * 4.0;
                 for (const auto& ex : pg.texts) {
-                    if (std::abs(ex.pos.x() - targetX) < 16.0 && std::abs(ex.pos.y() - targetTopY) < fontSize * 3.0) {
+                    if (std::abs(ex.pos.x() - targetX) < 16.0 &&
+                        std::abs(ex.pos.y() - targetTopY) >= fontSize * 0.9 &&
+                        std::abs(ex.pos.y() - targetTopY) < fontSize * 3.0) {
                         targetX = ex.pos.x();
                         break;
                     }

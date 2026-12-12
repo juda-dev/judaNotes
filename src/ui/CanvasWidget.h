@@ -22,6 +22,8 @@ namespace judanotes {
 class CanvasWidget : public QWidget {
     Q_OBJECT
 public:
+    enum class ZoomMode { FitPage, FitWidth, Manual };
+
     explicit CanvasWidget(QWidget* parent = nullptr);
     ~CanvasWidget() override;
 
@@ -40,11 +42,18 @@ public:
     void setStrokeWidth(double w);
     double strokeWidth() const { return m_strokeWidth; }
 
+    void setEraserRadius(double r);
+    double eraserRadius() const { return m_eraserRadius; }
+
     void setTextFontFamily(const QString& family) { m_textFontFamily = family; }
     QString textFontFamily() const { return m_textFontFamily; }
 
     void setZoom(double z);
     double zoom() const { return m_zoom; }
+
+    void setZoomMode(ZoomMode mode, QSize viewportSize = {});
+    ZoomMode zoomMode() const { return m_zoomMode; }
+    void applyFitToViewport(QSize viewportSize);
 
     void setSnapToGrid(bool enabled) { m_snapToGrid = enabled; }
     bool snapToGrid() const { return m_snapToGrid; }
@@ -72,6 +81,8 @@ public:
     void insertCartesian2D();
     void insertCartesian3D();
 
+    void eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages = false);
+
     void deleteSelection();
     void copySelection();
     void pasteClipboard();
@@ -80,6 +91,7 @@ signals:
     void currentPageChanged(int pageIndex);
     void documentModified();
     void zoomChanged(double newZoom);
+    void zoomModeChanged(ZoomMode mode);
     void selectionChanged(bool hasSelection);
     void pageCountChanged();
     void statusMessage(const QString& msg);
@@ -92,6 +104,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -124,9 +137,10 @@ private:
     void movePointer(const QPointF& pagePos, float pressure);
     void endPointer();
 
-    void eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages);
+    bool eraseAt(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages);
     void editOrCreateText(int pageIdx, const QPointF& pagePos);
     void pushPageSnapshot(int pageIdx, const QString& label, const Page& beforeState);
+    void updateHoverCursor(const QPointF& widgetPos, bool isEraser);
 
     QRectF selectionBounds(int pageIdx) const;
     void commitPendingWriting();
@@ -140,8 +154,11 @@ private:
     ToolKind m_activeEffectiveTool = ToolKind::WritingPen;
     QColor m_color = QColor(18, 22, 32);
     double m_strokeWidth = 1.55;
+    double m_eraserRadius = 10.0;
     QString m_textFontFamily = QStringLiteral("Caveat");
-    double m_zoom = 1.35;
+    double m_zoom = 1.05;
+    ZoomMode m_zoomMode = ZoomMode::FitPage;
+    QSize m_lastViewportSize;
     bool m_snapToGrid = false;
     int m_liveSmoothing = 2;
 
@@ -155,6 +172,10 @@ private:
 
     bool m_drawing = false;
     bool m_panning = false;
+    bool m_eraseDirty = false;
+    bool m_hoverVisible = false;
+    bool m_hoverEraser = false;
+    QPointF m_hoverWidgetPos;
     int m_activePage = -1;
     Stroke m_activeStroke;
     QPointF m_shapeStart;

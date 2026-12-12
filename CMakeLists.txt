@@ -34,6 +34,8 @@ add_library(judanotes_core STATIC
     src/ml/HandwritingRecognizer.cpp
     src/io/NotebookIO.h
     src/io/NotebookIO.cpp
+    src/ui/CanvasWidget.h
+    src/ui/CanvasWidget.cpp
 )
 target_include_directories(judanotes_core PUBLIC src ${ONNXRUNTIME_INCLUDE_DIR})
 target_link_libraries(judanotes_core PUBLIC
@@ -53,8 +55,6 @@ target_compile_options(judanotes_core PRIVATE -O3 -Wall -Wextra)
 
 add_executable(judanotes
     src/main.cpp
-    src/ui/CanvasWidget.h
-    src/ui/CanvasWidget.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
 )

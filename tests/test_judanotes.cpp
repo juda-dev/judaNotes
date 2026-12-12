@@ -1,0 +1,335 @@
+#include "io/NotebookIO.h"
+#include "ml/HandwritingRecognizer.h"
+#include "model/Beautifier.h"
+#include "model/NoteTypes.h"
+#include "ui/CanvasWidget.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPdfWriter>
+#include <QTemporaryDir>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+using namespace judanotes;
+
+#define REQUIRE(cond)                                                                       \
+    do {                                                                                    \
+        if (!(cond)) {                                                                      \
+            std::cerr << "FAILED: " #cond << " at " << __FILE__ << ":" << __LINE__ << "\n"; \
+            std::exit(1);                                                                   \
+        }                                                                                   \
+    } while (false)
+
+static void testCornerPreservationAndSmoothing() {
+    QVector<StrokePoint> pts = {
+        {10.0, 10.0, 0.5f},
+        {15.0, 20.4, 0.5f},
+        {20.0, 29.6, 0.5f},
+        {25.0, 40.3, 0.5f},
+        {30.0, 50.0, 0.5f},
+        {35.0, 39.7, 0.5f},
+        {40.0, 30.4, 0.5f},
+        {45.0, 19.8, 0.5f},
+        {50.0, 10.0, 0.5f},
+    };
+    const auto smoothed = Beautifier::smoothStroke(pts, 2);
+    REQUIRE(smoothed.size() >= pts.size());
+
+    double maxY = 0.0;
+    for (const auto& p : smoothed) {
+        maxY = std::max(maxY, p.y);
+    }
+    REQUIRE(std::abs(maxY - 50.0) < 1.0);
+    std::cout << "[PASS] testCornerPreservationAndSmoothing\n";
+}
+
+static void testBaselineLevelingAndGridAlign() {
+    QVector<Stroke> strokes;
+    for (int i = 0; i < 5; ++i) {
+        Stroke s;
+        s.id = nextItemId();
+        const double x0 = 60.0 + i * 40.0;
+        const double baseY = 108.0 - i * 3.0;
+        s.points = {
+            {x0, baseY - 11.0, 0.6f},
+            {x0 + 4.0, baseY - 4.0, 0.6f},
+            {x0 + 8.0, baseY, 0.6f},
+            {x0 + 13.0, baseY - 8.0, 0.6f},
+        };
+        strokes.push_back(s);
+    }
+    strokes.push_back(Beautifier::makeRect(QRectF(300, 300, 40, 40), Qt::black, 1.5));
+
+    BeautifyOptions opts;
+    opts.alignToGrid = true;
+    opts.levelBaseline = true;
+    opts.smoothCurves = true;
+
+    const auto out = Beautifier::beautifyAndAlignStrokes(strokes, kDefaultGridPt, opts);
+    REQUIRE(out.size() == strokes.size());
+
+    double minBase = 1e9;
+    double maxBase = -1e9;
+    for (int i = 0; i < 5; ++i) {
+        double b = -1e9;
+        for (const auto& p : out[i].points) {
+            b = std::max(b, p.y);
+        }
+        minBase = std::min(minBase, b);
+        maxBase = std::max(maxBase, b);
+    }
+    REQUIRE((maxBase - minBase) < 3.0);
+    REQUIRE(std::abs(out[5].points[0].x - 300.0) < 1e-6);
+    std::cout << "[PASS] testBaselineLevelingAndGridAlign\n";
+}
+
+static void testPlanesPatchesAndHighlightRect() {
+    const auto d2 = Beautifier::makeCartesian2D({300, 300}, 108.0, 18.0, Qt::black, 1.5);
+    REQUIRE(d2.strokes.size() >= 6);
+    REQUIRE(d2.texts.size() == 4);
+
+    const auto d3 = Beautifier::makeCartesian3D({300, 300}, 108.0, 18.0, Qt::black, 1.5);
+    REQUIRE(d3.strokes.size() >= 12);
+    REQUIRE(d3.texts.size() == 3);
+
+    const QRectF patchRect(100, 100, 180, 144);
+    const auto iso = Beautifier::makeIsometricPatch(patchRect, 18.0);
+    REQUIRE(iso.size() > 10 && iso.first().layer == 0 && iso.first().isFillWhite);
+
+    const auto gridP = Beautifier::makeGridPatch(patchRect, 18.0);
+    REQUIRE(gridP.size() > 10 && gridP.first().layer == 0 && gridP.first().isFillWhite);
+
+    const auto hl = Beautifier::makeHighlightRect(QRectF(50, 50, 120, 20), QColor(253, 224, 71));
+    REQUIRE(hl.isHighlighter && hl.isHighlightRect && hl.points.size() == 4);
+    std::cout << "[PASS] testPlanesPatchesAndHighlightRect\n";
+}
+
+static void initTestRecognizer(HandwritingRecognizer& rec) {
+    const QString modelPath = QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/latin_ppocrv5_rec.onnx");
+    const QString dictPath = QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/latin_ppocrv5_dict.txt");
+    QString err;
+    REQUIRE(rec.initialize(modelPath, dictPath, &err));
+    REQUIRE(rec.isReady());
+}
+
+static void testOnnxHandwritingRecognizer() {
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+
+    // Freehand-style polyline ("HOLA")
+    QVector<Stroke> hand;
+    auto addL = [&](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        for (auto pt : pts) {
+            s.points.push_back({pt.x(), pt.y(), 0.6f});
+        }
+        hand.push_back(std::move(s));
+    };
+    addL({{100, 100}, {100, 140}});
+    addL({{120, 100}, {120, 140}});
+    addL({{100, 120}, {120, 120}});
+    addL({{135, 100}, {150, 100}, {155, 120}, {150, 140}, {135, 140}, {130, 120}, {135, 100}});
+    addL({{168, 100}, {168, 140}, {188, 140}});
+    addL({{198, 140}, {210, 100}, {222, 140}});
+    addL({{203, 125}, {217, 125}});
+
+    const auto handLines = rec.recognizeStrokes(hand);
+    REQUIRE(handLines.size() == 1);
+    REQUIRE(handLines[0].text.contains(QStringLiteral("HOLA"), Qt::CaseInsensitive));
+
+    // Slender Spanish font outline test ("Cálculo 2026")
+    const int fid = QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/Caveat.ttf"));
+    const QString fam = QFontDatabase::applicationFontFamilies(fid).value(0);
+    QFont f(fam);
+    f.setPointSizeF(24.0);
+    QPainterPath path;
+    path.addText(QPointF(80.0, 140.0), f, QStringLiteral("Notas 2026"));
+
+    QVector<Stroke> strokes;
+    for (const QPolygonF& poly : path.toSubpathPolygons()) {
+        Stroke s;
+        s.id = nextItemId();
+        for (const QPointF& pt : poly) {
+            s.points.push_back({pt.x(), pt.y(), 0.6f});
+        }
+        if (!s.points.isEmpty()) {
+            strokes.push_back(std::move(s));
+        }
+    }
+    const auto lines = rec.recognizeStrokes(strokes);
+    REQUIRE(lines.size() == 1);
+    REQUIRE(lines[0].text.contains(QStringLiteral("Notas"), Qt::CaseInsensitive));
+    REQUIRE(lines[0].text.contains(QStringLiteral("2026")));
+    std::cout << "[PASS] testOnnxHandwritingRecognizer ('" << lines[0].text.toStdString() << "')\n";
+}
+
+static void testPdfRangeAndSelectiveImport() {
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const QString srcPdf = dir.path() + QStringLiteral("/sample3.pdf");
+
+    // Generate a 3-page PDF using Qt's QPdfWriter.
+    {
+        QPdfWriter w(srcPdf);
+        w.setPageSize(QPageSize(QPageSize::Letter));
+        w.setResolution(72);
+        QPainter p(&w);
+        for (int i = 1; i <= 3; ++i) {
+            if (i > 1) w.newPage();
+            p.setFont(QFont(QStringLiteral("Sans"), 24));
+            p.drawText(QRectF(72, 72, 400, 100), QStringLiteral("PDF Page %1").arg(i));
+        }
+        p.end();
+    }
+
+    REQUIRE(NotebookIO::pdfPageCount(srcPdf) == 3);
+
+    bool ok = false;
+    const auto parsed = NotebookIO::parsePageRange(QStringLiteral("1, 3"), 3, &ok);
+    REQUIRE(ok && parsed.size() == 2 && parsed[0] == 0 && parsed[1] == 2);
+
+    NotebookIO::parsePageRange(QStringLiteral("3-1"), 3, &ok);
+    REQUIRE(!ok);
+    NotebookIO::parsePageRange(QStringLiteral("4"), 3, &ok);
+    REQUIRE(!ok);
+
+    QVector<Page> imported;
+    QString err;
+    REQUIRE(NotebookIO::importPdfPages(srcPdf, imported, parsed, &err));
+    REQUIRE(imported.size() == 2);
+    REQUIRE(imported[0].pdfPageIndex == 0);
+    REQUIRE(imported[1].pdfPageIndex == 2);
+    REQUIRE(!imported[0].pdfFallbackImage.isNull());
+    std::cout << "[PASS] testPdfRangeAndSelectiveImport\n";
+}
+
+static void testJdnoteSaveLoadImagesAndExport() {
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const QString subjectDir = dir.path() + QStringLiteral("/Fisica");
+    QDir().mkpath(subjectDir);
+    const QString filePath = subjectDir + QStringLiteral("/Ondas.jdnote");
+
+    QImage img(80, 60, QImage::Format_ARGB32);
+    img.fill(QColor(37, 99, 235));
+
+    Notebook nb;
+    nb.title = QStringLiteral("Física de Ondas");
+    Page pg;
+    REQUIRE(pg.background == BackgroundKind::Blank);
+    pg.bookmarked = true;
+    pg.bookmarkTitle = QStringLiteral("Ecuación de onda");
+    pg.tags = {QStringLiteral("#parcial"), QStringLiteral("#ondas")};
+    pg.images.push_back({nextItemId(), QRectF(80, 80, 120, 90), img, 1.0});
+    pg.strokes.push_back(Beautifier::makeLine({72, 200}, {216, 200}, QColor(220, 38, 38), 1.5));
+    pg.strokes.push_back(Beautifier::makeHighlightRect(QRectF(70, 220, 140, 20), QColor(253, 224, 71)));
+    pg.texts.push_back({nextItemId(), {72, 222}, QStringLiteral("Título importante"), QColor(30, 58, 138), 14.0, QStringLiteral("Caveat")});
+    nb.pages.push_back(pg);
+
+    QString err;
+    REQUIRE(NotebookIO::saveNotebook(filePath, nb, &err));
+
+    Notebook loaded;
+    REQUIRE(NotebookIO::loadNotebook(filePath, loaded, &err));
+    REQUIRE(loaded.title == nb.title);
+    REQUIRE(loaded.pages.size() == 1);
+    REQUIRE(loaded.pages[0].background == BackgroundKind::Blank);
+    REQUIRE(loaded.pages[0].images.size() == 1);
+    REQUIRE(loaded.pages[0].images[0].image.width() == 80);
+    REQUIRE(loaded.pages[0].strokes.size() == 2);
+    REQUIRE(loaded.pages[0].strokes[1].isHighlightRect);
+    REQUIRE(loaded.pages[0].texts[0].fontFamily == QStringLiteral("Caveat"));
+    REQUIRE(loaded.pages[0].texts[0].color == QColor(30, 58, 138));
+
+    const auto matches = NotebookIO::searchNotebooks(dir.path(), QStringLiteral("#ondas"));
+    REQUIRE(matches.size() == 1);
+
+    const QString pdfOut = dir.path() + QStringLiteral("/export.pdf");
+    REQUIRE(NotebookIO::exportPdf(pdfOut, loaded, &err));
+    REQUIRE(QFileInfo(pdfOut).size() > 500);
+    REQUIRE(NotebookIO::pdfPageCount(pdfOut) == 1);
+    std::cout << "[PASS] testJdnoteSaveLoadImagesAndExport\n";
+}
+
+static void testCanvasIntegrationDualPenImageAndRecolor() {
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/Caveat.ttf"));
+
+    Notebook nb;
+    nb.title = QStringLiteral("Integración");
+    Page pg;
+    // Add simulated handwritten "HOLA" on page.
+    auto addL = [&](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        s.color = QColor(37, 99, 235);  // Blue ink
+        for (auto pt : pts) {
+            s.points.push_back({pt.x(), pt.y(), 0.6f});
+        }
+        pg.strokes.push_back(std::move(s));
+    };
+    addL({{100, 100}, {100, 128}});
+    addL({{116, 100}, {116, 128}});
+    addL({{100, 114}, {116, 114}});
+    addL({{126, 100}, {138, 100}, {142, 114}, {138, 128}, {126, 128}, {122, 114}, {126, 100}});
+    addL({{152, 100}, {152, 128}, {166, 128}});
+    addL({{174, 128}, {182, 100}, {190, 128}});
+    addL({{177, 118}, {187, 118}});
+    nb.pages.push_back(pg);
+
+    CanvasWidget canvas;
+    canvas.setRecognizer(&rec);
+    canvas.setTextFontFamily(QStringLiteral("Caveat"));
+    canvas.setColor(QColor(37, 99, 235));
+    canvas.setNotebook(&nb);
+
+    // 1) Convert handwriting -> slender Caveat text in Blue color.
+    canvas.convertHandwritingToText();
+    REQUIRE(nb.pages[0].strokes.isEmpty());
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text.contains(QStringLiteral("HOLA"), Qt::CaseInsensitive));
+    REQUIRE(nb.pages[0].texts[0].color == QColor(37, 99, 235));
+    REQUIRE(nb.pages[0].texts[0].fontFamily == QStringLiteral("Caveat"));
+    REQUIRE(nb.pages[0].texts[0].fontSize >= 9.5 && nb.pages[0].texts[0].fontSize <= 36.0);
+
+    // 2) Insert an image onto the page.
+    QImage img(64, 48, QImage::Format_RGB32);
+    img.fill(Qt::green);
+    canvas.insertImage(img);
+    REQUIRE(nb.pages[0].images.size() == 1);
+
+    // 3) Insert 2D & 3D planes (selects them) and recolor selection to Red!
+    canvas.insertCartesian2D();
+    REQUIRE(!nb.pages[0].strokes.isEmpty());
+    canvas.recolorSelection(QColor(220, 38, 38));
+    REQUIRE(nb.pages[0].strokes.last().color == QColor(220, 38, 38));
+
+    // 4) Undo works cleanly.
+    canvas.undoStack()->undo();  // Undo recolor
+    REQUIRE(nb.pages[0].strokes.last().color == QColor(37, 99, 235));
+
+    // 5) Render thumbnail safely.
+    const QPixmap thumb = canvas.renderThumbnail(0, QSize(128, 165));
+    REQUIRE(!thumb.isNull());
+    std::cout << "[PASS] testCanvasIntegrationDualPenImageAndRecolor\n";
+}
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+    testCornerPreservationAndSmoothing();
+    testBaselineLevelingAndGridAlign();
+    testPlanesPatchesAndHighlightRect();
+    testOnnxHandwritingRecognizer();
+    testPdfRangeAndSelectiveImport();
+    testJdnoteSaveLoadImagesAndExport();
+    testCanvasIntegrationDualPenImageAndRecolor();
+    return 0;
+}

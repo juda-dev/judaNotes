@@ -1,5 +1,12 @@
 #include "model/Beautifier.h"
 
+#include <QFont>
+#include <QGlyphRun>
+#include <QImage>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRawFont>
+#include <QTextLayout>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -651,6 +658,68 @@ Stroke Beautifier::makeHighlightRect(QRectF rect, QColor color) {
         {r.left(), r.bottom(), 0.5f},
     };
     return s;
+}
+
+QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
+    QPainterPath contour;
+    if (wh.text.isEmpty()) {
+        return contour;
+    }
+    static const QImage dpi72Ref = []() {
+        QImage img(1, 1, QImage::Format_RGB32);
+        img.setDotsPerMeterX(2835);
+        img.setDotsPerMeterY(2835);
+        return img;
+    }();
+    QFont f(wh.fontFamily.isEmpty() ? QStringLiteral("Caveat") : wh.fontFamily);
+    f.setPointSizeF(std::max(6.0, wh.fontSize));
+    f.setWeight(QFont::Light);
+
+    QTextLayout layout(wh.text, f, &dpi72Ref);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    if (line.isValid()) {
+        line.setLineWidth(2000.0);
+        line.setPosition(QPointF(0.0, 0.0));
+    }
+    layout.endLayout();
+
+    const QList<QGlyphRun> runs = layout.glyphRuns();
+    for (const QGlyphRun& run : runs) {
+        const QRawFont rawFont = run.rawFont();
+        const QVector<quint32> glyphs = run.glyphIndexes();
+        const QVector<QPointF> positions = run.positions();
+        const int count = std::min(glyphs.size(), positions.size());
+        for (int i = 0; i < count; ++i) {
+            QPainterPath gp = rawFont.pathForGlyph(glyphs[i]);
+            gp.translate(wh.pos + positions[i]);
+            contour.addPath(gp);
+        }
+    }
+    return contour;
+}
+
+QRectF Beautifier::wordHighlightBounds(const WordHighlight& wh) {
+    const QPainterPath path = buildWordHighlightContour(wh);
+    if (path.isEmpty()) {
+        return {};
+    }
+    const double pad = std::max(2.0, wh.thickness * 0.55);
+    return path.boundingRect().adjusted(-pad, -pad, pad, pad);
+}
+
+void Beautifier::renderWordHighlight(QPainter& p, const WordHighlight& wh) {
+    const QPainterPath path = buildWordHighlightContour(wh);
+    if (path.isEmpty()) {
+        return;
+    }
+    QColor hc = wh.color;
+    hc.setAlpha(115);
+    p.save();
+    p.setPen(QPen(hc, std::max(3.0, wh.thickness), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(hc);
+    p.drawPath(path);
+    p.restore();
 }
 
 QPointF Beautifier::snapPointToGrid(QPointF pt, double gridSize) {

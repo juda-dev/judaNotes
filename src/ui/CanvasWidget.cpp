@@ -862,74 +862,81 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
     Page& pg = m_notebook->pages[pageIdx];
     const QRectF dragRect = QRectF(startPos, endPos).normalized().adjusted(-3.0, -3.0, 3.0, 3.0);
     const QColor hlColor = effectiveHighlightColor();
-    QVector<Stroke> newHighlights;
+    QVector<WordHighlight> newWordHighlights;
+    QVector<Stroke> newStrokeHighlights;
 
     for (const auto& t : pg.texts) {
         const QRectF tb = textItemBounds(t, pg.width);
         if (!tb.intersects(dragRect)) {
             continue;
         }
-        const QFontMetricsF fm = metricsInPageCoords(t.fontFamily, t.fontSize);
+        const QFont f = makeFontInPageCoords(t.fontFamily, t.fontSize);
+        const QFontMetricsF fm(f, &dpi72ReferenceDevice());
+        const double maxW = std::max(40.0, pg.width - t.pos.x() - 16.0);
         const double lineSpacing = fm.lineSpacing();
-        const double bodyH = std::clamp(fm.xHeight() * 1.48, 7.0, std::max(9.0, fm.capHeight() * 1.15));
-        const double midOffset = fm.ascent() - fm.xHeight() * 0.50;
-        const QStringList lines = t.text.split('\n');
+        const double glyphTopOffset = std::max(0.0, fm.ascent() - fm.capHeight() * 1.12);
+        const double glyphBotOffset = fm.ascent() + fm.descent() * 0.55;
+        const QStringList paragraphs = t.text.split(QLatin1Char('\n'));
         double curY = t.pos.y();
 
-        for (const QString& ln : lines) {
-            const double lineTop = curY;
-            const double lineBottom = curY + fm.height();
-            curY += lineSpacing;
-
-            if (dragRect.bottom() < lineTop - 4.0 || dragRect.top() > lineBottom + 4.0) {
+        for (const QString& para : paragraphs) {
+            if (para.isEmpty()) {
+                curY += lineSpacing;
                 continue;
             }
-            static const QRegularExpression wordRe(QStringLiteral("\\S+"));
-            auto it = wordRe.globalMatch(ln);
-            bool lineHasHit = false;
-            double lineMinX = 1e9;
-            double lineMaxX = -1e9;
-            while (it.hasNext()) {
-                const auto m = it.next();
-                const QString beforeWord = ln.left(m.capturedStart());
-                const QString word = m.captured(0);
-                const double wx0 = t.pos.x() + fm.horizontalAdvance(beforeWord);
-                const double wx1 = wx0 + fm.horizontalAdvance(word);
-                const double midY = lineTop + midOffset;
-                const QRectF wRect(wx0, midY - bodyH * 0.55, std::max(4.0, wx1 - wx0), bodyH * 1.10);
-                if (wRect.intersects(dragRect)) {
-                    lineHasHit = true;
-                    lineMinX = std::min(lineMinX, wx0);
-                    lineMaxX = std::max(lineMaxX, wx1);
+            QTextLayout layout(para, f, &dpi72ReferenceDevice());
+            QTextOption opt;
+            opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            layout.setTextOption(opt);
+            layout.beginLayout();
+            while (true) {
+                QTextLine line = layout.createLine();
+                if (!line.isValid()) {
+                    break;
+                }
+                line.setLineWidth(maxW);
+                line.setPosition(QPointF(0.0, 0.0));
+                const double lineTop = curY;
+                curY += lineSpacing;
+
+                const QRectF lineHitBox(t.pos.x(), lineTop, maxW, lineSpacing);
+                if (!lineHitBox.intersects(dragRect)) {
+                    continue;
+                }
+                const QString lineTxt = para.mid(line.textStart(), line.textLength());
+                static const QRegularExpression wordRe(QStringLiteral("\\S+"));
+                auto it = wordRe.globalMatch(lineTxt);
+                while (it.hasNext()) {
+                    const auto m = it.next();
+                    const int sIdx = line.textStart() + m.capturedStart();
+                    const int eIdx = sIdx + m.capturedLength();
+                    const double wx0 = t.pos.x() + line.cursorToX(sIdx);
+                    const double wx1 = t.pos.x() + line.cursorToX(eIdx);
+                    const QRectF wRect(std::min(wx0, wx1), lineTop + glyphTopOffset,
+                                       std::max(4.0, std::abs(wx1 - wx0)),
+                                       std::max(8.0, glyphBotOffset - glyphTopOffset));
+                    if (wRect.intersects(dragRect)) {
+                        WordHighlight wh;
+                        wh.id = nextItemId();
+                        wh.pos = QPointF(std::min(wx0, wx1), lineTop);
+                        wh.text = m.captured(0);
+                        wh.fontFamily = t.fontFamily;
+                        wh.fontSize = t.fontSize;
+                        wh.color = hlColor;
+                        wh.thickness = std::clamp(t.fontSize * 0.44, 6.0, 14.0);
+                        newWordHighlights.push_back(std::move(wh));
+                    }
                 }
             }
-            if (lineHasHit) {
-                Stroke ribbon;
-                ribbon.id = nextItemId();
-                ribbon.color = hlColor;
-                ribbon.baseWidth = bodyH;
-                ribbon.isHighlighter = true;
-                ribbon.isHighlightRect = false;
-                ribbon.isShape = false;
-                ribbon.layer = 1;
-                const double x0 = lineMinX - 1.5;
-                const double x1 = lineMaxX + 1.5;
-                const double midY = lineTop + midOffset;
-                const int steps = std::max(2, static_cast<int>(std::ceil((x1 - x0) / 8.0)) + 1);
-                for (int k = 0; k < steps; ++k) {
-                    const double u = static_cast<double>(k) / (steps - 1);
-                    ribbon.points.push_back({x0 + (x1 - x0) * u, midY, 0.5f});
-                }
-                newHighlights.push_back(std::move(ribbon));
-            }
+            layout.endLayout();
         }
-        if (!newHighlights.isEmpty()) {
+        if (!newWordHighlights.isEmpty()) {
             break;
         }
     }
 
-    if (newHighlights.isEmpty()) {
-        // Highlight handwritten words/drawings along their actual stroke contours cleanly.
+    if (newWordHighlights.isEmpty()) {
+        // Highlight handwritten strokes along each stroke's actual contour (never a solid block).
         for (const auto& s : pg.strokes) {
             if (s.layer == 0 || s.isHighlighter || s.points.isEmpty()) {
                 continue;
@@ -937,38 +944,41 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
             if (!s.boundingBox().intersects(dragRect)) {
                 continue;
             }
-            bool pointInDrag = false;
+            bool hit = false;
             for (const auto& pt : s.points) {
                 if (dragRect.contains(pt.x, pt.y)) {
-                    pointInDrag = true;
+                    hit = true;
                     break;
                 }
             }
-            if (!pointInDrag && s.boundingBox().intersects(dragRect)) {
-                pointInDrag = strokeHitsPoint(s, dragRect.center(), std::max(dragRect.width(), dragRect.height()) * 0.5);
+            if (!hit) {
+                hit = strokeHitsPoint(s, dragRect.center(), std::max(dragRect.width(), dragRect.height()) * 0.5);
             }
-            if (!pointInDrag) {
+            if (!hit) {
                 continue;
             }
             Stroke contourHl;
             contourHl.id = nextItemId();
             contourHl.color = hlColor;
-            contourHl.baseWidth = std::clamp(std::max(10.0, s.baseWidth * 5.6), 9.0, 22.0);
+            contourHl.baseWidth = std::clamp(std::max(8.5, s.baseWidth * 5.2), 8.0, 18.0);
             contourHl.isHighlighter = true;
             contourHl.isHighlightRect = false;
             contourHl.isShape = false;
             contourHl.layer = 1;
             contourHl.points = Beautifier::smoothStroke(s.points, 1);
-            newHighlights.push_back(std::move(contourHl));
+            newStrokeHighlights.push_back(std::move(contourHl));
         }
     }
 
-    if (newHighlights.isEmpty()) {
+    if (newWordHighlights.isEmpty() && newStrokeHighlights.isEmpty()) {
         return;
     }
 
     Page before = pg;
-    for (auto& hl : newHighlights) {
+    for (auto& wh : newWordHighlights) {
+        pg.wordHighlights.push_back(std::move(wh));
+    }
+    for (auto& hl : newStrokeHighlights) {
         pg.strokes.push_back(std::move(hl));
     }
     pushPageSnapshot(pageIdx, QStringLiteral("Resaltar palabra"), before);
@@ -1034,6 +1044,9 @@ void CanvasWidget::ensurePageCache(int pageIdx) {
             renderStroke(p, s);
         }
     }
+    for (const auto& wh : pg.wordHighlights) {
+        Beautifier::renderWordHighlight(p, wh);
+    }
     for (const auto& s : pg.strokes) {
         if (s.layer != 0 && !s.isHighlighter) {
             renderStroke(p, s);
@@ -1084,6 +1097,9 @@ QPixmap CanvasWidget::renderThumbnail(int pageIndex, const QSize& maxSize) {
         if (s.layer == 0 || s.isHighlighter) {
             renderStroke(p, s);
         }
+    }
+    for (const auto& wh : pg.wordHighlights) {
+        Beautifier::renderWordHighlight(p, wh);
     }
     for (const auto& s : pg.strokes) {
         if (s.layer != 0 && !s.isHighlighter) {
@@ -1197,11 +1213,12 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
         const double rPx = std::max(3.5, m_eraserRadius * m_zoom);
         p.save();
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setBrush(QColor(239, 68, 68, 28));
-        p.setPen(QPen(QColor(255, 255, 255, 225), 2.4));
+        p.setBrush(QColor(239, 68, 68, 22));
+        p.setPen(QPen(QColor(255, 255, 255, 210), 2.2));
         p.drawEllipse(m_hoverWidgetPos, rPx, rPx);
-        p.setPen(QPen(QColor(220, 38, 38, 235), 1.3));
+        p.setPen(QPen(QColor(220, 38, 38, 200), 1.3, Qt::DashLine));
         p.drawEllipse(m_hoverWidgetPos, rPx, rPx);
+        p.setPen(QPen(QColor(220, 38, 38, 210), 1.2));
         p.drawLine(QPointF(m_hoverWidgetPos.x() - 2.5, m_hoverWidgetPos.y()),
                    QPointF(m_hoverWidgetPos.x() + 2.5, m_hoverWidgetPos.y()));
         p.drawLine(QPointF(m_hoverWidgetPos.x(), m_hoverWidgetPos.y() - 2.5),
@@ -1789,6 +1806,13 @@ bool CanvasWidget::eraseAt(int pageIdx, const QPointF& pagePos, bool includeLaye
         }
     }
 
+    for (int i = pg.wordHighlights.size() - 1; i >= 0; --i) {
+        if (rectHitsCircle(Beautifier::wordHighlightBounds(pg.wordHighlights[i]), pagePos, radius)) {
+            pg.wordHighlights.removeAt(i);
+            changed = true;
+        }
+    }
+
     if (includeLayer0AndImages) {
         for (int i = pg.images.size() - 1; i >= 0; --i) {
             if (pg.images[i].rect.contains(pagePos)) {
@@ -1974,8 +1998,8 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
             }
 
             const QRectF exBox = textItemBounds(ex, pg.width);
-            const double sameWordThreshold = std::clamp(ex.fontSize * 0.58, 8.5, 16.0);
-            const double nextWordThreshold = std::max(28.0, ex.fontSize * 2.3);
+            const double sameWordThreshold = std::clamp(ex.fontSize * 0.82, 11.0, 22.0);
+            const double nextWordThreshold = std::max(34.0, ex.fontSize * 2.6);
             const double overlapMargin = std::max(4.0, ex.fontSize * 0.35);
 
             const double gapRight = rx0 - exBox.right();

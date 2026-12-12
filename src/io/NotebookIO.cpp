@@ -1,4 +1,5 @@
 #include "io/NotebookIO.h"
+#include "model/Beautifier.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -243,6 +244,20 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
         }
         pObj[QStringLiteral("strokes")] = strokesArr;
 
+        QJsonArray whArr;
+        for (const auto& wh : pg.wordHighlights) {
+            QJsonObject wObj;
+            wObj[QStringLiteral("x")] = wh.pos.x();
+            wObj[QStringLiteral("y")] = wh.pos.y();
+            wObj[QStringLiteral("text")] = wh.text;
+            wObj[QStringLiteral("fontFamily")] = wh.fontFamily;
+            wObj[QStringLiteral("fontSize")] = wh.fontSize;
+            wObj[QStringLiteral("color")] = wh.color.name(QColor::HexArgb);
+            wObj[QStringLiteral("thickness")] = wh.thickness;
+            whArr.append(wObj);
+        }
+        pObj[QStringLiteral("wordHighlights")] = whArr;
+
         QJsonArray textsArr;
         for (const auto& t : pg.texts) {
             QJsonObject tObj;
@@ -365,6 +380,21 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             }
         }
 
+        for (const auto& wVal : pObj.value(QStringLiteral("wordHighlights")).toArray()) {
+            const QJsonObject wObj = wVal.toObject();
+            WordHighlight wh;
+            wh.id = nextItemId();
+            wh.pos = QPointF(wObj.value(QStringLiteral("x")).toDouble(), wObj.value(QStringLiteral("y")).toDouble());
+            wh.text = wObj.value(QStringLiteral("text")).toString();
+            wh.fontFamily = wObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            wh.fontSize = wObj.value(QStringLiteral("fontSize")).toDouble(14.0);
+            wh.color = QColor(wObj.value(QStringLiteral("color")).toString(QStringLiteral("#fffde047")));
+            wh.thickness = wObj.value(QStringLiteral("thickness")).toDouble(9.0);
+            if (!wh.text.isEmpty()) {
+                pg.wordHighlights.push_back(std::move(wh));
+            }
+        }
+
         for (const auto& tVal : pObj.value(QStringLiteral("texts")).toArray()) {
             const QJsonObject tObj = tVal.toObject();
             TextItem ti;
@@ -437,6 +467,9 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
                 drawStrokeForPdf(painter, s);
             }
         }
+        for (const auto& wh : pg.wordHighlights) {
+            Beautifier::renderWordHighlight(painter, wh);
+        }
         for (const auto& s : pg.strokes) {
             if (s.layer != 0 && !s.isHighlighter) {
                 drawStrokeForPdf(painter, s);
@@ -446,6 +479,7 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
             painter.setPen(t.color);
             QFont tf(t.fontFamily.isEmpty() ? QStringLiteral("Caveat") : t.fontFamily);
             tf.setPointSizeF(std::max(6.0, t.fontSize));
+            tf.setWeight(QFont::Light);
             painter.setFont(tf);
             painter.drawText(QRectF(t.pos.x(), t.pos.y(), pg.width - t.pos.x() - 16.0, 600.0),
                              Qt::TextWordWrap, t.text);

@@ -2,6 +2,9 @@
 
 #include "model/NoteTypes.h"
 
+class QPainter;
+class QPainterPath;
+
 namespace judanotes {
 
 struct BeautifyOptions {
@@ -41,6 +44,11 @@ public:
     static QVector<Stroke> makeIsometricPatch(QRectF rect, double gridSize);
     static QVector<Stroke> makeGridPatch(QRectF rect, double gridSize);
     static Stroke makeHighlightRect(QRectF rect, QColor color);
+
+    /// Builds and renders a per-letter contour highlight hugging each glyph of a word without a square block.
+    static QPainterPath buildWordHighlightContour(const WordHighlight& wh);
+    static QRectF wordHighlightBounds(const WordHighlight& wh);
+    static void renderWordHighlight(QPainter& p, const WordHighlight& wh);
 
     /// Snaps a point to the nearest grid intersection.
     static QPointF snapPointToGrid(QPointF pt, double gridSize);

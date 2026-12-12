@@ -89,6 +89,16 @@ struct TextItem {
     QString fontFamily = QStringLiteral("Caveat");
 };
 
+struct WordHighlight {
+    uint64_t id = 0;
+    QPointF pos;            // Top-left of highlighted word/slice in 72 DPI page coords
+    QString text;
+    QString fontFamily = QStringLiteral("Caveat");
+    double fontSize = 14.0;
+    QColor color = QColor(253, 224, 71);
+    double thickness = 9.0; // Contour outline glow thickness around letter glyphs
+};
+
 struct ImageItem {
     uint64_t id = 0;
     QRectF rect;  // Position and size in US Letter page coordinates
@@ -103,6 +113,7 @@ struct Page {
     double gridSize = kDefaultGridPt;
     QVector<ImageItem> images;
     QVector<Stroke> strokes;
+    QVector<WordHighlight> wordHighlights;
     QVector<TextItem> texts;
     bool bookmarked = false;
     QString bookmarkTitle;

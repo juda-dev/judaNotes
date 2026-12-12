@@ -2496,7 +2496,43 @@ int CanvasWidget::applyRecognizedLinesToPage(int pageIdx, const QVector<Recogniz
                 targetRatio = std::clamp(tightRef.height() / 100.0, 0.42, 1.15);
             }
         }
-        double fontSize = std::clamp(drawnNetH / targetRatio, 4.8, 40.0);
+        const double rawFontSize = std::clamp(drawnNetH / targetRatio, 4.8, 40.0);
+        // Stabilize size across consecutive lines: stay locked to nearby paragraph size if within +/-30%,
+        // otherwise snap to comfortable stepped tiers so minor hand jitter doesn't vary line sizes.
+        auto stabilizeNoteFontSize = [&](double rawSz) -> double {
+            int bestIdx = -1;
+            double bestVertDist = 1e9;
+            for (int i = 0; i < pg.texts.size(); ++i) {
+                const TextItem& ex = pg.texts[i];
+                const double approxW = std::max(24.0, ex.text.size() * ex.fontSize * 0.52);
+                const double hGap = std::max(0.0, std::max(rl.bounds.left() - (ex.pos.x() + approxW),
+                                                           ex.pos.x() - rl.bounds.right()));
+                if (hGap > 96.0) {
+                    continue;
+                }
+                const double vDist = std::abs(rl.bounds.center().y() - (ex.pos.y() + ex.fontSize * 0.65));
+                const double maxVertRange = std::max(44.0, ex.fontSize * 3.8);
+                if (vDist <= maxVertRange && vDist < bestVertDist) {
+                    bestVertDist = vDist;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx >= 0) {
+                const double refSz = pg.texts[bestIdx].fontSize;
+                if (std::abs(rawSz - refSz) / std::max(1.0, refSz) <= 0.30) {
+                    return refSz;
+                }
+            }
+            static constexpr double kTiers[] = {7.0, 9.5, 12.5, 16.0, 21.0, 27.0, 33.0};
+            static constexpr double kCuts[] = {8.4, 11.4, 14.8, 18.8, 24.5, 30.5};
+            for (int t = 0; t < 6; ++t) {
+                if (rawSz < kCuts[t]) {
+                    return kTiers[t];
+                }
+            }
+            return kTiers[6];
+        };
+        double fontSize = stabilizeNoteFontSize(rawFontSize);
         double targetTopY = rl.baselineY - fontSize * ascentRatio;
         if (!tightRef.isNull()) {
             const double centerOffsetRatio = (fmRef.ascent() + tightRef.center().y()) / 100.0;

@@ -801,6 +801,25 @@ static void testProportionalFontSizingAndFastLasso() {
     REQUIRE(smallItem->fontSize < 11.5);
     REQUIRE(largeItem->fontSize > smallItem->fontSize * 2.1);
 
+    // 1b) Consecutive lines with slight natural height jitter (~10.0pt vs ~11.8pt) stay uniform,
+    // while an intentional big heading jump (~22pt) cleanly switches to a larger tier.
+    Notebook jitterNb;
+    Page jitterPg;
+    makeHola(80.0, 10.0, jitterPg);
+    makeHola(112.0, 11.8, jitterPg);
+    makeHola(155.0, 22.0, jitterPg);
+    jitterNb.pages.push_back(jitterPg);
+    CanvasWidget jitterCanvas;
+    jitterCanvas.setRecognizer(&rec);
+    jitterCanvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    jitterCanvas.setNotebook(&jitterNb);
+    jitterCanvas.convertHandwritingToText();
+    REQUIRE(jitterNb.pages[0].texts.size() == 3);
+    std::sort(jitterNb.pages[0].texts.begin(), jitterNb.pages[0].texts.end(),
+              [](const TextItem& a, const TextItem& b) { return a.pos.y() < b.pos.y(); });
+    REQUIRE(std::abs(jitterNb.pages[0].texts[0].fontSize - jitterNb.pages[0].texts[1].fontSize) < 0.1);
+    REQUIRE(jitterNb.pages[0].texts[2].fontSize > jitterNb.pages[0].texts[1].fontSize * 1.5);
+
     // 2) Fast Lasso selection + 40-step drag on a dense page (300 strokes + texts + maths + highlights).
     Notebook denseNb;
     Page densePg;

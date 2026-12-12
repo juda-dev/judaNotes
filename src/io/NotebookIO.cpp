@@ -1,5 +1,6 @@
 #include "io/NotebookIO.h"
 #include "model/Beautifier.h"
+#include "model/MathLayout.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -270,6 +271,19 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             textsArr.append(tObj);
         }
         pObj[QStringLiteral("texts")] = textsArr;
+
+        QJsonArray mathsArr;
+        for (const auto& m : pg.maths) {
+            QJsonObject mObj;
+            mObj[QStringLiteral("x")] = m.pos.x();
+            mObj[QStringLiteral("y")] = m.pos.y();
+            mObj[QStringLiteral("latex")] = m.latex;
+            mObj[QStringLiteral("color")] = m.color.name(QColor::HexArgb);
+            mObj[QStringLiteral("fontSize")] = m.fontSize;
+            mObj[QStringLiteral("fontFamily")] = m.fontFamily;
+            mathsArr.append(mObj);
+        }
+        pObj[QStringLiteral("maths")] = mathsArr;
         pagesArr.append(pObj);
     }
     root[QStringLiteral("pages")] = pagesArr;
@@ -408,6 +422,19 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
                 pg.texts.push_back(std::move(ti));
             }
         }
+        for (const auto& mVal : pObj.value(QStringLiteral("maths")).toArray()) {
+            const QJsonObject mObj = mVal.toObject();
+            MathItem mi;
+            mi.id = nextItemId();
+            mi.pos = QPointF(mObj.value(QStringLiteral("x")).toDouble(), mObj.value(QStringLiteral("y")).toDouble());
+            mi.latex = mObj.value(QStringLiteral("latex")).toString();
+            mi.color = QColor(mObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
+            mi.fontSize = mObj.value(QStringLiteral("fontSize")).toDouble(18.0);
+            mi.fontFamily = mObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            if (!mi.latex.isEmpty()) {
+                pg.maths.push_back(std::move(mi));
+            }
+        }
         nb.pages.push_back(std::move(pg));
     }
 
@@ -483,6 +510,9 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
             painter.setFont(tf);
             painter.drawText(QRectF(t.pos.x(), t.pos.y(), pg.width - t.pos.x() - 16.0, 600.0),
                              Qt::TextWordWrap, t.text);
+        }
+        for (const auto& m : pg.maths) {
+            MathLayout::render(painter, m);
         }
     }
     painter.end();
@@ -621,6 +651,15 @@ QVector<SearchMatch> NotebookIO::searchNotebooks(const QString& rootDir, const Q
                 if (!q.isEmpty() && txt.text.toLower().contains(q)) {
                     textSnippet = txt.text.left(80);
                     break;
+                }
+            }
+            if (textSnippet.isEmpty() && !q.isEmpty()) {
+                for (const auto& m : pg.maths) {
+                    const QString plain = MathLayout::toSearchableText(m.latex);
+                    if (plain.toLower().contains(q) || m.latex.toLower().contains(q)) {
+                        textSnippet = plain.left(80);
+                        break;
+                    }
                 }
             }
 

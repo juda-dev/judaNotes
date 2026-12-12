@@ -21,7 +21,8 @@ inline constexpr double kDefaultGridPt = 18.0;
 enum class ToolKind {
     WritingPen = 0,   // Pen that automatically converts handwriting to aligned text
     FreePen,          // Freehand calligraphic drawing pen (never converts to text)
-    WordHighlighter,  // Click/swipe straight highlighter for words and titles
+    MathPen,          // Math equation pen (integrals, limits, fractions, roots -> formatted math)
+    WordHighlighter,  // Click/swipe straight contour highlighter for words and titles
     Highlighter,      // Freehand transparent highlighter
     Eraser,
     Lasso,
@@ -99,6 +100,15 @@ struct WordHighlight {
     double thickness = 9.0; // Contour outline glow thickness around letter glyphs
 };
 
+struct MathItem {
+    uint64_t id = 0;
+    QPointF pos;            // Top-left bounding anchor in 72 DPI page coords
+    QString latex;
+    QColor color = QColor(18, 22, 32);
+    double fontSize = 18.0; // Base font size in 72 DPI page points
+    QString fontFamily = QStringLiteral("Caveat");
+};
+
 struct ImageItem {
     uint64_t id = 0;
     QRectF rect;  // Position and size in US Letter page coordinates
@@ -115,6 +125,7 @@ struct Page {
     QVector<Stroke> strokes;
     QVector<WordHighlight> wordHighlights;
     QVector<TextItem> texts;
+    QVector<MathItem> maths;
     bool bookmarked = false;
     QString bookmarkTitle;
     QStringList tags;

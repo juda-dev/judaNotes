@@ -1,0 +1,610 @@
+#include "io/NotebookIO.h"
+
+#include <QBuffer>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPdfWriter>
+#include <QSaveFile>
+#include <poppler/qt6/poppler-qt6.h>
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace judanotes {
+
+namespace {
+
+QString backgroundToString(BackgroundKind bg) {
+    switch (bg) {
+        case BackgroundKind::Blank:
+            return QStringLiteral("blank");
+        case BackgroundKind::Grid:
+            return QStringLiteral("grid");
+        case BackgroundKind::Ruled:
+            return QStringLiteral("ruled");
+        case BackgroundKind::Isometric:
+            return QStringLiteral("isometric");
+    }
+    return QStringLiteral("blank");
+}
+
+BackgroundKind stringToBackground(const QString& s) {
+    if (s == QStringLiteral("grid")) {
+        return BackgroundKind::Grid;
+    }
+    if (s == QStringLiteral("ruled")) {
+        return BackgroundKind::Ruled;
+    }
+    if (s == QStringLiteral("isometric")) {
+        return BackgroundKind::Isometric;
+    }
+    return BackgroundKind::Blank;
+}
+
+QString encodeImagePngBase64(const QImage& img) {
+    if (img.isNull()) {
+        return {};
+    }
+    QByteArray bytes;
+    QBuffer buf(&bytes);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return QString::fromLatin1(bytes.toBase64());
+}
+
+QImage decodeImageBase64(const QString& b64) {
+    if (b64.isEmpty()) {
+        return {};
+    }
+    QImage img;
+    img.loadFromData(QByteArray::fromBase64(b64.toLatin1()));
+    return img;
+}
+
+void drawPageBackgroundForPdf(QPainter& p, const Page& page) {
+    const QRectF rect(0, 0, page.width, page.height);
+    p.fillRect(rect, Qt::white);
+
+    if (!page.pdfSourcePath.isEmpty() && page.pdfPageIndex >= 0) {
+        auto doc = Poppler::Document::load(page.pdfSourcePath);
+        if (doc && page.pdfPageIndex < doc->numPages()) {
+            doc->setRenderHint(Poppler::Document::Antialiasing);
+            doc->setRenderHint(Poppler::Document::TextAntialiasing);
+            auto pdfPage = doc->page(page.pdfPageIndex);
+            if (pdfPage) {
+                const QImage img = pdfPage->renderToImage(150.0, 150.0);
+                if (!img.isNull()) {
+                    p.drawImage(rect, img);
+                    return;
+                }
+            }
+        }
+    }
+    if (!page.pdfFallbackImage.isNull()) {
+        p.drawImage(rect, page.pdfFallbackImage);
+        return;
+    }
+
+    const double step = std::max(8.0, page.gridSize);
+    if (page.background == BackgroundKind::Grid) {
+        p.setPen(QPen(QColor(214, 228, 245), 0.55));
+        for (double x = step; x < page.width; x += step) {
+            p.drawLine(QPointF(x, 0), QPointF(x, page.height));
+        }
+        for (double y = step; y < page.height; y += step) {
+            p.drawLine(QPointF(0, y), QPointF(page.width, y));
+        }
+        p.setPen(QPen(QColor(242, 168, 178), 0.75));
+        p.drawLine(QPointF(54.0, 0), QPointF(54.0, page.height));
+    } else if (page.background == BackgroundKind::Ruled) {
+        p.setPen(QPen(QColor(208, 224, 244), 0.65));
+        for (double y = step * 2.0; y < page.height; y += step) {
+            p.drawLine(QPointF(0, y), QPointF(page.width, y));
+        }
+        p.setPen(QPen(QColor(242, 168, 178), 0.75));
+        p.drawLine(QPointF(54.0, 0), QPointF(54.0, page.height));
+    } else if (page.background == BackgroundKind::Isometric) {
+        p.setPen(QPen(QColor(214, 226, 240), 0.55));
+        const double dx = step * std::cos(3.14159265358979323846 / 6.0);
+        const double dy = step * std::sin(3.14159265358979323846 / 6.0);
+        const double spanY = page.width * (dy / dx);
+        for (double x = dx; x < page.width; x += dx) {
+            p.drawLine(QPointF(x, 0), QPointF(x, page.height));
+        }
+        for (double y = -spanY; y <= page.height + spanY; y += step) {
+            p.drawLine(QPointF(0, y), QPointF(page.width, y + spanY));
+            p.drawLine(QPointF(0, y), QPointF(page.width, y - spanY));
+        }
+    }
+}
+
+void drawStrokeForPdf(QPainter& p, const Stroke& s) {
+    if (s.points.isEmpty()) {
+        return;
+    }
+    if (s.isHighlightRect && s.points.size() >= 4) {
+        QColor hc = s.color;
+        hc.setAlpha(115);
+        QPainterPath fillPath;
+        fillPath.moveTo(s.points[0].x, s.points[0].y);
+        for (int i = 1; i < s.points.size(); ++i) {
+            fillPath.lineTo(s.points[i].x, s.points[i].y);
+        }
+        fillPath.closeSubpath();
+        p.fillPath(fillPath, hc);
+        return;
+    }
+    if (s.isFillWhite && s.points.size() >= 4) {
+        QPainterPath fillPath;
+        fillPath.moveTo(s.points[0].x, s.points[0].y);
+        for (int i = 1; i < s.points.size(); ++i) {
+            fillPath.lineTo(s.points[i].x, s.points[i].y);
+        }
+        p.fillPath(fillPath, Qt::white);
+    }
+
+    QColor c = s.color;
+    if (s.isHighlighter) {
+        c.setAlpha(95);
+    }
+    QPen pen(c, s.baseWidth, s.isDashed ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+
+    if (s.points.size() == 1) {
+        p.setBrush(c);
+        p.setPen(Qt::NoPen);
+        const double r = std::max(0.6, s.baseWidth * 0.55);
+        p.drawEllipse(QPointF(s.points[0].x, s.points[0].y), r, r);
+        return;
+    }
+
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        const auto& a = s.points[i];
+        const auto& b = s.points[i + 1];
+        if (!s.isShape && !s.isHighlighter) {
+            const float avgP = 0.5f * (a.pressure + b.pressure);
+            pen.setWidthF(std::max(0.45, s.baseWidth * (0.45 + 0.95 * avgP)));
+            p.setPen(pen);
+        }
+        p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y));
+    }
+}
+
+}  // namespace
+
+bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QString* errorOut) {
+    QJsonObject root;
+    root[QStringLiteral("format")] = QStringLiteral("jdnote");
+    root[QStringLiteral("version")] = 2;
+    root[QStringLiteral("title")] = nb.title;
+
+    QJsonArray pagesArr;
+    for (const auto& pg : nb.pages) {
+        QJsonObject pObj;
+        pObj[QStringLiteral("background")] = backgroundToString(pg.background);
+        pObj[QStringLiteral("width")] = pg.width;
+        pObj[QStringLiteral("height")] = pg.height;
+        pObj[QStringLiteral("gridSize")] = pg.gridSize;
+        pObj[QStringLiteral("bookmarked")] = pg.bookmarked;
+        pObj[QStringLiteral("bookmarkTitle")] = pg.bookmarkTitle;
+        pObj[QStringLiteral("tags")] = QJsonArray::fromStringList(pg.tags);
+        if (!pg.pdfSourcePath.isEmpty()) {
+            pObj[QStringLiteral("pdfSourcePath")] = pg.pdfSourcePath;
+            pObj[QStringLiteral("pdfPageIndex")] = pg.pdfPageIndex;
+        }
+        if (!pg.pdfFallbackImage.isNull()) {
+            pObj[QStringLiteral("pdfFallbackPng")] = encodeImagePngBase64(pg.pdfFallbackImage);
+        }
+
+        QJsonArray imagesArr;
+        for (const auto& im : pg.images) {
+            if (im.image.isNull()) {
+                continue;
+            }
+            QJsonObject iObj;
+            iObj[QStringLiteral("x")] = im.rect.x();
+            iObj[QStringLiteral("y")] = im.rect.y();
+            iObj[QStringLiteral("w")] = im.rect.width();
+            iObj[QStringLiteral("h")] = im.rect.height();
+            iObj[QStringLiteral("opacity")] = im.opacity;
+            iObj[QStringLiteral("png")] = encodeImagePngBase64(im.image);
+            imagesArr.append(iObj);
+        }
+        pObj[QStringLiteral("images")] = imagesArr;
+
+        QJsonArray strokesArr;
+        for (const auto& s : pg.strokes) {
+            QJsonObject sObj;
+            sObj[QStringLiteral("color")] = s.color.name(QColor::HexArgb);
+            sObj[QStringLiteral("baseWidth")] = s.baseWidth;
+            sObj[QStringLiteral("isHighlighter")] = s.isHighlighter;
+            sObj[QStringLiteral("isHighlightRect")] = s.isHighlightRect;
+            sObj[QStringLiteral("isFillWhite")] = s.isFillWhite;
+            sObj[QStringLiteral("isDashed")] = s.isDashed;
+            sObj[QStringLiteral("isShape")] = s.isShape;
+            sObj[QStringLiteral("layer")] = s.layer;
+
+            QJsonArray ptsArr;
+            for (const auto& pt : s.points) {
+                QJsonArray tuple;
+                tuple.append(std::round(pt.x * 100.0) / 100.0);
+                tuple.append(std::round(pt.y * 100.0) / 100.0);
+                tuple.append(std::round(pt.pressure * 1000.0) / 1000.0);
+                ptsArr.append(tuple);
+            }
+            sObj[QStringLiteral("points")] = ptsArr;
+            strokesArr.append(sObj);
+        }
+        pObj[QStringLiteral("strokes")] = strokesArr;
+
+        QJsonArray textsArr;
+        for (const auto& t : pg.texts) {
+            QJsonObject tObj;
+            tObj[QStringLiteral("x")] = t.pos.x();
+            tObj[QStringLiteral("y")] = t.pos.y();
+            tObj[QStringLiteral("text")] = t.text;
+            tObj[QStringLiteral("color")] = t.color.name(QColor::HexArgb);
+            tObj[QStringLiteral("fontSize")] = t.fontSize;
+            tObj[QStringLiteral("fontFamily")] = t.fontFamily;
+            textsArr.append(tObj);
+        }
+        pObj[QStringLiteral("texts")] = textsArr;
+        pagesArr.append(pObj);
+    }
+    root[QStringLiteral("pages")] = pagesArr;
+
+    QFileInfo fi(filePath);
+    QDir().mkpath(fi.absolutePath());
+    QSaveFile out(filePath);
+    if (!out.open(QIODevice::WriteOnly)) {
+        if (errorOut) {
+            *errorOut = out.errorString();
+        }
+        return false;
+    }
+    out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    if (!out.commit()) {
+        if (errorOut) {
+            *errorOut = out.errorString();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString* errorOut) {
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errorOut) {
+            *errorOut = f.errorString();
+        }
+        return false;
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (errorOut) {
+            *errorOut = err.errorString();
+        }
+        return false;
+    }
+    const QJsonObject root = doc.object();
+    Notebook nb;
+    nb.title = root.value(QStringLiteral("title")).toString(QFileInfo(filePath).baseName());
+
+    const QJsonArray pagesArr = root.value(QStringLiteral("pages")).toArray();
+    for (const auto& pVal : pagesArr) {
+        const QJsonObject pObj = pVal.toObject();
+        Page pg;
+        pg.background = stringToBackground(pObj.value(QStringLiteral("background")).toString());
+        pg.width = pObj.value(QStringLiteral("width")).toDouble(kLetterWidthPt);
+        pg.height = pObj.value(QStringLiteral("height")).toDouble(kLetterHeightPt);
+        pg.gridSize = pObj.value(QStringLiteral("gridSize")).toDouble(kDefaultGridPt);
+        pg.bookmarked = pObj.value(QStringLiteral("bookmarked")).toBool(false);
+        pg.bookmarkTitle = pObj.value(QStringLiteral("bookmarkTitle")).toString();
+        for (const auto& tagVal : pObj.value(QStringLiteral("tags")).toArray()) {
+            const QString tag = tagVal.toString().trimmed();
+            if (!tag.isEmpty()) {
+                pg.tags.append(tag);
+            }
+        }
+        pg.pdfSourcePath = pObj.value(QStringLiteral("pdfSourcePath")).toString();
+        pg.pdfPageIndex = pObj.value(QStringLiteral("pdfPageIndex")).toInt(-1);
+        const QString pdfB64 = pObj.value(QStringLiteral("pdfFallbackPng")).toString();
+        if (!pdfB64.isEmpty()) {
+            pg.pdfFallbackImage = decodeImageBase64(pdfB64);
+        }
+
+        for (const auto& iVal : pObj.value(QStringLiteral("images")).toArray()) {
+            const QJsonObject iObj = iVal.toObject();
+            QImage img = decodeImageBase64(iObj.value(QStringLiteral("png")).toString());
+            if (!img.isNull()) {
+                ImageItem im;
+                im.id = nextItemId();
+                im.rect = QRectF(iObj.value(QStringLiteral("x")).toDouble(),
+                                 iObj.value(QStringLiteral("y")).toDouble(),
+                                 iObj.value(QStringLiteral("w")).toDouble(120.0),
+                                 iObj.value(QStringLiteral("h")).toDouble(90.0));
+                im.opacity = iObj.value(QStringLiteral("opacity")).toDouble(1.0);
+                im.image = std::move(img);
+                pg.images.push_back(std::move(im));
+            }
+        }
+
+        for (const auto& sVal : pObj.value(QStringLiteral("strokes")).toArray()) {
+            const QJsonObject sObj = sVal.toObject();
+            Stroke s;
+            s.id = nextItemId();
+            s.color = QColor(sObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
+            s.baseWidth = sObj.value(QStringLiteral("baseWidth")).toDouble(1.65);
+            s.isHighlighter = sObj.value(QStringLiteral("isHighlighter")).toBool(false);
+            s.isHighlightRect = sObj.value(QStringLiteral("isHighlightRect")).toBool(false);
+            s.isFillWhite = sObj.value(QStringLiteral("isFillWhite")).toBool(false);
+            s.isDashed = sObj.value(QStringLiteral("isDashed")).toBool(false);
+            s.isShape = sObj.value(QStringLiteral("isShape")).toBool(false);
+            s.layer = sObj.value(QStringLiteral("layer")).toInt(1);
+
+            for (const auto& ptVal : sObj.value(QStringLiteral("points")).toArray()) {
+                const QJsonArray t = ptVal.toArray();
+                if (t.size() >= 2) {
+                    StrokePoint pt;
+                    pt.x = t[0].toDouble();
+                    pt.y = t[1].toDouble();
+                    pt.pressure = (t.size() >= 3) ? static_cast<float>(t[2].toDouble(0.5)) : 0.5f;
+                    s.points.push_back(pt);
+                }
+            }
+            if (!s.points.isEmpty()) {
+                pg.strokes.push_back(std::move(s));
+            }
+        }
+
+        for (const auto& tVal : pObj.value(QStringLiteral("texts")).toArray()) {
+            const QJsonObject tObj = tVal.toObject();
+            TextItem ti;
+            ti.id = nextItemId();
+            ti.pos = QPointF(tObj.value(QStringLiteral("x")).toDouble(), tObj.value(QStringLiteral("y")).toDouble());
+            ti.text = tObj.value(QStringLiteral("text")).toString();
+            ti.color = QColor(tObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
+            ti.fontSize = tObj.value(QStringLiteral("fontSize")).toDouble(14.0);
+            ti.fontFamily = tObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            if (!ti.text.isEmpty()) {
+                pg.texts.push_back(std::move(ti));
+            }
+        }
+        nb.pages.push_back(std::move(pg));
+    }
+
+    if (nb.pages.isEmpty()) {
+        nb.pages.push_back(Page{});
+    }
+    nbOut = std::move(nb);
+    return true;
+}
+
+bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* errorOut) {
+    if (nb.pages.isEmpty()) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("El cuaderno no tiene páginas.");
+        }
+        return false;
+    }
+
+    QPdfWriter writer(pdfPath);
+    writer.setTitle(nb.title);
+    writer.setPageSize(QPageSize(QPageSize::Letter));
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0));
+    writer.setResolution(72);
+
+    QPainter painter(&writer);
+    if (!painter.isActive()) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("No se pudo iniciar la escritura de PDF.");
+        }
+        return false;
+    }
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    for (int i = 0; i < nb.pages.size(); ++i) {
+        if (i > 0) {
+            writer.newPage();
+        }
+        const auto& pg = nb.pages[i];
+        drawPageBackgroundForPdf(painter, pg);
+
+        for (const auto& im : pg.images) {
+            if (!im.image.isNull()) {
+                painter.save();
+                painter.setOpacity(im.opacity);
+                painter.drawImage(im.rect, im.image);
+                painter.restore();
+            }
+        }
+        for (const auto& s : pg.strokes) {
+            if (s.layer == 0) {
+                drawStrokeForPdf(painter, s);
+            }
+        }
+        for (const auto& s : pg.strokes) {
+            if (s.layer != 0 && s.isHighlighter) {
+                drawStrokeForPdf(painter, s);
+            }
+        }
+        for (const auto& s : pg.strokes) {
+            if (s.layer != 0 && !s.isHighlighter) {
+                drawStrokeForPdf(painter, s);
+            }
+        }
+        for (const auto& t : pg.texts) {
+            painter.setPen(t.color);
+            QFont tf(t.fontFamily.isEmpty() ? QStringLiteral("Caveat") : t.fontFamily);
+            tf.setPointSizeF(std::max(6.0, t.fontSize));
+            painter.setFont(tf);
+            painter.drawText(QRectF(t.pos.x(), t.pos.y(), pg.width - t.pos.x() - 16.0, 600.0),
+                             Qt::TextWordWrap, t.text);
+        }
+    }
+    painter.end();
+    return true;
+}
+
+int NotebookIO::pdfPageCount(const QString& pdfPath) {
+    auto doc = Poppler::Document::load(pdfPath);
+    if (!doc) {
+        return -1;
+    }
+    return doc->numPages();
+}
+
+QVector<int> NotebookIO::parsePageRange(const QString& spec, int totalPages, bool* okOut) {
+    QVector<int> result;
+    if (totalPages <= 0) {
+        if (okOut) *okOut = false;
+        return result;
+    }
+    const QString trimmed = spec.trimmed();
+    if (trimmed.isEmpty()) {
+        for (int i = 0; i < totalPages; ++i) {
+            result.push_back(i);
+        }
+        if (okOut) *okOut = true;
+        return result;
+    }
+
+    std::set<int> uniqueIdx;
+    for (const QString& rawPart : trimmed.split(',', Qt::SkipEmptyParts)) {
+        const QString part = rawPart.trimmed();
+        if (part.contains('-')) {
+            const QStringList bounds = part.split('-', Qt::SkipEmptyParts);
+            if (bounds.size() != 2) {
+                if (okOut) *okOut = false;
+                return {};
+            }
+            bool okA = false, okB = false;
+            int a = bounds[0].trimmed().toInt(&okA);
+            int b = bounds[1].trimmed().toInt(&okB);
+            if (!okA || !okB || a < 1 || b < 1 || a > totalPages || b > totalPages || a > b) {
+                if (okOut) *okOut = false;
+                return {};
+            }
+            for (int k = a; k <= b; ++k) {
+                uniqueIdx.insert(k - 1);
+            }
+        } else {
+            bool ok = false;
+            const int p = part.toInt(&ok);
+            if (!ok || p < 1 || p > totalPages) {
+                if (okOut) *okOut = false;
+                return {};
+            }
+            uniqueIdx.insert(p - 1);
+        }
+    }
+    for (int idx : uniqueIdx) {
+        result.push_back(idx);
+    }
+    if (okOut) *okOut = !result.isEmpty();
+    return result;
+}
+
+bool NotebookIO::importPdfPages(const QString& pdfPath, QVector<Page>& pagesOut,
+                                const QVector<int>& pageIndices, QString* errorOut) {
+    auto doc = Poppler::Document::load(pdfPath);
+    if (!doc) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("No se pudo abrir el PDF.");
+        }
+        return false;
+    }
+    doc->setRenderHint(Poppler::Document::Antialiasing);
+    doc->setRenderHint(Poppler::Document::TextAntialiasing);
+
+    const int count = doc->numPages();
+    QVector<int> targets = pageIndices;
+    if (targets.isEmpty()) {
+        for (int i = 0; i < count; ++i) {
+            targets.push_back(i);
+        }
+    }
+
+    pagesOut.clear();
+    for (int i : targets) {
+        if (i < 0 || i >= count) {
+            continue;
+        }
+        Page pg;
+        pg.background = BackgroundKind::Blank;
+        pg.pdfSourcePath = pdfPath;
+        pg.pdfPageIndex = i;
+        if (auto p = doc->page(i)) {
+            const QSizeF sz = p->pageSizeF();
+            if (sz.width() > 50 && sz.height() > 50) {
+                pg.width = sz.width();
+                pg.height = sz.height();
+            }
+            // Store crisp portable fallback image so .jdnote works even if copied to another PC.
+            pg.pdfFallbackImage = p->renderToImage(130.0, 130.0);
+        }
+        pagesOut.push_back(std::move(pg));
+    }
+    if (pagesOut.isEmpty() && errorOut) {
+        *errorOut = QStringLiteral("No se encontraron páginas válidas en el PDF.");
+    }
+    return !pagesOut.isEmpty();
+}
+
+QVector<SearchMatch> NotebookIO::searchNotebooks(const QString& rootDir, const QString& query) {
+    QVector<SearchMatch> matches;
+    const QString q = query.trimmed().toLower();
+    QDirIterator it(rootDir, {QStringLiteral("*.jdnote"), QStringLiteral("*.tnota")},
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        Notebook nb;
+        if (!loadNotebook(path, nb)) {
+            continue;
+        }
+        for (int i = 0; i < nb.pages.size(); ++i) {
+            const Page& pg = nb.pages[i];
+            const bool titleMatch = !q.isEmpty() && nb.title.toLower().contains(q);
+            const bool bmMatch = !q.isEmpty() && pg.bookmarkTitle.toLower().contains(q);
+            bool tagMatch = false;
+            for (const auto& t : pg.tags) {
+                if (!q.isEmpty() && t.toLower().contains(q)) {
+                    tagMatch = true;
+                    break;
+                }
+            }
+            QString textSnippet;
+            for (const auto& txt : pg.texts) {
+                if (!q.isEmpty() && txt.text.toLower().contains(q)) {
+                    textSnippet = txt.text.left(80);
+                    break;
+                }
+            }
+
+            if ((q.isEmpty() && (pg.bookmarked || !pg.tags.isEmpty())) ||
+                titleMatch || bmMatch || tagMatch || !textSnippet.isEmpty()) {
+                SearchMatch m;
+                m.filePath = path;
+                m.notebookTitle = nb.title;
+                m.pageIndex = i;
+                m.bookmarked = pg.bookmarked;
+                m.bookmarkTitle = pg.bookmarkTitle;
+                m.tags = pg.tags;
+                m.snippet = textSnippet;
+                matches.push_back(std::move(m));
+            }
+        }
+    }
+    return matches;
+}
+
+}  // namespace judanotes

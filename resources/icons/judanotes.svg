@@ -2,108 +2,100 @@
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1E293B"/>
-      <stop offset="55%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#090D16"/>
+      <stop offset="100%" stop-color="#0B1120"/>
     </linearGradient>
-    <radialGradient id="topGlow" cx="28%" cy="22%" r="65%">
-      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.30"/>
+    <radialGradient id="glow" cx="25%" cy="20%" r="70%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="duragGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
-    </linearGradient>
-    <linearGradient id="duragTail" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1E3A8A"/>
-    </linearGradient>
-    <linearGradient id="skinGrad" x1="20%" y1="0%" x2="80%" y2="100%">
-      <stop offset="0%" stop-color="#7B482E"/>
-      <stop offset="100%" stop-color="#58311D"/>
-    </linearGradient>
-    <linearGradient id="capGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#334155"/>
-      <stop offset="100%" stop-color="#0F172A"/>
-    </linearGradient>
-    <linearGradient id="stylusGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="45%" stop-color="#F8FAFC"/>
-      <stop offset="100%" stop-color="#0284C7"/>
-    </linearGradient>
-    <linearGradient id="sheetGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="coverGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#E2E8F0"/>
     </linearGradient>
-    <clipPath id="squircleClip">
-      <rect x="24" y="24" width="464" height="464" rx="106" ry="106"/>
-    </clipPath>
-    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.48"/>
+    <linearGradient id="spineGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="stylusGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="45%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <filter id="drop" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020617" flood-opacity="0.50"/>
+    </filter>
+    <filter id="penDrop" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="-2" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.38"/>
     </filter>
   </defs>
 
-  <!-- App Badge -->
+  <!-- App Squircle Background -->
   <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#bgGrad)"/>
-  <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#topGlow)"/>
+  <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#glow)"/>
+  <rect x="25.5" y="25.5" width="461" height="461" rx="104.5" ry="104.5" fill="none" stroke="#60A5FA" stroke-opacity="0.28" stroke-width="3"/>
 
-  <!-- Subtle Geometric Grid Backdrop -->
-  <g clip-path="url(#squircleClip)" opacity="0.08" stroke="#93C5FD" stroke-width="1.5">
-    <path d="M96 24 V488 M160 24 V488 M224 24 V488 M288 24 V488 M352 24 V488 M416 24 V488"/>
-    <path d="M24 96 H488 M24 160 H488 M24 224 H488 M24 288 H488 M24 352 H488 M24 416 H488"/>
-  </g>
+  <!-- Sleek Hardcover Notebook -->
+  <g filter="url(#drop)">
+    <!-- Back cover & stacked paper pages depth edge on right -->
+    <rect x="114" y="88" width="298" height="352" rx="24" fill="#94A3B8"/>
+    <rect x="110" y="82" width="296" height="352" rx="22" fill="#CBD5E1"/>
 
-  <g clip-path="url(#squircleClip)">
-    <!-- Minimalist Geometric Bust / Hoodie Collar (shifted subtly left for balanced composition) -->
-    <path d="M46 496 C54 396 116 352 198 352 C278 352 332 396 344 496 Z" fill="#1E293B"/>
-    <path d="M142 354 C170 384 224 384 248 354 L234 398 L156 398 Z" fill="#0F172A"/>
+    <!-- Front Hardcover -->
+    <rect x="100" y="76" width="296" height="352" rx="22" fill="url(#coverGrad)"/>
 
-    <!-- Neck & Clean Minimalist Head Silhouette (smooth refined side-3/4 contour) -->
-    <path d="M150 278 L150 364 C150 380 220 382 228 354 L232 292 Z" fill="#542F1C"/>
-    <path d="M132 196 C130 256 156 312 214 316 C246 318 266 300 272 276
-             C276 266 286 258 286 250 C286 242 278 234 276 222
-             C278 196 270 174 252 162 Z" fill="url(#skinGrad)"/>
+    <!-- Left Royal Blue Binding Spine -->
+    <path d="M122 76 H156 V428 H122 C110 428 100 418 100 406 V98 C100 86 110 76 122 76 Z" fill="url(#spineGrad)"/>
+    <!-- Subtle stitched spine groove -->
+    <line x1="156" y1="76" x2="156" y2="428" stroke="#1E3A8A" stroke-opacity="0.28" stroke-width="2"/>
+    <line x1="164" y1="84" x2="164" y2="420" stroke="#93C5FD" stroke-opacity="0.55" stroke-width="1.5"/>
 
-    <!-- Durag Trailing Cape & Knot -->
-    <path d="M122 192 C92 238 82 310 88 394 C106 396 128 374 140 340
-             C148 314 152 278 152 246 Z" fill="url(#duragTail)"/>
-    <path d="M120 218 C106 266 100 318 104 374" fill="none" stroke="#60A5FA" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+    <!-- Bookmark ribbon peeking at top -->
+    <polygon points="328,76 352,76 352,118 340,108 328,118" fill="#EF4444"/>
 
-    <!-- Durag Skull Wrap -->
-    <path d="M116 202 C110 144 146 104 204 104 C252 104 282 134 284 176
-             C262 172 238 174 214 182 C188 192 170 226 166 250
-             C150 248 130 236 116 202 Z" fill="url(#duragGrad)"/>
-    <path d="M114 192 C152 198 190 192 238 180" fill="none" stroke="#93C5FD" stroke-width="5" stroke-linecap="round" opacity="0.78"/>
-    <ellipse cx="120" cy="202" rx="11" ry="8" transform="rotate(-18 120 202)" fill="#1D4ED8" stroke="#60A5FA" stroke-width="2"/>
+    <!-- Tasteful Small Monochrome Black Cover Emblem: Minimalist Head + Durag + Cap -->
+    <g transform="translate(274, 186)">
+      <!-- Subtle circular stamp border -->
+      <circle cx="0" cy="0" r="56" fill="none" stroke="#0F172A" stroke-opacity="0.14" stroke-width="2"/>
+      <circle cx="0" cy="0" r="49" fill="#0F172A" fill-opacity="0.04"/>
 
-    <!-- Crisp Structured Cap -->
-    <path d="M118 172 C118 112 162 84 218 86 C266 88 292 120 294 166 Z" fill="url(#capGrad)"/>
-    <circle cx="210" cy="86" r="7" fill="#38BDF8"/>
-    <path d="M210 90 C216 118 216 144 212 166" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round"/>
-    <path d="M196 164 C242 152 308 154 348 176 C354 180 350 190 338 190
-             C292 182 238 178 188 180 Z" fill="#0B1120" stroke="#38BDF8" stroke-width="3.2" stroke-linejoin="round"/>
-    <path d="M120 168 C154 164 178 164 198 165" fill="none" stroke="#38BDF8" stroke-width="4" stroke-linecap="round"/>
+      <!-- Pure Black Minimalist Emblem Silhouette (face + durag + cap) -->
+      <!-- Neck & Jaw Profile -->
+      <path d="M-12 18 L-12 37 C-6 39 5 39 10 34 L12 20 Z" fill="#0F172A"/>
+      <path d="M-20 -4 C-20 12 -10 26 7 26 C18 26 24 18 26 11 C28 8 30 6 30 3 C30 0 27 -2 26 -6 L-20 -6 Z" fill="#0F172A"/>
 
-    <!-- Clean White Note Sheet Accent (Bottom-Right, clear of head) -->
-    <g filter="url(#softShadow)">
-      <path d="M226 322 L454 300 C466 299 476 308 476 320 L476 494 L212 494 L212 338 C212 329 218 323 226 322 Z" fill="url(#sheetGrad)"/>
-      <line x1="242" y1="362" x2="446" y2="344" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
-      <line x1="242" y1="398" x2="446" y2="380" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
-      <line x1="242" y1="434" x2="398" y2="420" stroke="#CBD5E1" stroke-width="3" stroke-linecap="round"/>
-      <!-- Clean ink writing stroke -->
-      <path d="M250 398 C268 378 282 410 302 388 C316 372 330 396 348 382 L364 378"
-            fill="none" stroke="#2563EB" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Durag Wrap & Flowing Tails (black with crisp negative cut lines so durag reads clearly) -->
+      <path d="M-26 -8 C-34 5 -38 22 -36 39 C-30 39 -24 33 -20 24 C-18 16 -17 6 -17 -4 Z" fill="#0F172A"/>
+      <path d="M-24 -6 C-26 -20 -15 -30 4 -30 C18 -30 27 -22 28 -11
+               C18 -12 8 -10 -1 -6 C-10 -2 -16 7 -18 14 C-22 12 -24 4 -24 -6 Z" fill="#0F172A"/>
+      <!-- Clean ivory negative line separating durag tie band & knot -->
+      <path d="M-27 -7 C-16 -4 -4 -6 14 -11" fill="none" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round"/>
+      <ellipse cx="-25" cy="-4" rx="4.5" ry="3.2" transform="rotate(-18 -25 -4)" fill="#0F172A" stroke="#F8FAFC" stroke-width="1.6"/>
+
+      <!-- Structured Cap over Durag + Forward Visor (negative gap separating cap & visor cleanly) -->
+      <path d="M-24 -15 C-23 -32 -10 -41 8 -40 C22 -39 31 -29 31 -15 Z" fill="#0F172A"/>
+      <circle cx="5" cy="-41" r="2.6" fill="#0F172A"/>
+      <!-- Clean negative rim line between crown & visor -->
+      <path d="M-24 -14 C-10 -16 6 -16 28 -14" fill="none" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round"/>
+      <!-- Crisp forward visor -->
+      <path d="M-2 -14 C14 -18 33 -17 44 -10 C46 -8 44 -5 40 -5 C26 -8 10 -10 -4 -9 Z" fill="#0F172A"/>
     </g>
 
-    <!-- Sleek Stylus Pen coming cleanly from upper-right margin to write on sheet (never overlaps face) -->
-    <g filter="url(#softShadow)" transform="translate(368,376) rotate(36)">
-      <rect x="-10" y="-142" width="20" height="114" rx="7" fill="url(#stylusGrad)"/>
-      <rect x="-10" y="-48" width="20" height="20" rx="2" fill="#0F172A"/>
-      <polygon points="-9,-26 9,-26 0,6" fill="#E2E8F0"/>
-      <polygon points="-3,-2 3,-2 0,9" fill="#2563EB"/>
-    </g>
+    <!-- Clean Notebook Label & Handwriting Accent Lines below Emblem -->
+    <rect x="210" y="268" width="128" height="7" rx="3.5" fill="#94A3B8" fill-opacity="0.55"/>
+    <rect x="226" y="286" width="96" height="5" rx="2.5" fill="#CBD5E1"/>
+    <!-- Elegant thin ink signature wave on cover -->
+    <path d="M214 334 C228 318 240 344 256 326 C268 313 280 336 296 324 L318 318"
+          fill="none" stroke="#2563EB" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="202" y1="358" x2="346" y2="358" stroke="#CBD5E1" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="202" y1="382" x2="310" y2="382" stroke="#CBD5E1" stroke-width="2.5" stroke-linecap="round"/>
   </g>
 
-  <!-- Crisp Outer Rim Highlight -->
-  <rect x="25.5" y="25.5" width="461" height="461" rx="104.5" ry="104.5"
-        fill="none" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="3"/>
+  <!-- Sleek Minimalist Stylus Pen along right edge -->
+  <g filter="url(#penDrop)" transform="translate(384, 344) rotate(26)">
+    <rect x="-11" y="-175" width="22" height="148" rx="8" fill="url(#stylusGrad)"/>
+    <rect x="-11" y="-175" width="22" height="22" rx="6" fill="#1E293B"/>
+    <rect x="-11" y="-52" width="22" height="18" fill="#0F172A"/>
+    <polygon points="-10,-28 10,-28 0,10" fill="#F8FAFC"/>
+    <polygon points="-3.2,-2 3.2,-2 0,12" fill="#2563EB"/>
+  </g>
 </svg>

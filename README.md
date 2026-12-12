@@ -48,7 +48,7 @@ Unlike heavy Electron apps or cloud-locked tablet software, JuDa Notes runs **10
 - **Per-Part Math Eraser & `\slot` Placeholders:** Erasing a single digit, limit, exponent, numerator, or denominator inside a formula replaces just that symbol with an editable `\slot` (`⬚`) placeholder (hidden automatically in PDF exports).
   - **Write directly over `\slot`** with **Math Pen (`9`)** or **Writing Pen (`1`)**, or **double-click** it to fill just that part in place.
   - **Drag protection:** Moving across a newly created `\slot` during the same eraser stroke preserves it; tapping it again cleanly removes the placeholder and any empty `_{}` / `^{}` script wrapper.
-- **Segmented Stroke Eraser:** Splits hand-drawn strokes cleanly at the exact circle intersection points (`Fino 5 pt`, `Medio 10 pt`, `Grande 18 pt`, `Extra 28 pt`, or `[` / `]`), backed by a visible dashed radius ring.
+- **Segmented Stroke Eraser:** Splits hand-drawn strokes cleanly at the exact circle intersection points (`Diminuto 1.5 pt`, `Fino 4 pt`, `Medio 10 pt`, `Grande 18 pt`, `Extra 28 pt`, or `[` / `]`), backed by a visible dashed radius ring and single-glyph targeting in fine/tiny modes.
 
 ### Highlighters, Geometry & Mixed-Grid Paper
 - **Dual Highlighters:**
@@ -170,7 +170,7 @@ judaNotes/
 │       ├── CanvasWidget.{h,cpp}    # HiDPI page cache, clipped patching, fast lasso/eraser
 │       └── MainWindow.{h,cpp}      # Compact toolbars, organizer dock, zoom bar, shortcuts
 └── tests/
-    └── test_judanotes.cpp          # 11 automated unit, ONNX OCR, AST & benchmark tests
+    └── test_judanotes.cpp          # 12 automated unit, ONNX OCR, AST & benchmark tests
 ```
 
 ---

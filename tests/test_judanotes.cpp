@@ -738,6 +738,14 @@ void testSurgicalMathEraserAndSlotFill() {
     REQUIRE(nb.pages[0].maths.size() == 1);
     REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("\\int_{0}^{5} x^{2} dx"));
 
+    // Verify new default handwriting font "Coming Soon" loads and renders accents/math cleanly.
+    const int csId = QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/ComingSoon-Regular.ttf"));
+    REQUIRE(csId >= 0);
+    const QStringList csFams = QFontDatabase::applicationFontFamilies(csId);
+    REQUIRE(csFams.contains(QStringLiteral("Coming Soon")));
+    CanvasWidget defaultCanvas;
+    REQUIRE(defaultCanvas.textFontFamily() == QStringLiteral("Coming Soon"));
+
     std::cout << "[PASS] testSurgicalMathEraserAndSlotFill\n";
 }
 

@@ -671,7 +671,7 @@ QPainterPath Beautifier::buildWordHighlightContour(const WordHighlight& wh) {
         img.setDotsPerMeterY(2835);
         return img;
     }();
-    QFont f(wh.fontFamily.isEmpty() ? QStringLiteral("Caveat") : wh.fontFamily);
+    QFont f(wh.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : wh.fontFamily);
     f.setPointSizeF(std::max(6.0, wh.fontSize));
     f.setWeight(QFont::Light);
 

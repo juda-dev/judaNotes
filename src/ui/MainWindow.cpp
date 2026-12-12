@@ -337,7 +337,8 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addSeparator();
     tbMain->addWidget(new QLabel(QStringLiteral("Letra: "), this));
     auto* cmbFont = new QComboBox(this);
-    cmbFont->setToolTip(QStringLiteral("Fuente para Pluma Escritura y cajas de texto"));
+    cmbFont->setToolTip(QStringLiteral("Fuente para escritura, texto y fórmulas"));
+    cmbFont->addItem(QStringLiteral("Coming Soon (Tu letra)"), QStringLiteral("Coming Soon"));
     cmbFont->addItem(QStringLiteral("Caveat (Fina)"), QStringLiteral("Caveat"));
     cmbFont->addItem(QStringLiteral("Annie (Imprenta)"), QStringLiteral("Annie Use Your Telescope"));
     cmbFont->addItem(QStringLiteral("Kalam Light"), QStringLiteral("Kalam"));

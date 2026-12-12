@@ -27,14 +27,14 @@ const QImage& dpi72Ref() {
 }
 
 QFont makeFontPageCoords(const QString& family, double ptSize) {
-    QFont f(family.isEmpty() ? QStringLiteral("Caveat") : family);
+    QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     f.setPointSizeF(std::max(5.5, ptSize));
     f.setWeight(QFont::Light);
     return f;
 }
 
 QFont makeFontForDevice(const QString& family, double ptSize, const QPaintDevice* dev) {
-    QFont f(family.isEmpty() ? QStringLiteral("Caveat") : family);
+    QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     const double dpiY = dev ? std::max(72.0, static_cast<double>(dev->logicalDpiY())) : 72.0;
     f.setPointSizeF(std::max(4.5, ptSize * 72.0 / dpiY));
     f.setWeight(QFont::Light);

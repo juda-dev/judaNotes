@@ -167,7 +167,7 @@ private:
     QColor m_color = QColor(18, 22, 32);
     double m_strokeWidth = 1.55;
     double m_eraserRadius = 10.0;
-    QString m_textFontFamily = QStringLiteral("Caveat");
+    QString m_textFontFamily = QStringLiteral("Coming Soon");
     double m_zoom = 1.05;
     ZoomMode m_zoomMode = ZoomMode::FitPage;
     QSize m_lastViewportSize;

@@ -46,7 +46,7 @@ const QImage& dpi72ReferenceDevice() {
 }
 
 QFont makeFontAtPageScale(const QString& family, double fontSizePt, const QPaintDevice* dev) {
-    QFont f(family.isEmpty() ? QStringLiteral("Caveat") : family);
+    QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     const double dpiY = dev ? std::max(72.0, static_cast<double>(dev->logicalDpiY())) : 72.0;
     f.setPointSizeF(std::max(6.0, fontSizePt * 72.0 / dpiY));
     f.setWeight(QFont::Light);
@@ -54,7 +54,7 @@ QFont makeFontAtPageScale(const QString& family, double fontSizePt, const QPaint
 }
 
 QFont makeFontInPageCoords(const QString& family, double fontSizePt) {
-    QFont f(family.isEmpty() ? QStringLiteral("Caveat") : family);
+    QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     f.setPointSizeF(std::max(6.0, fontSizePt));
     f.setWeight(QFont::Light);
     return f;

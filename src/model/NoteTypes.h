@@ -87,14 +87,14 @@ struct TextItem {
     QString text;
     QColor color = QColor(18, 22, 32);
     double fontSize = 14.0;  // In US Letter page points (72 DPI)
-    QString fontFamily = QStringLiteral("Caveat");
+    QString fontFamily = QStringLiteral("Coming Soon");
 };
 
 struct WordHighlight {
     uint64_t id = 0;
     QPointF pos;            // Top-left of highlighted word/slice in 72 DPI page coords
     QString text;
-    QString fontFamily = QStringLiteral("Caveat");
+    QString fontFamily = QStringLiteral("Coming Soon");
     double fontSize = 14.0;
     QColor color = QColor(253, 224, 71);
     double thickness = 9.0; // Contour outline glow thickness around letter glyphs
@@ -106,7 +106,7 @@ struct MathItem {
     QString latex;
     QColor color = QColor(18, 22, 32);
     double fontSize = 18.0; // Base font size in 72 DPI page points
-    QString fontFamily = QStringLiteral("Caveat");
+    QString fontFamily = QStringLiteral("Coming Soon");
 };
 
 struct ImageItem {

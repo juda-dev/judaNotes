@@ -400,7 +400,7 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             wh.id = nextItemId();
             wh.pos = QPointF(wObj.value(QStringLiteral("x")).toDouble(), wObj.value(QStringLiteral("y")).toDouble());
             wh.text = wObj.value(QStringLiteral("text")).toString();
-            wh.fontFamily = wObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            wh.fontFamily = wObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
             wh.fontSize = wObj.value(QStringLiteral("fontSize")).toDouble(14.0);
             wh.color = QColor(wObj.value(QStringLiteral("color")).toString(QStringLiteral("#fffde047")));
             wh.thickness = wObj.value(QStringLiteral("thickness")).toDouble(9.0);
@@ -417,7 +417,7 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             ti.text = tObj.value(QStringLiteral("text")).toString();
             ti.color = QColor(tObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
             ti.fontSize = tObj.value(QStringLiteral("fontSize")).toDouble(14.0);
-            ti.fontFamily = tObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            ti.fontFamily = tObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
             if (!ti.text.isEmpty()) {
                 pg.texts.push_back(std::move(ti));
             }
@@ -430,7 +430,7 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             mi.latex = mObj.value(QStringLiteral("latex")).toString();
             mi.color = QColor(mObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
             mi.fontSize = mObj.value(QStringLiteral("fontSize")).toDouble(18.0);
-            mi.fontFamily = mObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Caveat"));
+            mi.fontFamily = mObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
             if (!mi.latex.isEmpty()) {
                 pg.maths.push_back(std::move(mi));
             }
@@ -504,7 +504,7 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
         }
         for (const auto& t : pg.texts) {
             painter.setPen(t.color);
-            QFont tf(t.fontFamily.isEmpty() ? QStringLiteral("Caveat") : t.fontFamily);
+            QFont tf(t.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : t.fontFamily);
             tf.setPointSizeF(std::max(6.0, t.fontSize));
             tf.setWeight(QFont::Light);
             painter.setFont(tf);

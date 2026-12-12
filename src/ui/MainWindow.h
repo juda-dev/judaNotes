@@ -10,6 +10,8 @@ class QAction;
 class QActionGroup;
 class QCheckBox;
 class QComboBox;
+class QDockWidget;
+class QEvent;
 class QFileSystemModel;
 class QLabel;
 class QLineEdit;
@@ -18,6 +20,7 @@ class QPushButton;
 class QScrollArea;
 class QSpinBox;
 class QTabWidget;
+class QToolButton;
 class QTreeView;
 
 namespace judanotes {
@@ -32,6 +35,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void onNewSubject();
@@ -75,6 +79,8 @@ private:
 
     CanvasWidget* m_canvas = nullptr;
     QScrollArea* m_scrollArea = nullptr;
+    QDockWidget* m_dock = nullptr;
+    QAction* m_actToggleSidebar = nullptr;
 
     QTabWidget* m_sidebarTabs = nullptr;
     QFileSystemModel* m_fsModel = nullptr;
@@ -94,6 +100,8 @@ private:
     QSpinBox* m_spinPage = nullptr;
     QLabel* m_lblPageTotal = nullptr;
     QComboBox* m_cmbZoom = nullptr;
+    QToolButton* m_btnFitPage = nullptr;
+    QToolButton* m_btnFitWidth = nullptr;
 
     QTimer m_autosaveTimer;
     QTimer m_thumbRefreshTimer;

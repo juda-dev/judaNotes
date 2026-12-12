@@ -50,10 +50,16 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindo
 
     initRecognizer();
     setupUi();
-    setupMenuAndToolbars();
     setupSidebar();
+    setupMenuAndToolbars();
 
     loadOrCreateInitialNotebook(initialFile);
+
+    QTimer::singleShot(40, this, [this]() {
+        if (m_scrollArea && m_canvas) {
+            m_canvas->applyFitToViewport(m_scrollArea->viewport()->size());
+        }
+    });
 
     m_autosaveTimer.setInterval(30000);
     connect(&m_autosaveTimer, &QTimer::timeout, this, [this]() {
@@ -92,6 +98,7 @@ void MainWindow::setupUi() {
     m_scrollArea->setWidgetResizable(false);
     m_scrollArea->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
     m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background: #2c3038; border: none; }"));
+    m_scrollArea->viewport()->installEventFilter(this);
 
     m_canvas = new CanvasWidget(m_scrollArea);
     m_canvas->setRecognizer(&m_recognizer);
@@ -112,7 +119,19 @@ void MainWindow::setupUi() {
     });
     connect(m_canvas, &CanvasWidget::zoomChanged, this, [this](double z) {
         m_updatingUi = true;
-        m_cmbZoom->setCurrentText(QStringLiteral("%1%").arg(qRound(z * 100.0)));
+        if (m_cmbZoom) {
+            m_cmbZoom->setCurrentText(QStringLiteral("%1%").arg(qRound(z * 100.0)));
+        }
+        m_updatingUi = false;
+    });
+    connect(m_canvas, &CanvasWidget::zoomModeChanged, this, [this](CanvasWidget::ZoomMode mode) {
+        m_updatingUi = true;
+        if (m_btnFitPage) {
+            m_btnFitPage->setChecked(mode == CanvasWidget::ZoomMode::FitPage);
+        }
+        if (m_btnFitWidth) {
+            m_btnFitWidth->setChecked(mode == CanvasWidget::ZoomMode::FitWidth);
+        }
         m_updatingUi = false;
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
@@ -120,9 +139,73 @@ void MainWindow::setupUi() {
         statusBar()->showMessage(msg, 4500);
     });
 
+    // Bottom-right Zoom & Fit Cluster (ergonomic placement, keeps top bar compact).
+    auto* zoomWidget = new QWidget(this);
+    auto* zoomLay = new QHBoxLayout(zoomWidget);
+    zoomLay->setContentsMargins(0, 1, 4, 1);
+    zoomLay->setSpacing(4);
+
+    m_btnFitPage = new QToolButton(zoomWidget);
+    m_btnFitPage->setText(QStringLiteral("Encajar hoja"));
+    m_btnFitPage->setCheckable(true);
+    m_btnFitPage->setChecked(true);
+    m_btnFitPage->setToolTip(QStringLiteral("Ajusta la hoja al tamaño máximo sin barras de scroll"));
+    connect(m_btnFitPage, &QToolButton::clicked, this, [this]() {
+        m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, m_scrollArea->viewport()->size());
+    });
+
+    m_btnFitWidth = new QToolButton(zoomWidget);
+    m_btnFitWidth->setText(QStringLiteral("Ancho"));
+    m_btnFitWidth->setCheckable(true);
+    m_btnFitWidth->setToolTip(QStringLiteral("Ajusta al ancho máximo disponible sin scroll horizontal"));
+    connect(m_btnFitWidth, &QToolButton::clicked, this, [this]() {
+        m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
+    });
+
+    auto* btnZoomOut = new QToolButton(zoomWidget);
+    btnZoomOut->setText(QStringLiteral("−"));
+    btnZoomOut->setToolTip(QStringLiteral("Alejar (Ctrl+Rueda abajo)"));
+    connect(btnZoomOut, &QToolButton::clicked, this, [this]() {
+        m_canvas->setZoom(m_canvas->zoom() / 1.15);
+    });
+
+    m_cmbZoom = new QComboBox(zoomWidget);
+    m_cmbZoom->setEditable(true);
+    m_cmbZoom->setFixedWidth(68);
+    for (int pct : {75, 100, 125, 150, 200, 250}) {
+        m_cmbZoom->addItem(QStringLiteral("%1%").arg(pct), pct / 100.0);
+    }
+    m_cmbZoom->setCurrentText(QStringLiteral("105%"));
+    connect(m_cmbZoom, &QComboBox::currentTextChanged, this, [this](const QString& txt) {
+        if (m_updatingUi) {
+            return;
+        }
+        const QString clean = txt.section('%', 0, 0).trimmed();
+        bool ok = false;
+        const double val = clean.toDouble(&ok);
+        if (ok && val >= 35.0 && val <= 400.0) {
+            m_canvas->setZoom(val / 100.0);
+        }
+    });
+
+    auto* btnZoomIn = new QToolButton(zoomWidget);
+    btnZoomIn->setText(QStringLiteral("+"));
+    btnZoomIn->setToolTip(QStringLiteral("Acercar (Ctrl+Rueda arriba)"));
+    connect(btnZoomIn, &QToolButton::clicked, this, [this]() {
+        m_canvas->setZoom(m_canvas->zoom() * 1.15);
+    });
+
+    zoomLay->addWidget(m_btnFitPage);
+    zoomLay->addWidget(m_btnFitWidth);
+    zoomLay->addSpacing(4);
+    zoomLay->addWidget(btnZoomOut);
+    zoomLay->addWidget(m_cmbZoom);
+    zoomLay->addWidget(btnZoomIn);
+    statusBar()->addPermanentWidget(zoomWidget);
+
     const QString htrState = m_recognizer.isReady()
-        ? QStringLiteral("JuDa Notes listo: Pluma Escritura (1) pasa a fuente delgada; Pluma Libre (2) dibuja libremente.")
-        : QStringLiteral("Aviso: modelo HTR no encontrado; Pluma Libre y herramientas de dibujo activas.");
+        ? QStringLiteral("Listo · Escritura (1) pasa a fuente · Libre (2) dibuja · Encajar hoja adapta sin scroll.")
+        : QStringLiteral("Aviso: modelo HTR no encontrado; Pluma Libre y dibujo activos.");
     statusBar()->showMessage(htrState);
 }
 
@@ -132,7 +215,7 @@ void MainWindow::setupMenuAndToolbars() {
     auto* actOpenNb = fileMenu->addAction(QStringLiteral("Abrir cuaderno (.jdnote)..."), QKeySequence::Open, this, &MainWindow::onOpenNotebookDialog);
     fileMenu->addAction(QStringLiteral("Nueva materia (carpeta)..."), this, &MainWindow::onNewSubject);
     auto* actSave = fileMenu->addAction(QStringLiteral("Guardar"), QKeySequence::Save, this, &MainWindow::onSaveNotebook);
-    fileMenu->addAction(QStringLiteral("Guardar como (.jdnote)..."), QKeySequence::SaveAs, this, &MainWindow::onSaveNotebookAs);
+    auto* actSaveAs = fileMenu->addAction(QStringLiteral("Guardar como (.jdnote)..."), QKeySequence::SaveAs, this, &MainWindow::onSaveNotebookAs);
     fileMenu->addSeparator();
     auto* actInsertImg = fileMenu->addAction(QStringLiteral("Insertar imagen..."), this, &MainWindow::onInsertImageFromFile);
     auto* actImportPdf = fileMenu->addAction(QStringLiteral("Insertar páginas de PDF..."), this, &MainWindow::onInsertPdfPages);
@@ -155,80 +238,106 @@ void MainWindow::setupMenuAndToolbars() {
     editMenu->addAction(QStringLiteral("Pegar (selección o imagen)"), QKeySequence::Paste, m_canvas, &CanvasWidget::pasteClipboard);
     editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
 
-    // Toolbar 1: File, Undo, Font, Images & PDF, Pages, Zoom.
+    auto* viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
+    if (m_actToggleSidebar) {
+        viewMenu->addAction(m_actToggleSidebar);
+    }
+    viewMenu->addAction(QStringLiteral("Encajar hoja (sin scroll)"), this, [this]() {
+        m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, m_scrollArea->viewport()->size());
+    });
+    viewMenu->addAction(QStringLiteral("Ajustar al ancho"), this, [this]() {
+        m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
+    });
+
+    const QString compactBarCss = QStringLiteral(
+        "QToolBar { spacing: 3px; padding: 2px 6px; border: none; }"
+        "QToolButton { padding: 3px 6px; border-radius: 4px; }"
+        "QToolButton:checked { background: rgba(59, 130, 246, 0.25); border: 1px solid #3b82f6; }");
+
+    // Toolbar 1 (Compact): File dropdown, Save, Insert Image/PDF, Undo/Redo, Font, Pages, Panel.
     auto* tbMain = addToolBar(QStringLiteral("Principal"));
     tbMain->setMovable(false);
-    tbMain->addAction(actOpenNb);
-    tbMain->addAction(actNewNb);
-    tbMain->addAction(actSave);
-    tbMain->addSeparator();
-    tbMain->addAction(actInsertImg);
-    tbMain->addAction(actImportPdf);
-    tbMain->addAction(actExportPdf);
-    tbMain->addSeparator();
-    tbMain->addAction(actUndo);
-    tbMain->addAction(actRedo);
-    tbMain->addSeparator();
+    tbMain->setStyleSheet(compactBarCss);
 
-    tbMain->addWidget(new QLabel(QStringLiteral(" Fuente: "), this));
+    auto* btnFileMenu = new QToolButton(this);
+    btnFileMenu->setText(QStringLiteral("Archivo"));
+    btnFileMenu->setPopupMode(QToolButton::InstantPopup);
+    auto* mFilePop = new QMenu(btnFileMenu);
+    mFilePop->addAction(actNewNb);
+    mFilePop->addAction(actOpenNb);
+    mFilePop->addAction(actSave);
+    mFilePop->addAction(actSaveAs);
+    mFilePop->addSeparator();
+    mFilePop->addAction(actExportPdf);
+    btnFileMenu->setMenu(mFilePop);
+    tbMain->addWidget(btnFileMenu);
+
+    auto* actQuickSave = tbMain->addAction(QStringLiteral("Guardar"), this, &MainWindow::onSaveNotebook);
+    actQuickSave->setToolTip(QStringLiteral("Guardar cuaderno (.jdnote) (Ctrl+S)"));
+
+    tbMain->addSeparator();
+    auto* actQuickImg = tbMain->addAction(QStringLiteral("+ Imagen"), this, &MainWindow::onInsertImageFromFile);
+    actQuickImg->setToolTip(QStringLiteral("Insertar imagen en la hoja (o pega con Ctrl+V)"));
+    auto* actQuickPdf = tbMain->addAction(QStringLiteral("+ PDF"), this, &MainWindow::onInsertPdfPages);
+    actQuickPdf->setToolTip(QStringLiteral("Insertar páginas elegidas desde un archivo PDF"));
+    auto* actQuickExport = tbMain->addAction(QStringLiteral("PDF ↗"), this, &MainWindow::onExportPdf);
+    actQuickExport->setToolTip(QStringLiteral("Exportar cuaderno completo a PDF"));
+    Q_UNUSED(actInsertImg);
+    Q_UNUSED(actImportPdf);
+
+    tbMain->addSeparator();
+    auto* actTbUndo = tbMain->addAction(QStringLiteral("↶"), m_canvas->undoStack(), &QUndoStack::undo);
+    actTbUndo->setToolTip(QStringLiteral("Deshacer (Ctrl+Z)"));
+    auto* actTbRedo = tbMain->addAction(QStringLiteral("↷"), m_canvas->undoStack(), &QUndoStack::redo);
+    actTbRedo->setToolTip(QStringLiteral("Rehacer (Ctrl+Y)"));
+
+    tbMain->addSeparator();
+    tbMain->addWidget(new QLabel(QStringLiteral("Letra: "), this));
     auto* cmbFont = new QComboBox(this);
-    cmbFont->setToolTip(QStringLiteral("Tipo de letra para Pluma Escritura y cajas de texto"));
-    cmbFont->addItem(QStringLiteral("Caveat (Manuscrita fina)"), QStringLiteral("Caveat"));
-    cmbFont->addItem(QStringLiteral("Annie (Imprenta delgada)"), QStringLiteral("Annie Use Your Telescope"));
-    cmbFont->addItem(QStringLiteral("Kalam Light (Natural)"), QStringLiteral("Kalam"));
-    cmbFont->addItem(QStringLiteral("Shadows (Limpieza)"), QStringLiteral("Shadows Into Light Two"));
-    cmbFont->addItem(QStringLiteral("DejaVu Sans (Estándar)"), QStringLiteral("DejaVu Sans"));
+    cmbFont->setToolTip(QStringLiteral("Fuente para Pluma Escritura y cajas de texto"));
+    cmbFont->addItem(QStringLiteral("Caveat (Fina)"), QStringLiteral("Caveat"));
+    cmbFont->addItem(QStringLiteral("Annie (Imprenta)"), QStringLiteral("Annie Use Your Telescope"));
+    cmbFont->addItem(QStringLiteral("Kalam Light"), QStringLiteral("Kalam"));
+    cmbFont->addItem(QStringLiteral("Shadows Light"), QStringLiteral("Shadows Into Light Two"));
+    cmbFont->addItem(QStringLiteral("DejaVu Sans"), QStringLiteral("DejaVu Sans"));
     connect(cmbFont, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbFont](int idx) {
         m_canvas->setTextFontFamily(cmbFont->itemData(idx).toString());
     });
     tbMain->addWidget(cmbFont);
 
     tbMain->addSeparator();
-    tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
-    tbMain->addAction(QStringLiteral("- Hoja"), this, &MainWindow::onDeletePage);
+    auto* actAddPg = tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
+    actAddPg->setToolTip(QStringLiteral("Añadir nueva hoja al final del cuaderno"));
+    auto* actDelPg = tbMain->addAction(QStringLiteral("− Hoja"), this, &MainWindow::onDeletePage);
+    actDelPg->setToolTip(QStringLiteral("Eliminar hoja actual"));
 
-    tbMain->addWidget(new QLabel(QStringLiteral(" Pág: "), this));
     m_spinPage = new QSpinBox(this);
     m_spinPage->setMinimum(1);
     m_spinPage->setMaximum(1);
+    m_spinPage->setFixedWidth(48);
     connect(m_spinPage, qOverload<int>(&QSpinBox::valueChanged), this, &MainWindow::onPageJumpSpinChanged);
     tbMain->addWidget(m_spinPage);
     m_lblPageTotal = new QLabel(QStringLiteral(" / 1 "), this);
     tbMain->addWidget(m_lblPageTotal);
 
-    tbMain->addSeparator();
-    tbMain->addAction(QStringLiteral("−"), this, [this]() { m_canvas->setZoom(m_canvas->zoom() / 1.15); });
-    m_cmbZoom = new QComboBox(this);
-    m_cmbZoom->setEditable(true);
-    m_cmbZoom->setMinimumWidth(72);
-    for (int pct : {75, 100, 135, 165, 200, 250}) {
-        m_cmbZoom->addItem(QStringLiteral("%1%").arg(pct), pct / 100.0);
+    if (m_actToggleSidebar) {
+        tbMain->addSeparator();
+        m_actToggleSidebar->setText(QStringLiteral("Panel"));
+        m_actToggleSidebar->setToolTip(QStringLiteral("Mostrar u ocultar panel organizador (F9)"));
+        tbMain->addAction(m_actToggleSidebar);
     }
-    m_cmbZoom->setCurrentText(QStringLiteral("135%"));
-    connect(m_cmbZoom, &QComboBox::currentTextChanged, this, [this](const QString& txt) {
-        if (m_updatingUi) {
-            return;
-        }
-        const QString clean = txt.section('%', 0, 0).trimmed();
-        bool ok = false;
-        const double val = clean.toDouble(&ok);
-        if (ok && val >= 40.0 && val <= 400.0) {
-            m_canvas->setZoom(val / 100.0);
-        }
-    });
-    tbMain->addWidget(m_cmbZoom);
-    tbMain->addAction(QStringLiteral("+"), this, [this]() { m_canvas->setZoom(m_canvas->zoom() * 1.15); });
 
     addToolBarBreak();
 
-    // Toolbar 2: Dual Pens, Dual Highlighters, Shapes, Patches, Planes, Colors.
+    // Toolbar 2 (Compact): Writing & Editing tools, Eraser Size, Shapes menu, Planes menu, Inline Colors (ZERO overflow arrows!).
     auto* tbTools = addToolBar(QStringLiteral("Herramientas"));
     tbTools->setMovable(false);
+    tbTools->setStyleSheet(compactBarCss);
     m_toolGroup = new QActionGroup(this);
     m_toolGroup->setExclusive(true);
 
-    auto addToolBtn = [&](const QString& label, ToolKind kind, const QString& tip, const QString& shortcut = QString()) -> QAction* {
-        QAction* act = tbTools->addAction(label);
+    auto registerToolAction = [&](const QString& label, ToolKind kind, const QString& tip, const QString& shortcut = QString(), bool addToBar = true) -> QAction* {
+        QAction* act = new QAction(label, this);
         act->setCheckable(true);
         act->setToolTip(tip);
         if (!shortcut.isEmpty()) {
@@ -237,54 +346,117 @@ void MainWindow::setupMenuAndToolbars() {
         m_toolGroup->addAction(act);
         m_toolActions.insert(static_cast<int>(kind), act);
         connect(act, &QAction::triggered, this, [this, kind]() { m_canvas->setTool(kind); });
+        if (addToBar) {
+            tbTools->addAction(act);
+        }
         return act;
     };
 
-    auto* actWritingPen = addToolBtn(QStringLiteral("✍ Pluma Escritura"), ToolKind::WritingPen,
-                                     QStringLiteral("Escribe con tu tableta y se pasa automáticamente a texto alineado (1)"), QStringLiteral("1"));
+    auto* actWritingPen = registerToolAction(QStringLiteral("✍ Escritura"), ToolKind::WritingPen,
+                                             QStringLiteral("Pluma Escritura (1): pasa lo escrito a texto alineado"), QStringLiteral("1"));
     actWritingPen->setChecked(true);
-    addToolBtn(QStringLiteral("✒ Pluma Libre"), ToolKind::FreePen,
-               QStringLiteral("Pluma libre para dibujar, fórmulas o esquemas sin convertir a texto (2)"), QStringLiteral("2"));
-    addToolBtn(QStringLiteral("🏷 Resaltar Palabra"), ToolKind::WordHighlighter,
-               QStringLiteral("Clic o desliza sobre un título o palabra para resaltarla recto (3)"), QStringLiteral("3"));
-    addToolBtn(QStringLiteral("🖍 Resaltar Libre"), ToolKind::Highlighter,
-               QStringLiteral("Resaltador libre debajo del texto (4)"), QStringLiteral("4"));
-    addToolBtn(QStringLiteral("⌫ Borrar"), ToolKind::Eraser,
-               QStringLiteral("Borrador por trazo (5). Alt+clic borra imágenes o cuadrículas pegadas"), QStringLiteral("5"));
-    addToolBtn(QStringLiteral("⬚ Seleccionar"), ToolKind::Lasso,
-               QStringLiteral("Seleccionar trazos, textos o imágenes para mover, escalar o cambiar color (6)"), QStringLiteral("6"));
-    addToolBtn(QStringLiteral("✋ Mover"), ToolKind::Hand, QStringLiteral("Mover hoja (7)"), QStringLiteral("7"));
-    addToolBtn(QStringLiteral("T Texto"), ToolKind::Text, QStringLiteral("Escribir o editar texto con teclado (8)"), QStringLiteral("8"));
+    registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
+                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir a texto"), QStringLiteral("2"));
+    registerToolAction(QStringLiteral("🖍 Palabra"), ToolKind::WordHighlighter,
+                       QStringLiteral("Resaltar Palabra (3): resalta contorno de palabra o título"), QStringLiteral("3"));
+    registerToolAction(QStringLiteral("🖍 Libre"), ToolKind::Highlighter,
+                       QStringLiteral("Resaltador Libre (4): marca libre debajo del texto"), QStringLiteral("4"));
+
+    // Eraser button + stable size selector menu (`InstantPopup` / `MenuButtonPopup`).
+    auto* actEraser = registerToolAction(QStringLiteral("⌫ Borrar"), ToolKind::Eraser,
+                                         QStringLiteral("Borrador por letra/segmento (5). Usa [ y ] para tamaño."), QStringLiteral("5"), false);
+    auto* btnEraser = new QToolButton(this);
+    btnEraser->setDefaultAction(actEraser);
+    btnEraser->setPopupMode(QToolButton::MenuButtonPopup);
+    auto* mEraserMenu = new QMenu(btnEraser);
+    auto* eraserSizeGroup = new QActionGroup(mEraserMenu);
+    eraserSizeGroup->setExclusive(true);
+    const QList<QPair<QString, double>> eraserSizes = {
+        {QStringLiteral("Fino (5 pt · 1 letra)"), 5.0},
+        {QStringLiteral("Medio (10 pt)"), 10.0},
+        {QStringLiteral("Grande (18 pt)"), 18.0},
+        {QStringLiteral("Extra (28 pt)"), 28.0},
+    };
+    for (int idx = 0; idx < eraserSizes.size(); ++idx) {
+        const auto& es = eraserSizes[idx];
+        auto* aSize = mEraserMenu->addAction(es.first);
+        aSize->setCheckable(true);
+        if (idx == 1) {
+            aSize->setChecked(true);
+        }
+        eraserSizeGroup->addAction(aSize);
+        connect(aSize, &QAction::triggered, this, [this, r = es.second, actEraser]() {
+            m_canvas->setEraserRadius(r);
+            actEraser->trigger();
+            statusBar()->showMessage(QStringLiteral("Borrador ajustado a %1 pt.").arg(qRound(r)), 2500);
+        });
+    }
+    btnEraser->setMenu(mEraserMenu);
+    tbTools->addWidget(btnEraser);
+
+    registerToolAction(QStringLiteral("⬚ Lazo"), ToolKind::Lasso,
+                       QStringLiteral("Seleccionar, mover, escalar o cambiar color (6)"), QStringLiteral("6"));
+    registerToolAction(QStringLiteral("✋ Mover"), ToolKind::Hand,
+                       QStringLiteral("Mover hoja (7)"), QStringLiteral("7"));
+    registerToolAction(QStringLiteral("T Texto"), ToolKind::Text,
+                       QStringLiteral("Escribir o editar texto por teclado (8)"), QStringLiteral("8"));
 
     tbTools->addSeparator();
-    addToolBtn(QStringLiteral("╱ Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = ángulos de 15°)"));
-    addToolBtn(QStringLiteral("➔ Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"));
-    addToolBtn(QStringLiteral("↔ Flecha 2"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"));
-    addToolBtn(QStringLiteral("▭ Rect"), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"));
-    addToolBtn(QStringLiteral("◯ Elipse"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo perfecto)"));
-    addToolBtn(QStringLiteral("▦ Isométrico"), ToolKind::IsoPatch, QStringLiteral("Coloca un pedacito de cuadrícula isométrica en hoja blanca"));
-    addToolBtn(QStringLiteral("⊞ Cuadriculado"), ToolKind::GridPatch, QStringLiteral("Coloca un pedacito de cuadrícula 2D en hoja blanca"));
 
-    tbTools->addSeparator();
-    tbTools->addAction(QStringLiteral("✚ Plano 2D"), this, [this]() {
+    // Shapes compact dropdown (clicking selects active shape; arrow menu never flickers/closes unexpectedly).
+    auto* btnShapes = new QToolButton(this);
+    btnShapes->setPopupMode(QToolButton::MenuButtonPopup);
+    btnShapes->setToolTip(QStringLiteral("Figuras geométricas (Línea, Flechas, Rectángulo, Elipse)"));
+    auto* mShapes = new QMenu(btnShapes);
+    auto* actLine = registerToolAction(QStringLiteral("╱ Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = 15°)"), {}, false);
+    auto* actArrow = registerToolAction(QStringLiteral("➔ Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"), {}, false);
+    auto* actDArrow = registerToolAction(QStringLiteral("↔ Flecha doble"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"), {}, false);
+    auto* actRect = registerToolAction(QStringLiteral("▭ Rectángulo"), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"), {}, false);
+    auto* actEllipse = registerToolAction(QStringLiteral("◯ Elipse / Círculo"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo)"), {}, false);
+    mShapes->addAction(actLine);
+    mShapes->addAction(actArrow);
+    mShapes->addAction(actDArrow);
+    mShapes->addAction(actRect);
+    mShapes->addAction(actEllipse);
+    btnShapes->setDefaultAction(actLine);
+    btnShapes->setText(QStringLiteral("▭ Figuras"));
+    connect(mShapes, &QMenu::triggered, this, [btnShapes](QAction* chosen) {
+        btnShapes->setDefaultAction(chosen);
+    });
+    btnShapes->setMenu(mShapes);
+    tbTools->addWidget(btnShapes);
+
+    // Planes & Grid Patches dropdown.
+    auto* btnPlanes = new QToolButton(this);
+    btnPlanes->setText(QStringLiteral("❖ Planos"));
+    btnPlanes->setPopupMode(QToolButton::InstantPopup);
+    btnPlanes->setToolTip(QStringLiteral("Planos cartesianos 2D/3D, pedacitos de cuadrícula e imán"));
+    auto* mPlanes = new QMenu(btnPlanes);
+    mPlanes->addAction(QStringLiteral("✚ Insertar Plano 2D (±X, ±Y)"), this, [this]() {
         m_canvas->insertCartesian2D();
         syncToolButton(ToolKind::Lasso);
         m_canvas->setTool(ToolKind::Lasso);
     });
-    tbTools->addAction(QStringLiteral("❖ Plano 3D"), this, [this]() {
+    mPlanes->addAction(QStringLiteral("❖ Insertar Plano 3D (X, Y, Z)"), this, [this]() {
         m_canvas->insertCartesian3D();
         syncToolButton(ToolKind::Lasso);
         m_canvas->setTool(ToolKind::Lasso);
     });
-
-    auto* chkSnap = new QCheckBox(QStringLiteral("Imán"), this);
-    chkSnap->setToolTip(QStringLiteral("Ajusta figuras y líneas a cuadrícula de 18 pt"));
-    connect(chkSnap, &QCheckBox::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
-    tbTools->addWidget(chkSnap);
+    mPlanes->addSeparator();
+    mPlanes->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
+                                        QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
+    mPlanes->addAction(registerToolAction(QStringLiteral("⊞ Pedazo Cuadriculado"), ToolKind::GridPatch,
+                                        QStringLiteral("Coloca un pedacito cuadriculado sobre hoja blanca"), {}, false));
+    mPlanes->addSeparator();
+    auto* actSnap = mPlanes->addAction(QStringLiteral("Imán a cuadrícula (18 pt)"));
+    actSnap->setCheckable(true);
+    connect(actSnap, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
+    btnPlanes->setMenu(mPlanes);
+    tbTools->addWidget(btnPlanes);
 
     tbTools->addSeparator();
     m_lblActiveColor = new QLabel(this);
-    m_lblActiveColor->setFixedSize(22, 22);
+    m_lblActiveColor->setFixedSize(20, 20);
     m_lblActiveColor->setToolTip(QStringLiteral("Color activo"));
     tbTools->addWidget(m_lblActiveColor);
 
@@ -296,31 +468,30 @@ void MainWindow::setupMenuAndToolbars() {
         {QStringLiteral("Verde"), QColor(22, 163, 74)},
         {QStringLiteral("Morado"), QColor(126, 34, 206)},
         {QStringLiteral("Naranja"), QColor(234, 88, 12)},
-        {QStringLiteral("Café"), QColor(120, 53, 15)},
-        {QStringLiteral("Gris"), QColor(100, 116, 139)},
         {QStringLiteral("Amarillo resaltador"), QColor(253, 224, 71)},
     };
     for (const auto& entry : palette) {
         auto* btnColor = new QToolButton(this);
         btnColor->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
         btnColor->setFixedSize(18, 18);
-        btnColor->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid #475569; border-radius: 9px; margin: 1px; }")
+        btnColor->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid #475569; border-radius: 9px; margin: 0px 1px; }")
                                     .arg(entry.second.name()));
         connect(btnColor, &QToolButton::clicked, this, [this, c = entry.second]() { applySelectedColor(c); });
         tbTools->addWidget(btnColor);
     }
-    auto* btnCustomColor = tbTools->addAction(QStringLiteral("+Color"), this, [this]() {
-        const QColor c = QColorDialog::getColor(m_canvas->color(), this, QStringLiteral("Elegir cualquier color"));
+    auto* btnCustomColor = tbTools->addAction(QStringLiteral("+"), this, [this]() {
+        const QColor c = QColorDialog::getColor(m_canvas->color(), this, QStringLiteral("Elegir color personalizado"));
         if (c.isValid()) {
             applySelectedColor(c);
         }
     });
-    btnCustomColor->setToolTip(QStringLiteral("Elegir cualquier color personalizado"));
+    btnCustomColor->setToolTip(QStringLiteral("Más colores..."));
 
     applySelectedColor(QColor(18, 22, 32));
 
     tbTools->addSeparator();
     auto* cmbWidth = new QComboBox(this);
+    cmbWidth->setToolTip(QStringLiteral("Grosor de pluma y figuras"));
     cmbWidth->addItem(QStringLiteral("Fino"), 1.2);
     cmbWidth->addItem(QStringLiteral("Medio"), 1.55);
     cmbWidth->addItem(QStringLiteral("Grueso"), 2.4);
@@ -348,11 +519,11 @@ void MainWindow::syncToolButton(ToolKind kind) {
 }
 
 void MainWindow::setupSidebar() {
-    auto* dock = new QDockWidget(QStringLiteral("Organizador"), this);
-    dock->setMinimumWidth(245);
-    dock->setMaximumWidth(340);
+    m_dock = new QDockWidget(QStringLiteral("Organizador"), this);
+    m_dock->setMinimumWidth(240);
+    m_dock->setMaximumWidth(330);
 
-    m_sidebarTabs = new QTabWidget(dock);
+    m_sidebarTabs = new QTabWidget(m_dock);
 
     // Tab 1: Notebooks per Subject.
     auto* tabNotebooks = new QWidget(m_sidebarTabs);
@@ -497,14 +668,19 @@ void MainWindow::setupSidebar() {
     sLayout->addWidget(m_searchResults, 1);
     m_sidebarTabs->addTab(tabSearch, QStringLiteral("Marcas"));
 
-    dock->setWidget(m_sidebarTabs);
-    addDockWidget(Qt::LeftDockWidgetArea, dock);
+    m_dock->setWidget(m_sidebarTabs);
+    addDockWidget(Qt::LeftDockWidgetArea, m_dock);
 
-    auto* viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
-    auto* actToggleSidebar = dock->toggleViewAction();
-    actToggleSidebar->setText(QStringLiteral("Mostrar panel organizador"));
-    actToggleSidebar->setShortcut(QKeySequence(QStringLiteral("F9")));
-    viewMenu->addAction(actToggleSidebar);
+    m_actToggleSidebar = m_dock->toggleViewAction();
+    m_actToggleSidebar->setText(QStringLiteral("Panel"));
+    m_actToggleSidebar->setShortcut(QKeySequence(QStringLiteral("F9")));
+    connect(m_dock, &QDockWidget::visibilityChanged, this, [this](bool) {
+        QTimer::singleShot(10, this, [this]() {
+            if (m_scrollArea && m_canvas && m_canvas->zoomMode() != CanvasWidget::ZoomMode::Manual) {
+                m_canvas->applyFitToViewport(m_scrollArea->viewport()->size());
+            }
+        });
+    });
 }
 
 void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
@@ -905,6 +1081,19 @@ void MainWindow::syncPageInspector() {
 
 void MainWindow::updateWindowTitle() {
     setWindowTitle(QStringLiteral("%1%2 — JuDa Notes").arg(m_notebook.title, m_dirty ? QStringLiteral(" *") : QString()));
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (m_scrollArea && watched == m_scrollArea->viewport() && event->type() == QEvent::Resize) {
+        if (m_canvas && m_canvas->zoomMode() != CanvasWidget::ZoomMode::Manual) {
+            QTimer::singleShot(0, this, [this]() {
+                if (m_scrollArea && m_canvas) {
+                    m_canvas->applyFitToViewport(m_scrollArea->viewport()->size());
+                }
+            });
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

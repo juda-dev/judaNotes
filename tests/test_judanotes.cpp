@@ -322,6 +322,116 @@ static void testCanvasIntegrationDualPenImageAndRecolor() {
     std::cout << "[PASS] testCanvasIntegrationDualPenImageAndRecolor\n";
 }
 
+static void testSurgicalEraserWordJoinAndAutoFit() {
+    HandwritingRecognizer rec;
+    initTestRecognizer(rec);
+    QFontDatabase::addApplicationFont(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/fonts/Caveat.ttf"));
+
+    Notebook nb;
+    nb.title = QStringLiteral("Edicion");
+    Page pg;
+
+    TextItem word;
+    word.id = nextItemId();
+    word.pos = QPointF(100, 100);
+    word.text = QStringLiteral("HOLA");
+    word.fontFamily = QStringLiteral("Caveat");
+    word.fontSize = 22.0;
+    pg.texts.push_back(word);
+
+    Stroke line;
+    line.id = nextItemId();
+    line.color = Qt::black;
+    line.baseWidth = 1.6;
+    line.points = {{50, 260, 0.5f}, {100, 260, 0.5f}, {150, 260, 0.5f}, {200, 260, 0.5f}};
+    pg.strokes.push_back(line);
+    nb.pages.push_back(pg);
+
+    CanvasWidget canvas;
+    canvas.setRecognizer(&rec);
+    canvas.setTextFontFamily(QStringLiteral("Caveat"));
+    canvas.setNotebook(&nb);
+
+    // 1) Freehand stroke segment splitting when erasing its middle.
+    canvas.setEraserRadius(8.0);
+    canvas.eraseAtPoint(0, QPointF(125, 260));
+    REQUIRE(nb.pages[0].strokes.size() == 2);
+
+    // 2) Per-letter erasing on TextItem ("HOLA" -> erase only 'A' at right edge -> "HOL").
+    QImage dpi72(1, 1, QImage::Format_RGB32);
+    dpi72.setDotsPerMeterX(2835);
+    dpi72.setDotsPerMeterY(2835);
+    QFont f(QStringLiteral("Caveat"));
+    f.setPointSizeF(22.0);
+    f.setWeight(QFont::Light);
+    QFontMetricsF fm(f, &dpi72);
+    const double aCenterX = 100.0 + fm.horizontalAdvance(QStringLiteral("HOL")) + fm.horizontalAdvance(QStringLiteral("A")) * 0.5;
+    const double midY = 100.0 + fm.ascent() - fm.xHeight() * 0.5;
+
+    canvas.setEraserRadius(4.0);
+    canvas.eraseAtPoint(0, QPointF(aCenterX, midY));
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("HOL"));
+
+    // Undo restores "HOLA".
+    canvas.undoStack()->undo();
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("HOLA"));
+
+    // Middle-letter erase ('O') splits into "H" and "LA" leaving space in place!
+    const double oCenterX = 100.0 + fm.horizontalAdvance(QStringLiteral("H")) + fm.horizontalAdvance(QStringLiteral("O")) * 0.5;
+    canvas.eraseAtPoint(0, QPointF(oCenterX, midY));
+    REQUIRE(nb.pages[0].texts.size() == 2);
+    REQUIRE(nb.pages[0].texts[0].text == QStringLiteral("H"));
+    REQUIRE(nb.pages[0].texts[1].text == QStringLiteral("LA"));
+
+    // 3) Rewriting incomplete suffix closely attaches WITHOUT space ("HOL" + "A" -> "HOLA").
+    nb.pages[0].texts.clear();
+    nb.pages[0].strokes.clear();
+    TextItem hol;
+    hol.id = nextItemId();
+    hol.pos = QPointF(100, 100);
+    hol.text = QStringLiteral("HOL");
+    hol.fontFamily = QStringLiteral("Caveat");
+    hol.fontSize = 24.0;
+    nb.pages[0].texts.push_back(hol);
+
+    QFont f24(QStringLiteral("Caveat"));
+    f24.setPointSizeF(24.0);
+    f24.setWeight(QFont::Light);
+    QFontMetricsF fm24(f24, &dpi72);
+    const double holRight = 100.0 + fm24.horizontalAdvance(QStringLiteral("HOL"));
+    const double baseY = 100.0 + fm24.ascent();
+
+    auto addAStroke = [&](double sx) {
+        Stroke s1;
+        s1.id = nextItemId();
+        s1.points = {{sx, baseY, 0.6f}, {sx + 7.0, baseY - 20.0, 0.6f}, {sx + 14.0, baseY, 0.6f}};
+        Stroke s2;
+        s2.id = nextItemId();
+        s2.points = {{sx + 3.0, baseY - 8.0, 0.6f}, {sx + 11.0, baseY - 8.0, 0.6f}};
+        nb.pages[0].strokes.push_back(s1);
+        nb.pages[0].strokes.push_back(s2);
+    };
+    addAStroke(holRight + 3.0);
+    canvas.convertHandwritingToText();
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[0].texts[0].text.startsWith(QStringLiteral("HOL")));
+    REQUIRE(!nb.pages[0].texts[0].text.contains(QLatin1Char(' ')));
+
+    // 4) Auto-fit zoom scales cleanly to fill viewport without overflow scrollbars.
+    canvas.setZoomMode(CanvasWidget::ZoomMode::FitPage, QSize(900, 760));
+    const double smallFitZoom = canvas.zoom();
+    REQUIRE(canvas.minimumSize().width() <= 900);
+    REQUIRE(canvas.minimumSize().height() <= 760);
+
+    canvas.applyFitToViewport(QSize(1240, 920));
+    REQUIRE(canvas.zoom() > smallFitZoom);
+    REQUIRE(canvas.minimumSize().width() <= 1240);
+    REQUIRE(canvas.minimumSize().height() <= 920);
+    std::cout << "[PASS] testSurgicalEraserWordJoinAndAutoFit\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -331,5 +441,6 @@ int main(int argc, char* argv[]) {
     testPdfRangeAndSelectiveImport();
     testJdnoteSaveLoadImagesAndExport();
     testCanvasIntegrationDualPenImageAndRecolor();
+    testSurgicalEraserWordJoinAndAutoFit();
     return 0;
 }

@@ -53,6 +53,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("JuDa Notes"));
     app.setOrganizationName(QStringLiteral("JuDaNotes"));
+    app.setDesktopFileName(QStringLiteral("judanotes"));
     app.setWindowIcon(loadAppIcon());
 
     loadBundledFonts();

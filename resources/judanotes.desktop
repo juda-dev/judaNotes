@@ -8,4 +8,5 @@ MimeType=application/x-judanotes;
 Terminal=false
 Type=Application
 Categories=Office;Education;Utility;Qt;
+StartupWMClass=judanotes
 StartupNotify=true

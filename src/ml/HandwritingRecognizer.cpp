@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 
 namespace judanotes {
 
@@ -21,6 +22,7 @@ struct HandwritingRecognizer::Impl {
     QString outputName;
     QVector<QString> vocab;
     bool ready = false;
+    mutable std::mutex mutex;
 };
 
 namespace {
@@ -295,7 +297,10 @@ QString HandwritingRecognizer::recognizeSingleLine(const QVector<Stroke>& lineSt
         const char* inNames[] = {inBytes.constData()};
         const char* outNames[] = {outBytes.constData()};
 
-        auto outs = m_impl->session->Run(Ort::RunOptions{nullptr}, inNames, &inTensor, 1, outNames, 1);
+        auto outs = [&]() {
+            std::lock_guard<std::mutex> lock(m_impl->mutex);
+            return m_impl->session->Run(Ort::RunOptions{nullptr}, inNames, &inTensor, 1, outNames, 1);
+        }();
         const auto shape = outs[0].GetTensorTypeAndShapeInfo().GetShape();
         if (shape.size() != 3) {
             return {};

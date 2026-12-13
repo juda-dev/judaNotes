@@ -20,9 +20,90 @@ namespace judanotes {
 namespace {
 
 constexpr int kModelInputSize = 384;
-constexpr int kMaxDecodeSteps = 96;
+constexpr int kMaxDecodeSteps = 64;
 constexpr int64_t kBosId = 1;
 constexpr int64_t kEosId = 2;
+
+QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
+    if (stroke.points.size() < 2) {
+        return {};
+    }
+    const auto& pts = stroke.points;
+    double minX = pts[0].x, maxX = minX, minY = pts[0].y, maxY = minY;
+    for (const auto& pt : pts) {
+        minX = std::min(minX, pt.x);
+        maxX = std::max(maxX, pt.x);
+        minY = std::min(minY, pt.y);
+        maxY = std::max(maxY, pt.y);
+    }
+    const double netW = maxX - minX;
+    const double netH = maxY - minY;
+    const QPointF firstPt(pts.first().x, pts.first().y);
+    const QPointF lastPt(pts.last().x, pts.last().y);
+    const double endDist = std::hypot(lastPt.x() - firstPt.x(), lastPt.y() - firstPt.y());
+
+    // Straight horizontal bar / minus sign
+    if (netW >= 7.0 && netH <= std::max(3.6, netW * 0.22) && endDist >= netW * 0.78) {
+        return QStringLiteral("-");
+    }
+
+    // Smooth tall opening/closing parenthesis: '(' or ')'
+    if (netH >= 9.0 && netH >= netW * 1.55 && pts.size() >= 3 &&
+        endDist >= netH * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= netH * 0.65) {
+        const QPointF topPt = (firstPt.y() < lastPt.y()) ? firstPt : lastPt;
+        const QPointF botPt = (firstPt.y() < lastPt.y()) ? lastPt : firstPt;
+        const double dySpan = std::max(1.0, botPt.y() - topPt.y());
+
+        double minMidDev = 0.0;
+        double maxMidDev = 0.0;
+        double minAnyDev = 0.0;
+        double maxAnyDev = 0.0;
+        for (const auto& pt : pts) {
+            const double t = (pt.y - topPt.y()) / dySpan;
+            const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
+            const double dev = pt.x - chordX;
+            minAnyDev = std::min(minAnyDev, dev);
+            maxAnyDev = std::max(maxAnyDev, dev);
+            if (t >= 0.20 && t <= 0.80) {
+                minMidDev = std::min(minMidDev, dev);
+                maxMidDev = std::max(maxMidDev, dev);
+            }
+        }
+        const double bowThresh = std::max(1.6, netW * 0.28);
+        const double oppositeTol = std::max(1.5, netW * 0.22);
+        if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol) {
+            return QStringLiteral("(");
+        }
+        if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol) {
+            return QStringLiteral(")");
+        }
+    }
+    return {};
+}
+
+QString tryRecognizeSimpleMathStroke(const QVector<Stroke>& blockStrokes) {
+    if (blockStrokes.size() == 1) {
+        return tryRecognizeSingleSimpleStroke(blockStrokes[0]);
+    }
+    if (blockStrokes.size() == 2) {
+        const QRectF b0 = blockStrokes[0].boundingBox();
+        const QRectF b1 = blockStrokes[1].boundingBox();
+        const bool s0Left = b0.center().x() <= b1.center().x();
+        const Stroke& leftSt = s0Left ? blockStrokes[0] : blockStrokes[1];
+        const Stroke& rightSt = s0Left ? blockStrokes[1] : blockStrokes[0];
+        const QRectF& lBox = s0Left ? b0 : b1;
+        const QRectF& rBox = s0Left ? b1 : b0;
+        const double gap = rBox.left() - lBox.right();
+        const double vOverlap = std::min(lBox.bottom(), rBox.bottom()) - std::max(lBox.top(), rBox.top());
+        const double minH = std::max(1.0, std::min(lBox.height(), rBox.height()));
+        if (gap >= 3.0 && vOverlap >= minH * 0.45 &&
+            tryRecognizeSingleSimpleStroke(leftSt) == QStringLiteral("(") &&
+            tryRecognizeSingleSimpleStroke(rightSt) == QStringLiteral(")")) {
+            return QStringLiteral("()");
+        }
+    }
+    return {};
+}
 
 QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
     const int n = static_cast<int>(strokes.size());
@@ -92,8 +173,12 @@ QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box
     }
 
     const double usable = kModelInputSize - 44.0;
-    // Cap upscaling so tiny single digits/symbols aren't blown up into 340px thin boxes.
-    const double scale = std::min({2.2, usable / std::max(8.0, box.width()), usable / std::max(8.0, box.height())});
+    const bool isSmallCompact = (box.width() < 75.0 && box.height() < 75.0);
+    const double maxTargetSpan = isSmallCompact ? (usable * 0.56) : usable;
+    const double maxScale = isSmallCompact ? 4.8 : 2.2;
+    const double scale = std::min({maxScale,
+                                   maxTargetSpan / std::max(8.0, box.width()),
+                                   maxTargetSpan / std::max(8.0, box.height())});
     const double drawW = box.width() * scale;
     const double drawH = box.height() * scale;
     const double offX = 0.5 * (kModelInputSize - drawW) - box.left() * scale;
@@ -101,7 +186,7 @@ QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box
 
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const double strokePx = std::clamp(3.2, 2.2, 4.6);
+    const double strokePx = std::clamp(2.4 + 0.35 * scale, 2.4, 4.6);
     QPen pen(Qt::black, strokePx, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
 
@@ -224,7 +309,8 @@ bool MathRecognizer::initialize(const QString& modelDir, QString* errorOut) {
     }
 }
 
-QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& strokes) {
+QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& strokes,
+                                                         const HandwritingRecognizer* fallbackHtr) {
     QVector<RecognizedMath> results;
     if (!isReady() || strokes.isEmpty()) {
         return results;
@@ -261,6 +347,18 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
             box = box.isEmpty() ? sb : box.united(sb);
         }
 
+        // Fast geometric recognition for isolated delimiters and bars (zero ONNX latency/hallucinations).
+        const QString fastLatex = tryRecognizeSimpleMathStroke(blockStrokes);
+        if (!fastLatex.isEmpty()) {
+            RecognizedMath rm;
+            rm.latex = fastLatex;
+            rm.bounds = box;
+            rm.estimatedFontSize = estimateMathFontSize(fastLatex, box);
+            rm.strokeIds = std::move(ids);
+            results.push_back(std::move(rm));
+            continue;
+        }
+
         const QImage img = rasterizeMathBlock(blockStrokes, box);
         std::vector<float> pix(3 * kModelInputSize * kModelInputSize);
         for (int y = 0; y < kModelInputSize; ++y) {
@@ -282,10 +380,15 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         const size_t encCount = static_cast<size_t>(encOutShape[0] * encOutShape[1] * encOutShape[2]);
         float* encData = encOuts[0].GetTensorMutableData<float>();
 
-        std::vector<int64_t> seq{kBosId};
+        std::vector<int64_t> seq;
+        seq.reserve(kMaxDecodeSteps + 1);
+        seq.push_back(kBosId);
         const char* dIn[] = {decIdsBytes.constData(), decEncBytes.constData()};
         const char* dOut[] = {decOutBytes.constData()};
 
+        int repeatRun = 0;
+        int64_t prevTok = -1;
+        bool abortedByLoop = false;
         for (int step = 0; step < kMaxDecodeSteps; ++step) {
             std::array<int64_t, 2> idsShape{1, static_cast<int64_t>(seq.size())};
             std::array<Ort::Value, 2> dInputs = {
@@ -302,6 +405,25 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
                 break;
             }
             seq.push_back(nextId);
+            if (nextId == prevTok) {
+                if (++repeatRun >= 4) {
+                    // Trim hallucinated repeating tail (e.g. \qquad \qquad \qquad)
+                    seq.resize(seq.size() - static_cast<size_t>(repeatRun));
+                    abortedByLoop = true;
+                    break;
+                }
+            } else {
+                repeatRun = 0;
+                prevTok = nextId;
+            }
+            const size_t sz = seq.size();
+            if (sz >= 9 &&
+                seq[sz - 1] == seq[sz - 3] && seq[sz - 3] == seq[sz - 5] &&
+                seq[sz - 2] == seq[sz - 4] && seq[sz - 4] == seq[sz - 6]) {
+                seq.resize(sz - 4);
+                abortedByLoop = true;
+                break;
+            }
         }
 
         QString raw;
@@ -315,12 +437,21 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         raw.replace(QString::fromUtf8("\xC4\xA0"), QStringLiteral(" "));
         raw.replace(QString::fromUtf8("\xC4\x8A"), QStringLiteral("\n"));
 
-        const QString cleanLatex = MathLayout::normalizeLatex(raw);
+        QString cleanLatex = MathLayout::normalizeLatex(raw);
         const bool isGarbageBox = cleanLatex.contains(QStringLiteral("\\boxed")) ||
                                   cleanLatex.contains(QStringLiteral("\\fbox")) ||
                                   cleanLatex.contains(QStringLiteral("\\vphantom")) ||
                                   cleanLatex.contains(QStringLiteral("\\unitlength"));
-        if (!cleanLatex.isEmpty() && !isGarbageBox) {
+        if ((cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4)) &&
+            fallbackHtr && fallbackHtr->isReady() && blockStrokes.size() <= 4) {
+            const auto lines = fallbackHtr->recognizeStrokes(blockStrokes);
+            if (!lines.isEmpty()) {
+                cleanLatex = MathLayout::normalizeLatex(lines.first().text);
+            }
+        } else if (isGarbageBox) {
+            cleanLatex.clear();
+        }
+        if (!cleanLatex.isEmpty()) {
             RecognizedMath rm;
             rm.latex = cleanLatex;
             rm.bounds = box;

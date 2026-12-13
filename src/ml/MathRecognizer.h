@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ml/HandwritingRecognizer.h"
 #include "model/NoteTypes.h"
 
 #include <QRectF>
@@ -27,7 +28,8 @@ public:
     bool isReady() const;
 
     /// Clusters raw math strokes into equations and recognizes each block to LaTeX.
-    QVector<RecognizedMath> recognizeStrokes(const QVector<Stroke>& strokes);
+    QVector<RecognizedMath> recognizeStrokes(const QVector<Stroke>& strokes,
+                                             const HandwritingRecognizer* fallbackHtr = nullptr);
 
 private:
     struct Impl;

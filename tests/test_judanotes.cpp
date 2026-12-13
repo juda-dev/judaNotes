@@ -2939,11 +2939,31 @@ static void testStartupFitWidthAndHuionExpressActions() {
         REQUIRE(actCycleColor->shortcuts().contains(QKeySequence(Qt::Key_Launch8)));
         REQUIRE(actBlack->shortcuts().contains(QKeySequence(Qt::Key_Launch9)));
 
-        // 1..3: Font size presets (Título 24pt, Normal 15pt, Mini 10pt)
+        // 1..3: Button 1 cycles Título (24pt) -> Subtítulo (19pt) -> Grande (30pt) -> Título (24pt),
+        // Button 2 sets Normal (15pt), Button 3 toggles Mini (10pt) <-> Pequeño (12pt)
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
         actTitle->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 24.0) < 0.01);
+        actTitle->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 19.0) < 0.01);
+        actTitle->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 30.0) < 0.01);
+        actTitle->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 24.0) < 0.01);
+
+        actNormal->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
+
         actMini->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 10.0) < 0.01);
+        actMini->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 12.0) < 0.01);
+        actMini->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 10.0) < 0.01);
+
+        // Switching back to Button 1 from Mini (10pt) starts cleanly at Título (24pt), then Button 2 resets to Normal (15pt)
+        actTitle->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 24.0) < 0.01);
         actNormal->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
 

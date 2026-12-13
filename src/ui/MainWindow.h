@@ -72,6 +72,7 @@ private:
     void updateWindowTitle();
     void applySelectedColor(const QColor& c);
     void selectFontSizePreset(double pointSize);
+    void cycleFontSizeGroup(const QVector<double>& presetsPt);
     void cycleNextColor();
     void selectBlackColor();
     void onPasteAction();

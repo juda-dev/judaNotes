@@ -290,8 +290,8 @@ void MainWindow::setupMenuAndToolbars() {
 
     editMenu->addSeparator();
     auto* huionMenu = editMenu->addMenu(QStringLiteral("Botones Huion H640P / Accesos rápidos"));
-    auto* actSizeTitle = huionMenu->addAction(QStringLiteral("Tamaño Título (24 pt) [Botón 1]"), this, [this]() {
-        selectFontSizePreset(24.0);
+    auto* actSizeTitle = huionMenu->addAction(QStringLiteral("Alternar Título / Subtítulo / Grande [Botón 1]"), this, [this]() {
+        cycleFontSizeGroup({24.0, 19.0, 30.0});
     });
     actSizeTitle->setObjectName(QStringLiteral("actSizeTitle"));
     actSizeTitle->setShortcuts({QKeySequence(Qt::Key_F13), QKeySequence(Qt::Key_Tools), QKeySequence(QStringLiteral("Ctrl+1"))});
@@ -302,8 +302,8 @@ void MainWindow::setupMenuAndToolbars() {
     actSizeNormal->setObjectName(QStringLiteral("actSizeNormal"));
     actSizeNormal->setShortcuts({QKeySequence(Qt::Key_F14), QKeySequence(Qt::Key_Launch5), QKeySequence(QStringLiteral("Ctrl+2"))});
 
-    auto* actSizeMini = huionMenu->addAction(QStringLiteral("Tamaño Mini (10 pt) [Botón 3]"), this, [this]() {
-        selectFontSizePreset(10.0);
+    auto* actSizeMini = huionMenu->addAction(QStringLiteral("Alternar Mini / Pequeño [Botón 3]"), this, [this]() {
+        cycleFontSizeGroup({10.0, 12.0});
     });
     actSizeMini->setObjectName(QStringLiteral("actSizeMini"));
     actSizeMini->setShortcuts({QKeySequence(Qt::Key_F15), QKeySequence(Qt::Key_Launch6), QKeySequence(QStringLiteral("Ctrl+3"))});
@@ -884,7 +884,14 @@ void MainWindow::selectFontSizePreset(double pointSize) {
     if (m_cmbFontSize) {
         for (int i = 0; i < m_cmbFontSize->count(); ++i) {
             if (std::abs(m_cmbFontSize->itemData(i).toDouble() - pointSize) < 0.25) {
-                m_cmbFontSize->setCurrentIndex(i);
+                if (m_cmbFontSize->currentIndex() != i) {
+                    m_cmbFontSize->setCurrentIndex(i);
+                } else if (m_canvas) {
+                    m_canvas->setPreferredFontSize(pointSize);
+                    if (pointSize > 0.0) {
+                        m_canvas->resizeSelectionFontSize(pointSize);
+                    }
+                }
                 statusBar()->showMessage(QStringLiteral("Tamaño: %1").arg(m_cmbFontSize->itemText(i)), 2500);
                 return;
             }
@@ -896,6 +903,23 @@ void MainWindow::selectFontSizePreset(double pointSize) {
             m_canvas->resizeSelectionFontSize(pointSize);
         }
     }
+}
+
+void MainWindow::cycleFontSizeGroup(const QVector<double>& presetsPt) {
+    if (presetsPt.isEmpty()) {
+        return;
+    }
+    const double currentPt = m_cmbFontSize
+        ? m_cmbFontSize->currentData().toDouble()
+        : (m_canvas ? m_canvas->preferredFontSize() : 0.0);
+    double nextPt = presetsPt.first();
+    for (int i = 0; i < presetsPt.size(); ++i) {
+        if (std::abs(currentPt - presetsPt[i]) < 0.25) {
+            nextPt = presetsPt[(i + 1) % presetsPt.size()];
+            break;
+        }
+    }
+    selectFontSizePreset(nextPt);
 }
 
 void MainWindow::cycleNextColor() {

@@ -1,0 +1,115 @@
+#pragma once
+
+#include "model/NoteTypes.h"
+
+#include <QColor>
+#include <QDialog>
+#include <QString>
+#include <QVector>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QScrollArea;
+
+namespace judanotes {
+
+class HandwritingRecognizer;
+
+struct MathTemplateField {
+    QString id;
+    QString label;
+    QString placeholder;
+    QString exampleValue;
+    bool optionalSlotIfEmpty = false;  // If true and blank, omit subscript/superscript instead of emitting \slot
+};
+
+struct MathFormulaTemplate {
+    QString id;
+    QString category;
+    QString name;
+    QString description;
+    QString pattern;  // Uses {0}, {1}, ... field tokens
+    QVector<MathTemplateField> fields;
+    int gridColumns = 1;
+};
+
+class MathFormulaCatalog {
+public:
+    static const QVector<QString>& categories();
+    static const QVector<MathFormulaTemplate>& templates();
+    static const MathFormulaTemplate* findById(const QString& id);
+
+    /// Converts everyday math text (e.g. "pi", "inf", "sqrt(x)", "theta", "->") into MathLayout LaTeX.
+    static QString normalizeHumanFieldInput(const QString& raw);
+
+    /// Substitutes field values into tmpl.pattern, inserting \slot for empty required fields.
+    static QString buildLatex(const MathFormulaTemplate& tmpl, const QStringList& rawFieldValues);
+};
+
+class MiniInkPadWidget;
+class MathPreviewWidget;
+
+/// Interactive dialog to fill math template fields (by keyboard, symbol palette, or stylus mini-pad)
+/// with live 2D sheet preview at the selected font family, color, and font size.
+class MathTemplateDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit MathTemplateDialog(const QString& initialTemplateId,
+                                const QString& fontFamily,
+                                const QColor& inkColor,
+                                double initialFontSizePt,
+                                HandwritingRecognizer* recognizer = nullptr,
+                                QWidget* parent = nullptr);
+
+    QString resultLatex() const { return m_resultLatex; }
+    double selectedFontSize() const { return m_fontSizePt; }
+    QString selectedTemplateId() const;
+
+    // Accessors helpful for testing and inspection
+    void setFieldValues(const QStringList& values);
+    QStringList fieldValues() const;
+    void setTemplateById(const QString& templateId);
+    void setSelectedFontSize(double ptSize);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private slots:
+    void onTemplateComboChanged(int index);
+    void onSizeComboChanged(int index);
+    void onFieldsEdited();
+    void onClearToSlots();
+    void onFillExample();
+    void onRecognizeInkClicked();
+
+private:
+    void rebuildFieldEditors(const MathFormulaTemplate* tmpl);
+    void updatePreview();
+    void insertSnippetIntoActiveField(const QString& text, int cursorBackOffset = 0);
+    const MathFormulaTemplate* currentTemplate() const;
+
+    QString m_fontFamily;
+    QColor m_inkColor;
+    double m_fontSizePt = 15.0;
+    HandwritingRecognizer* m_recognizer = nullptr;
+    QString m_resultLatex;
+
+    QComboBox* m_cmbTemplate = nullptr;
+    QComboBox* m_cmbFontSize = nullptr;
+    QLabel* m_lblDescription = nullptr;
+    QScrollArea* m_fieldsScroll = nullptr;
+    QVector<QLineEdit*> m_fieldEdits;
+    int m_activeFieldIndex = 0;
+
+    MiniInkPadWidget* m_inkPad = nullptr;
+    QPushButton* m_btnRecognizeInk = nullptr;
+    QLabel* m_lblInkHint = nullptr;
+
+    MathPreviewWidget* m_previewWidget = nullptr;
+    QLabel* m_lblLatexCode = nullptr;
+    QLabel* m_lblScaleInfo = nullptr;
+};
+
+}  // namespace judanotes

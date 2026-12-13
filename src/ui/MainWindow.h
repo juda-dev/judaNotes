@@ -70,6 +70,7 @@ private:
     void updateWindowTitle();
     void applySelectedColor(const QColor& c);
     void syncToolButton(ToolKind kind);
+    void openMathTemplateDialog(const QString& templateId);
 
     QString m_workspaceDir;
     QString m_currentFilePath;
@@ -98,6 +99,7 @@ private:
     QActionGroup* m_toolGroup = nullptr;
     QHash<int, QAction*> m_toolActions;
     QLabel* m_lblActiveColor = nullptr;
+    QComboBox* m_cmbFontSize = nullptr;
     QComboBox* m_cmbBg = nullptr;
     QSpinBox* m_spinPage = nullptr;
     QLabel* m_lblPageTotal = nullptr;

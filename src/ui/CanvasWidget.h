@@ -107,7 +107,7 @@ public:
 
     /// Converts selected math strokes (or current page ink) into formatted 2D math in the chosen font.
     void convertHandwritingToMath();
-    void insertMathLatex(const QString& latex);
+    void insertMathLatex(const QString& latex, double fontSizePt = -1.0);
 
     /// Beautifies & aligns strokes without converting them into a font.
     void beautifySelectionOrPage(const BeautifyOptions& opts = {});

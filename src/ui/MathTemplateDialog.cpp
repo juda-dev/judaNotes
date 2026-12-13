@@ -1,0 +1,1413 @@
+#include "ui/MathTemplateDialog.h"
+
+#include "ml/HandwritingRecognizer.h"
+#include "model/MathLayout.h"
+
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QEvent>
+#include <QFrame>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QTabletEvent>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace judanotes {
+
+namespace {
+
+QString replaceBalancedFunctionCall(QString src, const QString& fnName, const QString& latexPrefix,
+                                    bool twoArgs = false, const QString& midGlue = QStringLiteral("}{")) {
+    const QString marker = fnName + QLatin1Char('(');
+    int searchFrom = 0;
+    while (true) {
+        const int idx = src.indexOf(marker, searchFrom, Qt::CaseSensitive);
+        if (idx < 0) {
+            break;
+        }
+        // Avoid matching inside another identifier or backslash command (e.g. \sqrt already).
+        if (idx > 0) {
+            const QChar prev = src.at(idx - 1);
+            if (prev.isLetterOrNumber() || prev == QLatin1Char('\\')) {
+                searchFrom = idx + marker.size();
+                continue;
+            }
+        }
+        int pos = idx + marker.size();
+        int depth = 1;
+        int commaPos = -1;
+        while (pos < src.size() && depth > 0) {
+            const QChar ch = src.at(pos);
+            if (ch == QLatin1Char('(')) {
+                ++depth;
+            } else if (ch == QLatin1Char(')')) {
+                --depth;
+                if (depth == 0) {
+                    break;
+                }
+            } else if (twoArgs && depth == 1 && commaPos < 0 && ch == QLatin1Char(',')) {
+                commaPos = pos;
+            }
+            ++pos;
+        }
+        if (depth != 0) {
+            break;
+        }
+        QString replacement;
+        if (twoArgs && commaPos > 0) {
+            const QString a1 = src.mid(idx + marker.size(), commaPos - (idx + marker.size())).trimmed();
+            const QString a2 = src.mid(commaPos + 1, pos - (commaPos + 1)).trimmed();
+            replacement = latexPrefix + QLatin1Char('{') + a1 + midGlue + a2 + QLatin1Char('}');
+        } else if (!twoArgs) {
+            const QString arg = src.mid(idx + marker.size(), pos - (idx + marker.size())).trimmed();
+            replacement = latexPrefix + QLatin1Char('{') + arg + QLatin1Char('}');
+        } else {
+            searchFrom = pos + 1;
+            continue;
+        }
+        src.replace(idx, pos - idx + 1, replacement);
+        searchFrom = idx + replacement.size();
+    }
+    return src;
+}
+
+}  // namespace
+
+const QVector<QString>& MathFormulaCatalog::categories() {
+    static const QVector<QString> cats = {
+        QStringLiteral("Álgebra, Raíces y Logaritmos"),
+        QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+        QStringLiteral("Integrales y Series (Mate 2–4)"),
+        QStringLiteral("Física 1–3 y Vectores"),
+        QStringLiteral("Matrices, Determinantes y Sistemas"),
+    };
+    return cats;
+}
+
+const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
+    static const QVector<MathFormulaTemplate> list = {
+        // ─── 1. Álgebra, Raíces y Logaritmos ─────────────────────────────
+        {
+            QStringLiteral("fraccion"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Fracción  (a / b)"),
+            QStringLiteral("Fracción algebraica o numérica con numerador y denominador."),
+            QStringLiteral("\\frac{@0@}{@1@}"),
+            {
+                {QStringLiteral("num"), QStringLiteral("Numerador (arriba):"), QStringLiteral("ej. x^2 - 1"), QStringLiteral("x^{2} - 1")},
+                {QStringLiteral("den"), QStringLiteral("Denominador (abajo):"), QStringLiteral("ej. x + 1"), QStringLiteral("x + 1")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("potencia"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Potencia / Exponente  (aⁿ)"),
+            QStringLiteral("Expresión con base y exponente."),
+            QStringLiteral("{@0@}^{@1@}"),
+            {
+                {QStringLiteral("base"), QStringLiteral("Base:"), QStringLiteral("ej. e, x, (x+1)"), QStringLiteral("e")},
+                {QStringLiteral("exp"), QStringLiteral("Exponente:"), QStringLiteral("ej. -2t, n+1"), QStringLiteral("-2t")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("subindice"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Subíndice  (xᵢ)"),
+            QStringLiteral("Variable o constante con subíndice."),
+            QStringLiteral("{@0@}_{@1@}"),
+            {
+                {QStringLiteral("base"), QStringLiteral("Símbolo / Base:"), QStringLiteral("ej. v, x, q, R"), QStringLiteral("v")},
+                {QStringLiteral("sub"), QStringLiteral("Subíndice:"), QStringLiteral("ej. 0, i, max, eq"), QStringLiteral("0")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("raiz_cuadrada"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Raíz cuadrada  (√x)"),
+            QStringLiteral("Raíz cuadrada con barra superior ajustada al contenido."),
+            QStringLiteral("\\sqrt{@0@}"),
+            {
+                {QStringLiteral("rad"), QStringLiteral("Contenido dentro de la raíz:"), QStringLiteral("ej. x^2 + y^2"), QStringLiteral("x^{2} + y^{2}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("raiz_enesima"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Raíz n-ésima  (ⁿ√x)"),
+            QStringLiteral("Raíz cúbica o de índice n cualquiera."),
+            QStringLiteral("\\sqrt[@0@]{@1@}"),
+            {
+                {QStringLiteral("idx"), QStringLiteral("Índice (n):"), QStringLiteral("ej. 3, n"), QStringLiteral("3")},
+                {QStringLiteral("rad"), QStringLiteral("Radicando (dentro):"), QStringLiteral("ej. x + 1"), QStringLiteral("x + 1")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("valor_absoluto"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Valor absoluto  (|x|)"),
+            QStringLiteral("Barras de valor absoluto que se adaptan a la altura de la expresión."),
+            QStringLiteral("\\left|@0@\\right|"),
+            {
+                {QStringLiteral("expr"), QStringLiteral("Expresión:"), QStringLiteral("ej. x - 3"), QStringLiteral("x - 3")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("logaritmo_base"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Logaritmo base b  (log_b(x))"),
+            QStringLiteral("Logaritmo con base personalizada."),
+            QStringLiteral("\\log_{@0@}\\left(@1@\\right)"),
+            {
+                {QStringLiteral("base"), QStringLiteral("Base:"), QStringLiteral("ej. 2, 10, b"), QStringLiteral("2")},
+                {QStringLiteral("arg"), QStringLiteral("Argumento:"), QStringLiteral("ej. x + 4"), QStringLiteral("x + 4")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("formula_cuadratica"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Fórmula cuadrática  (-b ± √(b²-4ac) / 2a)"),
+            QStringLiteral("Solución de ecuación cuadrática ax² + bx + c = 0."),
+            QStringLiteral("x = \\frac{-@1@ \\pm \\sqrt{@1@^{2} - 4\\cdot@0@\\cdot@2@}}{2\\cdot@0@}"),
+            {
+                {QStringLiteral("a"), QStringLiteral("Coeficiente a:"), QStringLiteral("ej. 2"), QStringLiteral("a")},
+                {QStringLiteral("b"), QStringLiteral("Coeficiente b:"), QStringLiteral("ej. 5"), QStringLiteral("b")},
+                {QStringLiteral("c"), QStringLiteral("Coeficiente c:"), QStringLiteral("ej. -3"), QStringLiteral("c")},
+            },
+            3,
+        },
+
+        // ─── 2. Límites y Derivadas (Mate 1–3) ──────────────────────────
+        {
+            QStringLiteral("limite"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Límite  (lím x→a)"),
+            QStringLiteral("Límite estándar de Cálculo 1 y 3 (admite inf, 0^+, (x,y)→(0,0))."),
+            QStringLiteral("\\lim_{@0@ \\to @1@} @2@"),
+            {
+                {QStringLiteral("var"), QStringLiteral("Variable:"), QStringLiteral("ej. x, n, t"), QStringLiteral("x")},
+                {QStringLiteral("to"), QStringLiteral("Tiende a:"), QStringLiteral("ej. 0, inf, 2^+"), QStringLiteral("0")},
+                {QStringLiteral("fn"), QStringLiteral("Función f(x):"), QStringLiteral("ej. sin(x)/x"), QStringLiteral("\\frac{\\sin(x)}{x}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("derivada_ord"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Derivada ordinaria  (dy / dx)"),
+            QStringLiteral("Notación de Leibniz para primera derivada."),
+            QStringLiteral("\\frac{d@0@}{d@1@}"),
+            {
+                {QStringLiteral("fn"), QStringLiteral("Función / Variable (ej. y, f, vacío para d/dx):"), QStringLiteral("ej. y (opcional)"), QStringLiteral("y"), true},
+                {QStringLiteral("var"), QStringLiteral("Respecto a:"), QStringLiteral("ej. x, t"), QStringLiteral("x")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("derivada_orden"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Derivada de orden n  (dⁿy / dxⁿ)"),
+            QStringLiteral("Derivada de segundo orden o superior para EDOs (Mate 4)."),
+            QStringLiteral("\\frac{d^{@0@}@1@}{d@2@^{@0@}}"),
+            {
+                {QStringLiteral("ord"), QStringLiteral("Orden (n):"), QStringLiteral("ej. 2, 3, n"), QStringLiteral("2")},
+                {QStringLiteral("fn"), QStringLiteral("Función:"), QStringLiteral("ej. y"), QStringLiteral("y")},
+                {QStringLiteral("var"), QStringLiteral("Respecto a:"), QStringLiteral("ej. x, t"), QStringLiteral("t")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("derivada_parcial"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Derivada parcial  (∂f / ∂x)"),
+            QStringLiteral("Derivada parcial de Cálculo Multivariable (Mate 3)."),
+            QStringLiteral("\\frac{\\partial @0@}{\\partial @1@}"),
+            {
+                {QStringLiteral("fn"), QStringLiteral("Función:"), QStringLiteral("ej. f, z, V, E"), QStringLiteral("f")},
+                {QStringLiteral("var"), QStringLiteral("Variable:"), QStringLiteral("ej. x, y, r, t"), QStringLiteral("x")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("derivada_parcial2"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Derivada parcial 2° orden  (∂²f / ∂x∂y)"),
+            QStringLiteral("Derivada parcial mixta o pura de segundo orden."),
+            QStringLiteral("\\frac{\\partial^{2} @0@}{\\partial @1@ \\partial @2@}"),
+            {
+                {QStringLiteral("fn"), QStringLiteral("Función:"), QStringLiteral("ej. f, u"), QStringLiteral("f")},
+                {QStringLiteral("v1"), QStringLiteral("Primera variable:"), QStringLiteral("ej. x"), QStringLiteral("x")},
+                {QStringLiteral("v2"), QStringLiteral("Segunda variable:"), QStringLiteral("ej. y"), QStringLiteral("y")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("gradiente_dir"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Gradiente / Divergencia / Rotacional  (∇)"),
+            QStringLiteral("Operador nabla para campos escalares y vectoriales (Mate 3 y Física 3)."),
+            QStringLiteral("\\nabla @0@"),
+            {
+                {QStringLiteral("op"), QStringLiteral("Expresión tras ∇:"), QStringLiteral("ej. f, · E, × B"), QStringLiteral("f(x,y,z)")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("evaluacion_limites"),
+            QStringLiteral("Límites y Derivadas (Mate 1–3)"),
+            QStringLiteral("Evaluación en límites  ([F(x)]ₐᵇ)"),
+            QStringLiteral("Notación de corchete con límite inferior y superior tras integrar."),
+            QStringLiteral("\\left[@0@\\right]_{@1@}^{@2@}"),
+            {
+                {QStringLiteral("expr"), QStringLiteral("Primitiva F(x):"), QStringLiteral("ej. x^3 / 3"), QStringLiteral("\\frac{x^{3}}{3}")},
+                {QStringLiteral("low"), QStringLiteral("Límite inferior:"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("high"), QStringLiteral("Límite superior:"), QStringLiteral("ej. 2"), QStringLiteral("2")},
+            },
+            1,
+        },
+
+        // ─── 3. Integrales y Series (Mate 2–4) ───────────────────────────
+        {
+            QStringLiteral("integral_indef"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral indefinida  (∫ f(x) dx)"),
+            QStringLiteral("Integral indefinida simple con integrando y diferencial."),
+            QStringLiteral("\\int @0@ \\, @1@"),
+            {
+                {QStringLiteral("expr"), QStringLiteral("Integrando f(x):"), QStringLiteral("ej. x^2 + 3x"), QStringLiteral("x^{2}")},
+                {QStringLiteral("diff"), QStringLiteral("Diferencial:"), QStringLiteral("ej. dx, dt, du"), QStringLiteral("dx")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("integral_def"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral definida  (∫ₐᵇ f(x) dx)"),
+            QStringLiteral("Integral con límite inferior y superior claros."),
+            QStringLiteral("\\int_{@0@}^{@1@} @2@ \\, @3@"),
+            {
+                {QStringLiteral("low"), QStringLiteral("Límite inferior (a):"), QStringLiteral("ej. 0, -inf"), QStringLiteral("0")},
+                {QStringLiteral("high"), QStringLiteral("Límite superior (b):"), QStringLiteral("ej. pi, inf"), QStringLiteral("\\pi")},
+                {QStringLiteral("expr"), QStringLiteral("Integrando f(x):"), QStringLiteral("ej. sin(x)"), QStringLiteral("\\sin(x)")},
+                {QStringLiteral("diff"), QStringLiteral("Diferencial:"), QStringLiteral("ej. dx, dt"), QStringLiteral("dx")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("integral_doble"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral doble  (∬ f dA)"),
+            QStringLiteral("Integral sobre región R o área dA (Mate 3)."),
+            QStringLiteral("\\iint_{@0@} @1@ \\, @2@"),
+            {
+                {QStringLiteral("reg"), QStringLiteral("Región / Subíndice:"), QStringLiteral("ej. R, D (opcional)"), QStringLiteral("R"), true},
+                {QStringLiteral("expr"), QStringLiteral("Integrando:"), QStringLiteral("ej. f(x,y)"), QStringLiteral("f(x,y)")},
+                {QStringLiteral("diff"), QStringLiteral("Diferenciales:"), QStringLiteral("ej. dA, dx dy, r dr dθ"), QStringLiteral("dA")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("integral_triple"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral triple  (∭ f dV)"),
+            QStringLiteral("Integral de volumen sobre sólido E o Ω (Mate 3)."),
+            QStringLiteral("\\iiint_{@0@} @1@ \\, @2@"),
+            {
+                {QStringLiteral("reg"), QStringLiteral("Región / Sólido:"), QStringLiteral("ej. E, V, Ω (opcional)"), QStringLiteral("E"), true},
+                {QStringLiteral("expr"), QStringLiteral("Integrando:"), QStringLiteral("ej. ρ(x,y,z)"), QStringLiteral("\\rho(x,y,z)")},
+                {QStringLiteral("diff"), QStringLiteral("Diferenciales:"), QStringLiteral("ej. dV, dz dy dx"), QStringLiteral("dV")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("integral_cerrada"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral cerrada  (∮ F·dr / Gauss / Ampère)"),
+            QStringLiteral("Integral de línea o superficie cerrada (Mate 3 y Física 3)."),
+            QStringLiteral("\\oint_{@0@} @1@ \\, @2@"),
+            {
+                {QStringLiteral("curve"), QStringLiteral("Curva / Superficie:"), QStringLiteral("ej. C, S (opcional)"), QStringLiteral("C"), true},
+                {QStringLiteral("expr"), QStringLiteral("Integrando:"), QStringLiteral("ej. \\vec{F}, \\vec{E}"), QStringLiteral("\\vec{F}")},
+                {QStringLiteral("diff"), QStringLiteral("Diferencial:"), QStringLiteral("ej. · dr, · dA"), QStringLiteral("\\cdot d\\vec{r}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("sumatoria"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Sumatoria  (∑ᵢ₌₁ⁿ aᵢ)"),
+            QStringLiteral("Suma discreta o serie de potencias / Fourier (Mate 2 y 4)."),
+            QStringLiteral("\\sum_{@0@}^{@1@} @2@"),
+            {
+                {QStringLiteral("start"), QStringLiteral("Desde (abajo):"), QStringLiteral("ej. i=1, n=0"), QStringLiteral("n=1")},
+                {QStringLiteral("end"), QStringLiteral("Hasta (arriba):"), QStringLiteral("ej. n, inf"), QStringLiteral("\\infty")},
+                {QStringLiteral("term"), QStringLiteral("Término general:"), QStringLiteral("ej. a_n x^n"), QStringLiteral("a_{n} x^{n}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("productoria"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Productoria  (∏ᵢ₌₁ⁿ aᵢ)"),
+            QStringLiteral("Producto indexado de factores."),
+            QStringLiteral("\\prod_{@0@}^{@1@} @2@"),
+            {
+                {QStringLiteral("start"), QStringLiteral("Desde (abajo):"), QStringLiteral("ej. k=1"), QStringLiteral("k=1")},
+                {QStringLiteral("end"), QStringLiteral("Hasta (arriba):"), QStringLiteral("ej. n"), QStringLiteral("n")},
+                {QStringLiteral("term"), QStringLiteral("Factor:"), QStringLiteral("ej. (1 + x_k)"), QStringLiteral("a_{k}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("edo_lineal_1"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("EDO lineal 1er orden  (y' + P(x)y = Q(x))"),
+            QStringLiteral("Ecuación diferencial ordinaria lineal estándar (Mate 4)."),
+            QStringLiteral("\\frac{dy}{dx} + @0@\\,y = @1@"),
+            {
+                {QStringLiteral("px"), QStringLiteral("Coeficiente P(x):"), QStringLiteral("ej. 2x"), QStringLiteral("P(x)")},
+                {QStringLiteral("qx"), QStringLiteral("Término Q(x):"), QStringLiteral("ej. e^{-x^2}"), QStringLiteral("Q(x)")},
+            },
+            1,
+        },
+
+        // ─── 4. Física 1–3 y Vectores ────────────────────────────────────
+        {
+            QStringLiteral("vector"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Vector con flecha  (v⃗)"),
+            QStringLiteral("Cantidad vectorial (Fuerza, Velocidad, Campo E, Campo B)."),
+            QStringLiteral("\\vec{@0@}"),
+            {
+                {QStringLiteral("sym"), QStringLiteral("Símbolo del vector:"), QStringLiteral("ej. v, F, a, E, B"), QStringLiteral("v")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("vector_unitario"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Vector unitario  (î, ĵ, k̂, û)"),
+            QStringLiteral("Vector unitario con acento circunflejo."),
+            QStringLiteral("\\hat{@0@}"),
+            {
+                {QStringLiteral("sym"), QStringLiteral("Letra unitaria:"), QStringLiteral("ej. i, j, k, r, u, n"), QStringLiteral("r")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("magnitud_norma"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Magnitud / Norma  (‖v⃗‖)"),
+            QStringLiteral("Norma euclidiana o módulo de un vector sin confundir con 11...11."),
+            QStringLiteral("\\left\\|@0@\\right\\|"),
+            {
+                {QStringLiteral("expr"), QStringLiteral("Vector o expresión:"), QStringLiteral("ej. b, \\vec{v}, a + b"), QStringLiteral("\\vec{v}")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("promedio_barra"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Valor medio / Promedio  (x̄)"),
+            QStringLiteral("Media aritmética o velocidad/fuerza promedio."),
+            QStringLiteral("\\bar{@0@}"),
+            {
+                {QStringLiteral("sym"), QStringLiteral("Variable:"), QStringLiteral("ej. x, v, F"), QStringLiteral("v")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("derivada_newton"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Derivada temporal punto  (ẋ)"),
+            QStringLiteral("Notación de Newton para derivada respecto al tiempo."),
+            QStringLiteral("\\dot{@0@}"),
+            {
+                {QStringLiteral("sym"), QStringLiteral("Coordenada:"), QStringLiteral("ej. x, r, theta"), QStringLiteral("x")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("segunda_derivada_newton"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("2ª derivada temporal  (ẍ)"),
+            QStringLiteral("Aceleración en mecánica clásica u oscilaciones (Física 1–2)."),
+            QStringLiteral("\\ddot{@0@}"),
+            {
+                {QStringLiteral("sym"), QStringLiteral("Coordenada:"), QStringLiteral("ej. x, theta"), QStringLiteral("x")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("producto_punto"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Producto punto  (A⃗ · B⃗)"),
+            QStringLiteral("Producto escalar (Trabajo, Flujo eléctrico/magnético)."),
+            QStringLiteral("\\vec{@0@} \\cdot \\vec{@1@}"),
+            {
+                {QStringLiteral("a"), QStringLiteral("Primer vector:"), QStringLiteral("ej. F, E, a"), QStringLiteral("F")},
+                {QStringLiteral("b"), QStringLiteral("Segundo vector:"), QStringLiteral("ej. r, d, b"), QStringLiteral("r")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("producto_cruz"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Producto cruz  (A⃗ × B⃗)"),
+            QStringLiteral("Producto vectorial (Torque, Fuerza de Lorentz, Momento angular)."),
+            QStringLiteral("\\vec{@0@} \\times \\vec{@1@}"),
+            {
+                {QStringLiteral("a"), QStringLiteral("Primer vector:"), QStringLiteral("ej. r, v, qv"), QStringLiteral("r")},
+                {QStringLiteral("b"), QStringLiteral("Segundo vector:"), QStringLiteral("ej. F, B"), QStringLiteral("F")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("newton_segunda_ley"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("2ª Ley de Newton  (∑F = m·a)"),
+            QStringLiteral("Sumatoria de fuerzas en un eje o vectorial (Física 1)."),
+            QStringLiteral("\\sum F_{@0@} = @1@\\,@2@"),
+            {
+                {QStringLiteral("axis"), QStringLiteral("Eje / Subíndice:"), QStringLiteral("ej. x, y, r, neta"), QStringLiteral("x")},
+                {QStringLiteral("mass"), QStringLiteral("Masa (m):"), QStringLiteral("ej. m"), QStringLiteral("m")},
+                {QStringLiteral("acc"), QStringLiteral("Aceleración:"), QStringLiteral("ej. a_x, g"), QStringLiteral("a_{x}")},
+            },
+            3,
+        },
+        {
+            QStringLiteral("gauss_flujo"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Ley de Gauss / Flujo  (∮ E⃗·dA⃗ = q / ε₀)"),
+            QStringLiteral("Flujo de campo eléctrico o magnético en superficie cerrada (Física 3)."),
+            QStringLiteral("\\oint \\vec{@0@} \\cdot d\\vec{@1@} = \\frac{@2@}{@3@}"),
+            {
+                {QStringLiteral("field"), QStringLiteral("Campo:"), QStringLiteral("ej. E, B"), QStringLiteral("E")},
+                {QStringLiteral("surf"), QStringLiteral("Superficie:"), QStringLiteral("ej. A, S"), QStringLiteral("A")},
+                {QStringLiteral("num"), QStringLiteral("Numerador derecho:"), QStringLiteral("ej. q_{enc}, Q"), QStringLiteral("q_{enc}")},
+                {QStringLiteral("den"), QStringLiteral("Denominador:"), QStringLiteral("ej. \\varepsilon_0"), QStringLiteral("\\varepsilon_{0}")},
+            },
+            2,
+        },
+
+        // ─── 5. Matrices, Determinantes y Sistemas ───────────────────────
+        {
+            QStringLiteral("vector_col_3"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Vector columna 3D  (x; y; z)"),
+            QStringLiteral("Vector en R³ entre paréntesis."),
+            QStringLiteral("\\begin{pmatrix} @0@ \\\\ @1@ \\\\ @2@ \\end{pmatrix}"),
+            {
+                {QStringLiteral("x"), QStringLiteral("Componente x:"), QStringLiteral("ej. x"), QStringLiteral("1")},
+                {QStringLiteral("y"), QStringLiteral("Componente y:"), QStringLiteral("ej. y"), QStringLiteral("-2")},
+                {QStringLiteral("z"), QStringLiteral("Componente z:"), QStringLiteral("ej. z"), QStringLiteral("4")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("matriz_2x2"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Matriz 2×2  [ ]"),
+            QStringLiteral("Matriz cuadrada 2×2 entre corchetes."),
+            QStringLiteral("\\begin{bmatrix} @0@ & @1@ \\\\ @2@ & @3@ \\end{bmatrix}"),
+            {
+                {QStringLiteral("a11"), QStringLiteral("a₁₁:"), QStringLiteral("f1 c1"), QStringLiteral("a")},
+                {QStringLiteral("a12"), QStringLiteral("a₁₂:"), QStringLiteral("f1 c2"), QStringLiteral("b")},
+                {QStringLiteral("a21"), QStringLiteral("a₂₁:"), QStringLiteral("f2 c1"), QStringLiteral("c")},
+                {QStringLiteral("a22"), QStringLiteral("a₂₂:"), QStringLiteral("f2 c2"), QStringLiteral("d")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("matriz_3x3"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Matriz 3×3  [ ]"),
+            QStringLiteral("Matriz cuadrada 3×3 para transformaciones y sistemas 3×3."),
+            QStringLiteral("\\begin{bmatrix} @0@ & @1@ & @2@ \\\\ @3@ & @4@ & @5@ \\\\ @6@ & @7@ & @8@ \\end{bmatrix}"),
+            {
+                {QStringLiteral("a11"), QStringLiteral("a₁₁:"), QStringLiteral(""), QStringLiteral("1")},
+                {QStringLiteral("a12"), QStringLiteral("a₁₂:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a13"), QStringLiteral("a₁₃:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a21"), QStringLiteral("a₂₁:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a22"), QStringLiteral("a₂₂:"), QStringLiteral(""), QStringLiteral("1")},
+                {QStringLiteral("a23"), QStringLiteral("a₂₃:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a31"), QStringLiteral("a₃₁:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a32"), QStringLiteral("a₃₂:"), QStringLiteral(""), QStringLiteral("0")},
+                {QStringLiteral("a33"), QStringLiteral("a₃₃:"), QStringLiteral(""), QStringLiteral("1")},
+            },
+            3,
+        },
+        {
+            QStringLiteral("det_2x2"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Determinante 2×2  | |"),
+            QStringLiteral("Determinante de matriz 2×2."),
+            QStringLiteral("\\begin{vmatrix} @0@ & @1@ \\\\ @2@ & @3@ \\end{vmatrix}"),
+            {
+                {QStringLiteral("a11"), QStringLiteral("a₁₁:"), QStringLiteral(""), QStringLiteral("a")},
+                {QStringLiteral("a12"), QStringLiteral("a₁₂:"), QStringLiteral(""), QStringLiteral("b")},
+                {QStringLiteral("a21"), QStringLiteral("a₂₁:"), QStringLiteral(""), QStringLiteral("c")},
+                {QStringLiteral("a22"), QStringLiteral("a₂₂:"), QStringLiteral(""), QStringLiteral("d")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("det_3x3"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Determinante 3×3  | |  (Producto cruz)"),
+            QStringLiteral("Determinante 3×3 ideal para producto vectorial (î, ĵ, k̂) o Jacobianos."),
+            QStringLiteral("\\begin{vmatrix} @0@ & @1@ & @2@ \\\\ @3@ & @4@ & @5@ \\\\ @6@ & @7@ & @8@ \\end{vmatrix}"),
+            {
+                {QStringLiteral("a11"), QStringLiteral("f1 c1:"), QStringLiteral(""), QStringLiteral("\\hat{i}")},
+                {QStringLiteral("a12"), QStringLiteral("f1 c2:"), QStringLiteral(""), QStringLiteral("\\hat{j}")},
+                {QStringLiteral("a13"), QStringLiteral("f1 c3:"), QStringLiteral(""), QStringLiteral("\\hat{k}")},
+                {QStringLiteral("a21"), QStringLiteral("f2 c1:"), QStringLiteral(""), QStringLiteral("A_{x}")},
+                {QStringLiteral("a22"), QStringLiteral("f2 c2:"), QStringLiteral(""), QStringLiteral("A_{y}")},
+                {QStringLiteral("a23"), QStringLiteral("f2 c3:"), QStringLiteral(""), QStringLiteral("A_{z}")},
+                {QStringLiteral("a31"), QStringLiteral("f3 c1:"), QStringLiteral(""), QStringLiteral("B_{x}")},
+                {QStringLiteral("a32"), QStringLiteral("f3 c2:"), QStringLiteral(""), QStringLiteral("B_{y}")},
+                {QStringLiteral("a33"), QStringLiteral("f3 c3:"), QStringLiteral(""), QStringLiteral("B_{z}")},
+            },
+            3,
+        },
+        {
+            QStringLiteral("funcion_trozos_2"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Función a trozos / Sistema  (2 casos { )"),
+            QStringLiteral("Llave grande de dos ramas para funciones por partes o sistemas 2×2."),
+            QStringLiteral("\\begin{cases} @0@, & @1@ \\\\ @2@, & @3@ \\end{cases}"),
+            {
+                {QStringLiteral("e1"), QStringLiteral("Caso 1 (expresión):"), QStringLiteral("ej. x^2"), QStringLiteral("x^{2}")},
+                {QStringLiteral("c1"), QStringLiteral("Condición 1:"), QStringLiteral("ej. x >= 0"), QStringLiteral("x \\ge 0")},
+                {QStringLiteral("e2"), QStringLiteral("Caso 2 (expresión):"), QStringLiteral("ej. -x"), QStringLiteral("-x")},
+                {QStringLiteral("c2"), QStringLiteral("Condición 2:"), QStringLiteral("ej. x < 0"), QStringLiteral("x < 0")},
+            },
+            2,
+        },
+        {
+            QStringLiteral("funcion_trozos_3"),
+            QStringLiteral("Matrices, Determinantes y Sistemas"),
+            QStringLiteral("Función a trozos  (3 casos { )"),
+            QStringLiteral("Llave grande de tres ramas para funciones por partes."),
+            QStringLiteral("\\begin{cases} @0@, & @1@ \\\\ @2@, & @3@ \\\\ @4@, & @5@ \\end{cases}"),
+            {
+                {QStringLiteral("e1"), QStringLiteral("Caso 1:"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("c1"), QStringLiteral("Condición 1:"), QStringLiteral("ej. x < 0"), QStringLiteral("x < 0")},
+                {QStringLiteral("e2"), QStringLiteral("Caso 2:"), QStringLiteral("ej. x"), QStringLiteral("x")},
+                {QStringLiteral("c2"), QStringLiteral("Condición 2:"), QStringLiteral("ej. 0 <= x <= 1"), QStringLiteral("0 \\le x \\le 1")},
+                {QStringLiteral("e3"), QStringLiteral("Caso 3:"), QStringLiteral("ej. 1"), QStringLiteral("1")},
+                {QStringLiteral("c3"), QStringLiteral("Condición 3:"), QStringLiteral("ej. x > 1"), QStringLiteral("x > 1")},
+            },
+            2,
+        },
+    };
+    return list;
+}
+
+const MathFormulaTemplate* MathFormulaCatalog::findById(const QString& id) {
+    for (const auto& t : templates()) {
+        if (t.id == id) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
+QString MathFormulaCatalog::normalizeHumanFieldInput(const QString& raw) {
+    QString s = raw.trimmed();
+    if (s.isEmpty()) {
+        return {};
+    }
+
+    // Unicode superscript digits & common shorthand -> LaTeX
+    s.replace(QStringLiteral("²"), QStringLiteral("^{2}"));
+    s.replace(QStringLiteral("³"), QStringLiteral("^{3}"));
+    s.replace(QStringLiteral("−"), QStringLiteral("-"));
+    s.replace(QStringLiteral("->"), QStringLiteral(" \\to "));
+    s.replace(QStringLiteral("<="), QStringLiteral(" \\le "));
+    s.replace(QStringLiteral(">="), QStringLiteral(" \\ge "));
+    s.replace(QStringLiteral("!="), QStringLiteral(" \\ne "));
+    s.replace(QStringLiteral("+-"), QStringLiteral(" \\pm "));
+    s.replace(QStringLiteral("~="), QStringLiteral(" \\approx "));
+
+    // Balanced helper macros like sqrt(expr), vec(v), hat(i), bar(x), frac(a,b), abs(x), norm(v)
+    s = replaceBalancedFunctionCall(s, QStringLiteral("sqrt"), QStringLiteral("\\sqrt"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("vec"), QStringLiteral("\\vec"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("hat"), QStringLiteral("\\hat"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("bar"), QStringLiteral("\\bar"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("dot"), QStringLiteral("\\dot"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("ddot"), QStringLiteral("\\ddot"));
+    s = replaceBalancedFunctionCall(s, QStringLiteral("frac"), QStringLiteral("\\frac"), true);
+
+    // Greek words & common symbols written in plain text (avoid matching already escaped \words).
+    struct WordSub {
+        const char* word;
+        const char* latex;
+    };
+    static const WordSub kWords[] = {
+        {"infinito", "\\infty"},
+        {"infty", "\\infty"},
+        {"inf", "\\infty"},
+        {"alpha", "\\alpha"},
+        {"beta", "\\beta"},
+        {"gamma", "\\gamma"},
+        {"delta", "\\delta"},
+        {"Delta", "\\Delta"},
+        {"epsilon", "\\epsilon"},
+        {"varepsilon", "\\varepsilon"},
+        {"theta", "\\theta"},
+        {"Theta", "\\Theta"},
+        {"lambda", "\\lambda"},
+        {"Lambda", "\\Lambda"},
+        {"sigma", "\\sigma"},
+        {"Sigma", "\\Sigma"},
+        {"omega", "\\omega"},
+        {"Omega", "\\Omega"},
+        {"phi", "\\phi"},
+        {"Phi", "\\Phi"},
+        {"psi", "\\psi"},
+        {"rho", "\\rho"},
+        {"tau", "\\tau"},
+        {"mu", "\\mu"},
+        {"pi", "\\pi"},
+        {"nabla", "\\nabla"},
+        {"partial", "\\partial"},
+        {"cdot", "\\cdot"},
+        {"times", "\\times"},
+        {"sen", "\\sin"},
+        {"sin", "\\sin"},
+        {"cos", "\\cos"},
+        {"tan", "\\tan"},
+        {"ln", "\\ln"},
+        {"log", "\\log"},
+    };
+    for (const auto& ws : kWords) {
+        const QString pattern = QStringLiteral("(?<![\\\\A-Za-z])%1(?![A-Za-z])").arg(QLatin1String(ws.word));
+        s.replace(QRegularExpression(pattern), QString::fromUtf8(ws.latex));
+    }
+
+    // Support x^(n+1) / x_(i+1) without forcing manual curly braces.
+    static const QRegularExpression rePowParen(QStringLiteral("\\^\\(([^()]+)\\)"));
+    s.replace(rePowParen, QStringLiteral("^{\\1}"));
+    static const QRegularExpression reSubParen(QStringLiteral("_\\(([^()]+)\\)"));
+    s.replace(reSubParen, QStringLiteral("_{\\1}"));
+
+    return s.simplified();
+}
+
+QString MathFormulaCatalog::buildLatex(const MathFormulaTemplate& tmpl, const QStringList& rawFieldValues) {
+    QStringList resolved;
+    resolved.reserve(tmpl.fields.size());
+    for (int i = 0; i < tmpl.fields.size(); ++i) {
+        const QString rawVal = (i < rawFieldValues.size()) ? rawFieldValues.at(i) : QString();
+        QString val = normalizeHumanFieldInput(rawVal);
+        if (val.isEmpty()) {
+            val = tmpl.fields.at(i).optionalSlotIfEmpty ? QString() : QStringLiteral("\\slot");
+        }
+        resolved.push_back(val);
+    }
+
+    // Single-pass left-to-right token substitution prevents user values (like \frac{1}{x} or x^{2})
+    // from ever colliding with subsequent placeholder indices.
+    static const QRegularExpression reFieldToken(QStringLiteral("@(\\d+)@"));
+    QString out;
+    out.reserve(tmpl.pattern.size() + 32);
+    int lastPos = 0;
+    QRegularExpressionMatchIterator it = reFieldToken.globalMatch(tmpl.pattern);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out.append(tmpl.pattern.mid(lastPos, m.capturedStart() - lastPos));
+        const int idx = m.captured(1).toInt();
+        if (idx >= 0 && idx < resolved.size()) {
+            out.append(resolved.at(idx));
+        }
+        lastPos = m.capturedEnd();
+    }
+    out.append(tmpl.pattern.mid(lastPos));
+
+    // Strip empty optional sub/sup groups such as \iint_{} or \oint_{} while keeping \slot groups intact.
+    out.replace(QStringLiteral("_{}"), QString());
+    out.replace(QStringLiteral("^{}"), QString());
+    return MathLayout::normalizeLatex(out);
+}
+
+// ─── Embedded Stylus / Mouse Mini Handwriting Pad ─────────────────────────────
+
+class MiniInkPadWidget : public QWidget {
+public:
+    explicit MiniInkPadWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumHeight(96);
+        setMaximumHeight(124);
+        setAttribute(Qt::WA_TabletTracking, true);
+        setMouseTracking(true);
+        setCursor(Qt::CrossCursor);
+        setToolTip(QStringLiteral("Dibuja aquí con el lápiz o ratón y pulsa 'Pasar al campo'."));
+    }
+
+    void clear() {
+        m_strokes.clear();
+        m_current = Stroke{};
+        m_drawing = false;
+        update();
+    }
+
+    bool hasInk() const { return !m_strokes.isEmpty(); }
+    const QVector<Stroke>& strokes() const { return m_strokes; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = rect().adjusted(1, 1, -1, -1);
+        p.setBrush(QColor(255, 255, 255));
+        p.setPen(QPen(QColor(86, 98, 120), 1.2));
+        p.drawRoundedRect(r, 6.0, 6.0);
+
+        // Baseline & faint guide rule
+        p.setPen(QPen(QColor(218, 226, 240), 1.0, Qt::DashLine));
+        const double baseY = height() * 0.72;
+        p.drawLine(QPointF(10.0, baseY), QPointF(width() - 10.0, baseY));
+
+        if (m_strokes.isEmpty() && !m_drawing) {
+            p.setPen(QColor(156, 165, 180));
+            QFont f = font();
+            f.setPointSize(9);
+            p.setFont(f);
+            p.drawText(rect().adjusted(8, 4, -8, -4), Qt::AlignCenter,
+                       QStringLiteral("Área opcional de escritura a mano (lápiz o ratón)"));
+            return;
+        }
+
+        auto drawOneStroke = [&p](const Stroke& st) {
+            if (st.points.isEmpty()) {
+                return;
+            }
+            p.setPen(QPen(QColor(25, 32, 48), 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (st.points.size() == 1) {
+                p.drawPoint(QPointF(st.points[0].x, st.points[0].y));
+                return;
+            }
+            QPainterPath path;
+            path.moveTo(st.points[0].x, st.points[0].y);
+            for (int i = 1; i < st.points.size(); ++i) {
+                path.lineTo(st.points[i].x, st.points[i].y);
+            }
+            p.drawPath(path);
+        };
+
+        for (const auto& s : m_strokes) {
+            drawOneStroke(s);
+        }
+        if (m_drawing) {
+            drawOneStroke(m_current);
+        }
+    }
+
+    void tabletEvent(QTabletEvent* ev) override {
+        const QPointF pt = ev->position();
+        switch (ev->type()) {
+        case QEvent::TabletPress:
+            m_tabletDown = true;
+            beginStroke(pt, ev->pressure());
+            ev->accept();
+            break;
+        case QEvent::TabletMove:
+            if (m_drawing) {
+                appendPoint(pt, ev->pressure());
+                ev->accept();
+            }
+            break;
+        case QEvent::TabletRelease:
+            if (m_drawing) {
+                endStroke();
+                ev->accept();
+            }
+            m_tabletDown = false;
+            break;
+        default:
+            ev->ignore();
+            break;
+        }
+    }
+
+    void mousePressEvent(QMouseEvent* ev) override {
+        if (m_tabletDown || ev->button() != Qt::LeftButton) {
+            return;
+        }
+        beginStroke(ev->position(), 1.0f);
+        ev->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent* ev) override {
+        if (m_tabletDown || !m_drawing) {
+            return;
+        }
+        appendPoint(ev->position(), 1.0f);
+        ev->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent* ev) override {
+        if (m_tabletDown || !m_drawing || ev->button() != Qt::LeftButton) {
+            return;
+        }
+        endStroke();
+        ev->accept();
+    }
+
+private:
+    void beginStroke(const QPointF& pt, float pressure) {
+        m_drawing = true;
+        m_current = Stroke{};
+        m_current.color = QColor(25, 32, 48);
+        m_current.baseWidth = 2.2;
+        m_current.points.push_back(StrokePoint{pt.x(), pt.y(), pressure > 0.0f ? pressure : 1.0f});
+        update();
+    }
+
+    void appendPoint(const QPointF& pt, float pressure) {
+        if (!m_current.points.isEmpty()) {
+            const auto& last = m_current.points.last();
+            if (std::hypot(pt.x() - last.x, pt.y() - last.y) < 1.2) {
+                return;
+            }
+        }
+        m_current.points.push_back(StrokePoint{pt.x(), pt.y(), pressure > 0.0f ? pressure : 1.0f});
+        update();
+    }
+
+    void endStroke() {
+        m_drawing = false;
+        if (!m_current.points.isEmpty()) {
+            m_strokes.push_back(std::move(m_current));
+        }
+        m_current = Stroke{};
+        update();
+    }
+
+    QVector<Stroke> m_strokes;
+    Stroke m_current;
+    bool m_drawing = false;
+    bool m_tabletDown = false;
+};
+
+// ─── Large Live Preview Sheet Widget ────────────────────────────────────────
+
+class MathPreviewWidget : public QWidget {
+public:
+    explicit MathPreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumSize(320, 220);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    }
+
+    void setPreviewItem(const MathItem& item) {
+        m_item = item;
+        update();
+    }
+
+    double lastScaleUsed() const { return m_lastScaleUsed; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+
+        const QRectF frame = rect().adjusted(2, 2, -2, -2);
+        p.setBrush(Qt::white);
+        p.setPen(QPen(QColor(72, 85, 108), 1.4));
+        p.drawRoundedRect(frame, 8.0, 8.0);
+
+        // Subtle notebook guide lines behind preview to give size context
+        p.save();
+        p.setClipRect(frame.adjusted(2, 2, -2, -2));
+        p.setPen(QPen(QColor(238, 242, 248), 1.0));
+        const double gridStep = 24.0;
+        for (double y = frame.top() + gridStep; y < frame.bottom(); y += gridStep) {
+            p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y));
+        }
+        for (double x = frame.left() + gridStep; x < frame.right(); x += gridStep) {
+            p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()));
+        }
+
+        if (m_item.latex.trimmed().isEmpty()) {
+            p.restore();
+            return;
+        }
+
+        MathItem local = m_item;
+        local.pos = QPointF(0.0, 0.0);
+        const QRectF b = MathLayout::bounds(local);
+        const double availW = std::max(40.0, frame.width() - 36.0);
+        const double availH = std::max(40.0, frame.height() - 36.0);
+        double scale = 1.0;
+        if (b.width() > availW || b.height() > availH) {
+            scale = std::min(availW / std::max(1.0, b.width()),
+                             availH / std::max(1.0, b.height()));
+            scale = std::clamp(scale, 0.35, 1.0);
+        }
+        m_lastScaleUsed = scale;
+
+        p.translate(frame.center());
+        p.scale(scale, scale);
+        local.pos = QPointF(-b.center().x(), -b.center().y());
+        MathLayout::render(p, local, true);
+        p.restore();
+    }
+
+private:
+    MathItem m_item;
+    double m_lastScaleUsed = 1.0;
+};
+
+// ─── MathTemplateDialog Implementation ──────────────────────────────────────
+
+MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
+                                       const QString& fontFamily,
+                                       const QColor& inkColor,
+                                       double initialFontSizePt,
+                                       HandwritingRecognizer* recognizer,
+                                       QWidget* parent)
+    : QDialog(parent),
+      m_fontFamily(fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : fontFamily),
+      m_inkColor(inkColor.isValid() ? inkColor : QColor(20, 24, 34)),
+      m_fontSizePt(initialFontSizePt > 0.0 ? std::clamp(initialFontSizePt, 8.0, 48.0) : 15.0),
+      m_recognizer(recognizer) {
+    setWindowTitle(QStringLiteral("Constructor de Fórmulas — JuDa Notes"));
+    resize(880, 660);
+    setMinimumSize(720, 540);
+
+    auto* rootLayout = new QVBoxLayout(this);
+    rootLayout->setContentsMargins(14, 14, 14, 14);
+    rootLayout->setSpacing(10);
+
+    // ── Header: Template selector + Font size selector ──
+    auto* topBar = new QHBoxLayout();
+    topBar->setSpacing(10);
+
+    auto* lblTpl = new QLabel(QStringLiteral("Fórmula:"), this);
+    QFont boldFont = lblTpl->font();
+    boldFont.setBold(true);
+    lblTpl->setFont(boldFont);
+    topBar->addWidget(lblTpl);
+
+    m_cmbTemplate = new QComboBox(this);
+    m_cmbTemplate->setMinimumWidth(340);
+    const auto& allTemplates = MathFormulaCatalog::templates();
+    int initialIdx = 0;
+    for (int i = 0; i < allTemplates.size(); ++i) {
+        const auto& t = allTemplates[i];
+        m_cmbTemplate->addItem(QStringLiteral("[%1]  %2").arg(t.category, t.name), t.id);
+        if (t.id == initialTemplateId) {
+            initialIdx = i;
+        }
+    }
+    topBar->addWidget(m_cmbTemplate, 1);
+
+    auto* lblSize = new QLabel(QStringLiteral("Tamaño en hoja:"), this);
+    lblSize->setFont(boldFont);
+    topBar->addWidget(lblSize);
+
+    m_cmbFontSize = new QComboBox(this);
+    const QList<QPair<QString, double>> sizePresets = {
+        {QStringLiteral("Mini (10 pt)"), 10.0},
+        {QStringLiteral("Pequeño (12 pt)"), 12.0},
+        {QStringLiteral("Normal (15 pt)"), 15.0},
+        {QStringLiteral("Subtítulo (19 pt)"), 19.0},
+        {QStringLiteral("Título (24 pt)"), 24.0},
+        {QStringLiteral("Grande (30 pt)"), 30.0},
+    };
+    int bestSizeIdx = 2;
+    double bestDiff = 1e9;
+    for (int i = 0; i < sizePresets.size(); ++i) {
+        m_cmbFontSize->addItem(sizePresets[i].first, sizePresets[i].second);
+        const double d = std::abs(sizePresets[i].second - m_fontSizePt);
+        if (d < bestDiff) {
+            bestDiff = d;
+            bestSizeIdx = i;
+        }
+    }
+    m_cmbFontSize->setCurrentIndex(bestSizeIdx);
+    m_fontSizePt = sizePresets[bestSizeIdx].second;
+    topBar->addWidget(m_cmbFontSize);
+    rootLayout->addLayout(topBar);
+
+    m_lblDescription = new QLabel(this);
+    m_lblDescription->setWordWrap(true);
+    m_lblDescription->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 12px;"));
+    rootLayout->addWidget(m_lblDescription);
+
+    // ── Main Split: Left (Fields + Symbols + InkPad) | Right (Large Live Preview) ──
+    auto* mainSplit = new QHBoxLayout();
+    mainSplit->setSpacing(14);
+
+    // Left panel
+    auto* leftCol = new QVBoxLayout();
+    leftCol->setSpacing(8);
+
+    auto* grpFields = new QGroupBox(QStringLiteral("1. Rellena los campos (vacío = cuadro [ ] editable con el lápiz)"), this);
+    auto* grpFieldsLay = new QVBoxLayout(grpFields);
+    grpFieldsLay->setContentsMargins(8, 10, 8, 8);
+    m_fieldsScroll = new QScrollArea(grpFields);
+    m_fieldsScroll->setWidgetResizable(true);
+    m_fieldsScroll->setFrameShape(QFrame::NoFrame);
+    grpFieldsLay->addWidget(m_fieldsScroll);
+    leftCol->addWidget(grpFields, 2);
+
+    // Quick Symbols Palette
+    auto* grpSymbols = new QGroupBox(QStringLiteral("2. Inserción rápida en el campo activo"), this);
+    auto* symGrid = new QGridLayout(grpSymbols);
+    symGrid->setSpacing(4);
+    symGrid->setContentsMargins(8, 10, 8, 8);
+
+    struct QuickSym {
+        const char* label;
+        const char* snippet;
+        int cursorBack;
+    };
+    static const QuickSym kQuickSyms[] = {
+        {"π", "π", 0},      {"θ", "θ", 0},       {"α", "α", 0},      {"β", "β", 0},
+        {"Δ", "Δ", 0},      {"ω", "ω", 0},       {"Φ", "Φ", 0},      {"Ω", "Ω", 0},
+        {"∞", "∞", 0},      {"∂", "∂", 0},       {"∇", "∇", 0},      {"→", "→", 0},
+        {"±", "±", 0},      {"·", "·", 0},       {"×", "×", 0},      {"≤", "≤", 0},
+        {"≥", "≥", 0},      {"≠", "≠", 0},       {"x²", "^2", 0},    {"xⁿ", "^()", 1},
+        {"xᵢ", "_()", 1},   {"√( )", "sqrt()", 1},{"v⃗", "vec()", 1}, {"î", "hat()", 1},
+    };
+    for (int i = 0; i < int(sizeof(kQuickSyms) / sizeof(kQuickSyms[0])); ++i) {
+        const auto& qs = kQuickSyms[i];
+        auto* btn = new QPushButton(QString::fromUtf8(qs.label), grpSymbols);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setMinimumSize(32, 26);
+        btn->setMaximumWidth(48);
+        const QString snippet = QString::fromUtf8(qs.snippet);
+        const int back = qs.cursorBack;
+        connect(btn, &QPushButton::clicked, this, [this, snippet, back]() {
+            insertSnippetIntoActiveField(snippet, back);
+        });
+        symGrid->addWidget(btn, i / 8, i % 8);
+    }
+    leftCol->addWidget(grpSymbols, 0);
+
+    // Optional Stylus Handwriting Pad
+    auto* grpInk = new QGroupBox(QStringLiteral("3. Opcional: escribir a mano en el campo activo"), this);
+    auto* inkLay = new QVBoxLayout(grpInk);
+    inkLay->setSpacing(6);
+    inkLay->setContentsMargins(8, 10, 8, 8);
+    m_inkPad = new MiniInkPadWidget(grpInk);
+    inkLay->addWidget(m_inkPad);
+
+    auto* inkBtns = new QHBoxLayout();
+    auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar trazo"), grpInk);
+    btnClearInk->setFocusPolicy(Qt::NoFocus);
+    m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo activo"), grpInk);
+    m_btnRecognizeInk->setFocusPolicy(Qt::NoFocus);
+    const bool recReady = (m_recognizer && m_recognizer->isReady());
+    m_btnRecognizeInk->setEnabled(recReady);
+    m_lblInkHint = new QLabel(recReady ? QStringLiteral("Escribe arriba y pulsa 'Pasar al campo activo'.")
+                                       : QStringLiteral("Reconocedor de mano no cargado; usa teclado o botones."),
+                              grpInk);
+    m_lblInkHint->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
+    m_lblInkHint->setWordWrap(true);
+    connect(btnClearInk, &QPushButton::clicked, this, [this]() { m_inkPad->clear(); });
+    connect(m_btnRecognizeInk, &QPushButton::clicked, this, &MathTemplateDialog::onRecognizeInkClicked);
+    inkBtns->addWidget(btnClearInk);
+    inkBtns->addWidget(m_btnRecognizeInk);
+    inkBtns->addStretch(1);
+    inkLay->addLayout(inkBtns);
+    inkLay->addWidget(m_lblInkHint);
+    leftCol->addWidget(grpInk, 0);
+
+    mainSplit->addLayout(leftCol, 5);
+
+    // Right panel: Large Live Preview
+    auto* grpPreview = new QGroupBox(QStringLiteral("Vista previa en tu hoja"), this);
+    auto* prevLay = new QVBoxLayout(grpPreview);
+    prevLay->setSpacing(8);
+    prevLay->setContentsMargins(10, 12, 10, 10);
+
+    m_previewWidget = new MathPreviewWidget(grpPreview);
+    prevLay->addWidget(m_previewWidget, 1);
+
+    m_lblScaleInfo = new QLabel(this);
+    m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
+    prevLay->addWidget(m_lblScaleInfo);
+
+    m_lblLatexCode = new QLabel(this);
+    m_lblLatexCode->setWordWrap(true);
+    m_lblLatexCode->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_lblLatexCode->setStyleSheet(
+        QStringLiteral("font-family: monospace; font-size: 11px; color: #b8c4d8; "
+                       "background: #1f242d; padding: 6px; border-radius: 4px;"));
+    prevLay->addWidget(m_lblLatexCode);
+
+    mainSplit->addWidget(grpPreview, 6);
+    rootLayout->addLayout(mainSplit, 1);
+
+    // ── Bottom Action Bar ──
+    auto* bottomBar = new QHBoxLayout();
+    auto* btnSlots = new QPushButton(QStringLiteral("Solo huecos [ ]"), this);
+    btnSlots->setToolTip(QStringLiteral("Vaciar campos para insertar la plantilla con cuadros [ ] y rellenarla a mano en la hoja"));
+    auto* btnExample = new QPushButton(QStringLiteral("Rellenar ejemplo"), this);
+    btnExample->setToolTip(QStringLiteral("Llenar con un ejemplo guía para ver cómo escribir"));
+
+    auto* btnCancel = new QPushButton(QStringLiteral("Cancelar"), this);
+    auto* btnAccept = new QPushButton(QStringLiteral("Insertar en la hoja"), this);
+    btnAccept->setDefault(true);
+    btnAccept->setStyleSheet(
+        QStringLiteral("QPushButton { background: #2d6cdf; color: white; font-weight: bold; "
+                       "padding: 7px 16px; border-radius: 5px; }"
+                       "QPushButton:hover { background: #3b7cf2; }"));
+
+    connect(btnSlots, &QPushButton::clicked, this, &MathTemplateDialog::onClearToSlots);
+    connect(btnExample, &QPushButton::clicked, this, &MathTemplateDialog::onFillExample);
+    connect(btnCancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(btnAccept, &QPushButton::clicked, this, [this]() {
+        updatePreview();
+        accept();
+    });
+
+    bottomBar->addWidget(btnSlots);
+    bottomBar->addWidget(btnExample);
+    bottomBar->addStretch(1);
+    bottomBar->addWidget(btnCancel);
+    bottomBar->addWidget(btnAccept);
+    rootLayout->addLayout(bottomBar);
+
+    connect(m_cmbTemplate, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &MathTemplateDialog::onTemplateComboChanged);
+    connect(m_cmbFontSize, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &MathTemplateDialog::onSizeComboChanged);
+
+    m_cmbTemplate->setCurrentIndex(initialIdx);
+    onTemplateComboChanged(initialIdx);
+}
+
+QString MathTemplateDialog::selectedTemplateId() const {
+    return m_cmbTemplate ? m_cmbTemplate->currentData().toString() : QString();
+}
+
+const MathFormulaTemplate* MathTemplateDialog::currentTemplate() const {
+    return MathFormulaCatalog::findById(selectedTemplateId());
+}
+
+void MathTemplateDialog::setTemplateById(const QString& templateId) {
+    if (!m_cmbTemplate) {
+        return;
+    }
+    for (int i = 0; i < m_cmbTemplate->count(); ++i) {
+        if (m_cmbTemplate->itemData(i).toString() == templateId) {
+            m_cmbTemplate->setCurrentIndex(i);
+            break;
+        }
+    }
+}
+
+void MathTemplateDialog::setSelectedFontSize(double ptSize) {
+    if (!m_cmbFontSize) {
+        return;
+    }
+    int bestIdx = 0;
+    double bestDiff = 1e9;
+    for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+        const double d = std::abs(m_cmbFontSize->itemData(i).toDouble() - ptSize);
+        if (d < bestDiff) {
+            bestDiff = d;
+            bestIdx = i;
+        }
+    }
+    m_cmbFontSize->setCurrentIndex(bestIdx);
+}
+
+void MathTemplateDialog::setFieldValues(const QStringList& values) {
+    for (int i = 0; i < m_fieldEdits.size(); ++i) {
+        m_fieldEdits[i]->setText(i < values.size() ? values[i] : QString());
+    }
+    updatePreview();
+}
+
+QStringList MathTemplateDialog::fieldValues() const {
+    QStringList out;
+    out.reserve(m_fieldEdits.size());
+    for (const auto* ed : m_fieldEdits) {
+        out.push_back(ed->text());
+    }
+    return out;
+}
+
+void MathTemplateDialog::onTemplateComboChanged(int) {
+    const auto* tmpl = currentTemplate();
+    if (!tmpl) {
+        return;
+    }
+    m_lblDescription->setText(tmpl->description);
+    rebuildFieldEditors(tmpl);
+    updatePreview();
+}
+
+void MathTemplateDialog::onSizeComboChanged(int index) {
+    const double sz = m_cmbFontSize->itemData(index).toDouble();
+    if (sz > 0.0) {
+        m_fontSizePt = sz;
+    }
+    updatePreview();
+}
+
+bool MathTemplateDialog::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::FocusIn) {
+        for (int i = 0; i < m_fieldEdits.size(); ++i) {
+            if (watched == m_fieldEdits[i]) {
+                m_activeFieldIndex = i;
+                break;
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void MathTemplateDialog::rebuildFieldEditors(const MathFormulaTemplate* tmpl) {
+    m_fieldEdits.clear();
+    m_activeFieldIndex = 0;
+    auto* container = new QWidget(m_fieldsScroll);
+    if (!tmpl) {
+        m_fieldsScroll->setWidget(container);
+        return;
+    }
+
+    auto* grid = new QGridLayout(container);
+    grid->setContentsMargins(4, 4, 4, 4);
+    grid->setSpacing(6);
+
+    const int cols = std::max(1, tmpl->gridColumns);
+    for (int i = 0; i < tmpl->fields.size(); ++i) {
+        const auto& f = tmpl->fields[i];
+        auto* cellLayout = new QVBoxLayout();
+        cellLayout->setSpacing(2);
+
+        auto* lbl = new QLabel(f.label, container);
+        lbl->setStyleSheet(QStringLiteral("font-size: 11px; color: #d5deed;"));
+        auto* edit = new QLineEdit(container);
+        edit->setPlaceholderText(f.placeholder.isEmpty() ? QStringLiteral("vacío = [ ]") : f.placeholder);
+        edit->setClearButtonEnabled(true);
+        edit->installEventFilter(this);
+
+        connect(edit, &QLineEdit::textChanged, this, &MathTemplateDialog::onFieldsEdited);
+
+        m_fieldEdits.push_back(edit);
+        cellLayout->addWidget(lbl);
+        cellLayout->addWidget(edit);
+
+        const int r = i / cols;
+        const int c = i % cols;
+        grid->addLayout(cellLayout, r, c);
+    }
+    grid->setRowStretch((tmpl->fields.size() + cols - 1) / cols, 1);
+    m_fieldsScroll->setWidget(container);
+
+    if (!m_fieldEdits.isEmpty()) {
+        m_fieldEdits.first()->setFocus();
+    }
+}
+
+void MathTemplateDialog::onFieldsEdited() {
+    updatePreview();
+}
+
+void MathTemplateDialog::onClearToSlots() {
+    for (auto* ed : m_fieldEdits) {
+        ed->clear();
+    }
+    updatePreview();
+}
+
+void MathTemplateDialog::onFillExample() {
+    const auto* tmpl = currentTemplate();
+    if (!tmpl) {
+        return;
+    }
+    for (int i = 0; i < m_fieldEdits.size() && i < tmpl->fields.size(); ++i) {
+        m_fieldEdits[i]->setText(tmpl->fields[i].exampleValue);
+    }
+    updatePreview();
+}
+
+void MathTemplateDialog::insertSnippetIntoActiveField(const QString& text, int cursorBackOffset) {
+    if (m_fieldEdits.isEmpty()) {
+        return;
+    }
+    const int idx = std::clamp(m_activeFieldIndex, 0, int(m_fieldEdits.size()) - 1);
+    QLineEdit* ed = m_fieldEdits[idx];
+    const int cur = ed->cursorPosition();
+    QString full = ed->text();
+    full.insert(cur, text);
+    ed->setText(full);
+    ed->setFocus();
+    ed->setCursorPosition(std::max(0, cur + int(text.size()) - cursorBackOffset));
+}
+
+void MathTemplateDialog::onRecognizeInkClicked() {
+    if (!m_recognizer || !m_recognizer->isReady() || !m_inkPad || !m_inkPad->hasInk()) {
+        return;
+    }
+    float conf = 0.0f;
+    QString text = m_recognizer->recognizeSingleLine(m_inkPad->strokes(), &conf).trimmed();
+    if (text.isEmpty()) {
+        m_lblInkHint->setText(QStringLiteral("No se pudo leer el trazo. Intenta escribirlo un poco más grande."));
+        return;
+    }
+    insertSnippetIntoActiveField(text, 0);
+    m_inkPad->clear();
+    m_lblInkHint->setText(QStringLiteral("Insertado: \"%1\". Puedes seguir escribiendo.").arg(text));
+}
+
+void MathTemplateDialog::updatePreview() {
+    const auto* tmpl = currentTemplate();
+    if (!tmpl) {
+        m_resultLatex.clear();
+        return;
+    }
+    m_resultLatex = MathFormulaCatalog::buildLatex(*tmpl, fieldValues());
+
+    MathItem previewItem;
+    previewItem.latex = m_resultLatex;
+    previewItem.color = m_inkColor;
+    previewItem.fontSize = m_fontSizePt;
+    previewItem.fontFamily = m_fontFamily;
+    m_previewWidget->setPreviewItem(previewItem);
+    m_previewWidget->repaint();
+
+    m_lblLatexCode->setText(QStringLiteral("Fórmula: %1").arg(m_resultLatex));
+    const double scale = m_previewWidget->lastScaleUsed();
+    if (scale < 0.99) {
+        m_lblScaleInfo->setText(
+            QStringLiteral("Fuente: %1 · Tamaño: %2 pt · Vista previa reducida al %3% para caber")
+                .arg(m_fontFamily)
+                .arg(QString::number(m_fontSizePt, 'g', 3))
+                .arg(qRound(scale * 100.0)));
+    } else {
+        m_lblScaleInfo->setText(
+            QStringLiteral("Fuente: %1 · Tamaño exacto en hoja: %2 pt (escala 100%)")
+                .arg(m_fontFamily)
+                .arg(QString::number(m_fontSizePt, 'g', 3)));
+    }
+}
+
+}  // namespace judanotes

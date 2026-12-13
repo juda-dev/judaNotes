@@ -3932,7 +3932,7 @@ void CanvasWidget::convertHandwritingToMath() {
     }
 }
 
-void CanvasWidget::insertMathLatex(const QString& latex) {
+void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
     const QString norm = MathLayout::normalizeLatex(latex);
     if (norm.isEmpty() || !m_notebook || m_notebook->pages.isEmpty()) {
         return;
@@ -3948,7 +3948,10 @@ void CanvasWidget::insertMathLatex(const QString& latex) {
     mi.id = nextItemId();
     mi.latex = norm;
     mi.color = m_color;
-    mi.fontSize = (m_preferredFontSize > 0.0) ? std::clamp(m_preferredFontSize, 6.5, 64.0) : 15.0;
+    const double resolvedSize = (fontSizePt > 0.0)
+                                    ? fontSizePt
+                                    : ((m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0);
+    mi.fontSize = std::clamp(resolvedSize, 6.5, 64.0);
     mi.fontFamily = m_textFontFamily;
     mi.pos = QPointF(std::clamp(center.x() - 45.0, 24.0, pg.width - 140.0),
                      std::clamp(center.y() - 18.0, 24.0, pg.height - 60.0));

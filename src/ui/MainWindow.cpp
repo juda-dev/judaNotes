@@ -2,6 +2,7 @@
 
 #include "io/NotebookIO.h"
 #include "ui/CanvasWidget.h"
+#include "ui/MathTemplateDialog.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -413,25 +414,25 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addWidget(cmbFont);
 
     tbMain->addWidget(new QLabel(QStringLiteral(" Tam: "), this));
-    auto* cmbFontSize = new QComboBox(this);
-    cmbFontSize->setToolTip(QStringLiteral("Tamaño para Pluma Escritura, Texto por teclado y selección actual"));
-    cmbFontSize->addItem(QStringLiteral("Mini (10 pt)"), 10.0);
-    cmbFontSize->addItem(QStringLiteral("Pequeño (12 pt)"), 12.0);
-    cmbFontSize->addItem(QStringLiteral("Normal (15 pt)"), 15.0);
-    cmbFontSize->addItem(QStringLiteral("Subtítulo (19 pt)"), 19.0);
-    cmbFontSize->addItem(QStringLiteral("Título (24 pt)"), 24.0);
-    cmbFontSize->addItem(QStringLiteral("Grande (30 pt)"), 30.0);
-    cmbFontSize->addItem(QStringLiteral("Auto (según trazo)"), 0.0);
-    cmbFontSize->setCurrentIndex(2);
+    m_cmbFontSize = new QComboBox(this);
+    m_cmbFontSize->setToolTip(QStringLiteral("Tamaño para Pluma Escritura, Plantillas Matemáticas, Texto por teclado y selección actual"));
+    m_cmbFontSize->addItem(QStringLiteral("Mini (10 pt)"), 10.0);
+    m_cmbFontSize->addItem(QStringLiteral("Pequeño (12 pt)"), 12.0);
+    m_cmbFontSize->addItem(QStringLiteral("Normal (15 pt)"), 15.0);
+    m_cmbFontSize->addItem(QStringLiteral("Subtítulo (19 pt)"), 19.0);
+    m_cmbFontSize->addItem(QStringLiteral("Título (24 pt)"), 24.0);
+    m_cmbFontSize->addItem(QStringLiteral("Grande (30 pt)"), 30.0);
+    m_cmbFontSize->addItem(QStringLiteral("Auto (según trazo)"), 0.0);
+    m_cmbFontSize->setCurrentIndex(2);
     m_canvas->setPreferredFontSize(15.0);
-    connect(cmbFontSize, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbFontSize](int idx) {
-        const double sz = cmbFontSize->itemData(idx).toDouble();
+    connect(m_cmbFontSize, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        const double sz = m_cmbFontSize->itemData(idx).toDouble();
         m_canvas->setPreferredFontSize(sz);
         if (sz > 0.0) {
             m_canvas->resizeSelectionFontSize(sz);
         }
     });
-    tbMain->addWidget(cmbFontSize);
+    tbMain->addWidget(m_cmbFontSize);
 
     tbMain->addSeparator();
     auto* actAddPg = tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
@@ -492,6 +493,35 @@ void MainWindow::setupMenuAndToolbars() {
                        QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
     registerToolAction(QStringLiteral("∑ Mates"), ToolKind::MathPen,
                        QStringLiteral("Pluma Matemática (9): integrales con límites, fracciones, raíces, sumatorias y símbolos en tu fuente"), QStringLiteral("9"));
+
+    auto* btnFormulaMenu = new QToolButton(this);
+    btnFormulaMenu->setText(QStringLiteral("∑ Fórmulas"));
+    btnFormulaMenu->setToolTip(QStringLiteral("Plantillas de Mate 1–4 y Física 1–3 con campos editables y vista previa en tamaño actual"));
+    btnFormulaMenu->setPopupMode(QToolButton::InstantPopup);
+    btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto* mFormulas = new QMenu(btnFormulaMenu);
+    auto* actOpenBuilder = mFormulas->addAction(QStringLiteral("✎ Abrir constructor de fórmulas..."));
+    connect(actOpenBuilder, &QAction::triggered, this, [this]() {
+        openMathTemplateDialog(QStringLiteral("integral_def"));
+    });
+    mFormulas->addSeparator();
+    for (const QString& cat : MathFormulaCatalog::categories()) {
+        auto* sub = mFormulas->addMenu(cat);
+        for (const auto& tmpl : MathFormulaCatalog::templates()) {
+            if (tmpl.category != cat) {
+                continue;
+            }
+            auto* act = sub->addAction(tmpl.name);
+            act->setStatusTip(tmpl.description);
+            const QString tmplId = tmpl.id;
+            connect(act, &QAction::triggered, this, [this, tmplId]() {
+                openMathTemplateDialog(tmplId);
+            });
+        }
+    }
+    btnFormulaMenu->setMenu(mFormulas);
+    tbTools->addWidget(btnFormulaMenu);
+
     tbTools->addSeparator();
     registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
                        QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"), QStringLiteral("3"));
@@ -1262,6 +1292,45 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::openMathTemplateDialog(const QString& templateId) {
+    if (!m_canvas) {
+        return;
+    }
+    double initialSize = m_canvas->preferredFontSize();
+    if (initialSize <= 0.0) {
+        initialSize = 15.0;
+    }
+
+    MathTemplateDialog dlg(templateId,
+                           m_canvas->textFontFamily(),
+                           m_canvas->color(),
+                           initialSize,
+                           &m_recognizer,
+                           this);
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const double chosenSize = dlg.selectedFontSize();
+    if (m_cmbFontSize && m_canvas->preferredFontSize() > 0.0) {
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (std::abs(m_cmbFontSize->itemData(i).toDouble() - chosenSize) < 0.25) {
+                m_cmbFontSize->blockSignals(true);
+                m_cmbFontSize->setCurrentIndex(i);
+                m_cmbFontSize->blockSignals(false);
+                m_canvas->setPreferredFontSize(chosenSize);
+                break;
+            }
+        }
+    }
+
+    m_canvas->insertMathLatex(dlg.resultLatex(), chosenSize);
+    statusBar()->showMessage(
+        QStringLiteral("Fórmula insertada (%1 pt). Si dejaste cuadros [ ], rellénalos con tu lápiz.")
+            .arg(QString::number(chosenSize, 'g', 3)),
+        4000);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

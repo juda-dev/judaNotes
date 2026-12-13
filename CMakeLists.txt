@@ -40,6 +40,8 @@ add_library(judanotes_core STATIC
     src/io/NotebookIO.cpp
     src/ui/CanvasWidget.h
     src/ui/CanvasWidget.cpp
+    src/ui/MathTemplateDialog.h
+    src/ui/MathTemplateDialog.cpp
 )
 target_include_directories(judanotes_core PUBLIC src ${ONNXRUNTIME_INCLUDE_DIR})
 target_link_libraries(judanotes_core PUBLIC

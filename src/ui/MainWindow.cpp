@@ -501,12 +501,31 @@ void MainWindow::setupMenuAndToolbars() {
                        QStringLiteral("Pluma Matemática (9): integrales con límites, fracciones, raíces, sumatorias y símbolos en tu fuente"), QStringLiteral("9"));
 
     auto* btnFormulaMenu = new QToolButton(this);
+    btnFormulaMenu->setObjectName(QStringLiteral("btnFormulaMenu"));
     btnFormulaMenu->setText(QStringLiteral("∑ Fórmulas"));
     btnFormulaMenu->setToolTip(QStringLiteral("Plantillas de Mate 1–4 y Física 1–3 con campos editables y vista previa en tamaño actual"));
     btnFormulaMenu->setPopupMode(QToolButton::InstantPopup);
     btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto* mFormulas = new QMenu(btnFormulaMenu);
-    auto* actOpenBuilder = mFormulas->addAction(QStringLiteral("✎ Abrir constructor de fórmulas..."));
+
+    const QList<QPair<QString, QString>> quickFormulas = {
+        {QStringLiteral("‖x‖  Magnitud / Norma de vector"), QStringLiteral("magnitud_norma")},
+        {QStringLiteral("‖x‖² Magnitud al cuadrado"), QStringLiteral("magnitud_cuadrada")},
+        {QStringLiteral("|x|   Valor absoluto"), QStringLiteral("valor_absoluto")},
+        {QStringLiteral("√x   Raíz cuadrada"), QStringLiteral("raiz_cuadrada")},
+        {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
+        {QStringLiteral("∫ₐᵇ  Integral definida"), QStringLiteral("integral_def")},
+        {QStringLiteral("lím  Límite"), QStringLiteral("limite")},
+    };
+    for (const auto& qf : quickFormulas) {
+        auto* qAct = mFormulas->addAction(qf.first);
+        const QString tmplId = qf.second;
+        connect(qAct, &QAction::triggered, this, [this, tmplId]() {
+            openMathTemplateDialog(tmplId);
+        });
+    }
+    mFormulas->addSeparator();
+    auto* actOpenBuilder = mFormulas->addAction(QStringLiteral("✎ Abrir constructor completo..."));
     connect(actOpenBuilder, &QAction::triggered, this, [this]() {
         openMathTemplateDialog(QStringLiteral("integral_def"));
     });

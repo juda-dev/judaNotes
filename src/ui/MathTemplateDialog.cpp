@@ -417,11 +417,22 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
         {
             QStringLiteral("magnitud_norma"),
             QStringLiteral("Física 1–3 y Vectores"),
-            QStringLiteral("Magnitud / Norma  (‖v⃗‖)"),
-            QStringLiteral("Norma euclidiana o módulo de un vector sin confundir con 11...11."),
+            QStringLiteral("Magnitud / Norma  (‖v‖)"),
+            QStringLiteral("Norma o magnitud de un vector con doble barra (ej. ‖b‖, ‖a + b‖). Vacío inserta [ ] editable."),
             QStringLiteral("\\left\\|@0@\\right\\|"),
             {
-                {QStringLiteral("expr"), QStringLiteral("Vector o expresión:"), QStringLiteral("ej. b, \\vec{v}, a + b"), QStringLiteral("\\vec{v}")},
+                {QStringLiteral("expr"), QStringLiteral("Contenido dentro de ‖  ‖:"), QStringLiteral("ej. b, a + b, v  (vacío = [ ])"), QStringLiteral("b")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("magnitud_cuadrada"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Magnitud al cuadrado  (‖v‖²)"),
+            QStringLiteral("Norma al cuadrado para producto escalar y energía (‖b‖² = b · b)."),
+            QStringLiteral("\\left\\|@0@\\right\\|^{2}"),
+            {
+                {QStringLiteral("expr"), QStringLiteral("Contenido dentro de ‖  ‖²:"), QStringLiteral("ej. b, v, F  (vacío = [ ])"), QStringLiteral("b")},
             },
             1,
         },
@@ -658,6 +669,13 @@ QString MathFormulaCatalog::normalizeHumanFieldInput(const QString& raw) {
     s = replaceBalancedFunctionCall(s, QStringLiteral("dot"), QStringLiteral("\\dot"));
     s = replaceBalancedFunctionCall(s, QStringLiteral("ddot"), QStringLiteral("\\ddot"));
     s = replaceBalancedFunctionCall(s, QStringLiteral("frac"), QStringLiteral("\\frac"), true);
+
+    static const QRegularExpression reNormPipe(QStringLiteral("(?<!\\\\)\\|\\|([^|]+)\\|\\|"));
+    s.replace(reNormPipe, QStringLiteral("\\left\\| \\1 \\right\\|"));
+    static const QRegularExpression reNormFn(QStringLiteral("(?<![\\\\A-Za-z])(?:norm|mag)\\(([^()]+)\\)"));
+    s.replace(reNormFn, QStringLiteral("\\left\\| \\1 \\right\\|"));
+    static const QRegularExpression reAbsFn(QStringLiteral("(?<![\\\\A-Za-z])abs\\(([^()]+)\\)"));
+    s.replace(reAbsFn, QStringLiteral("\\left| \\1 \\right|"));
 
     // Greek words & common symbols written in plain text (avoid matching already escaped \words).
     struct WordSub {

@@ -15,6 +15,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTextEdit>
@@ -2529,6 +2530,41 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
     REQUIRE(crop.width() < wideSheet.width() * 0.75);
     REQUIRE(crop.height() < wideSheet.height() * 0.55);
 
+    // 7. Magnitude templates (||v|| and ||v||^2) + blank slot fill + norm/||b|| shorthand
+    REQUIRE(MathFormulaCatalog::findById(QStringLiteral("magnitud_cuadrada")) != nullptr);
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("norm(b)")) ==
+            QStringLiteral("\\left\\| b \\right\\|"));
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("||a + b||")) ==
+            QStringLiteral("\\left\\| a + b \\right\\|"));
+
+    dlg.setTemplateById(QStringLiteral("magnitud_norma"));
+    dlg.setFieldValues({QStringLiteral("b")});
+    REQUIRE(dlg.resultLatex() == QStringLiteral("\\left\\|b\\right\\|") ||
+            dlg.resultLatex() == QStringLiteral("\\left\\| b \\right\\|"));
+    dlg.setFieldValues({});
+    REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\slot")));
+
+    MathItem blankMag;
+    blankMag.id = nextItemId();
+    blankMag.pos = QPointF(80.0, 120.0);
+    blankMag.latex = dlg.resultLatex();
+    blankMag.fontFamily = QStringLiteral("Coming Soon");
+    blankMag.fontSize = 15.0;
+    QRectF magSlotRect;
+    for (const auto& t : MathLayout::hitTargets(blankMag)) {
+        if (t.isSlot) {
+            magSlotRect = t.rect;
+            break;
+        }
+    }
+    REQUIRE(magSlotRect.isValid());
+    REQUIRE(MathLayout::fillSlotNear(blankMag, magSlotRect, QStringLiteral("b")));
+    REQUIRE(blankMag.latex.contains(QStringLiteral("b")));
+
+    dlg.setTemplateById(QStringLiteral("magnitud_cuadrada"));
+    dlg.setFieldValues({QStringLiteral("b")});
+    REQUIRE(dlg.resultLatex().contains(QStringLiteral("^{2}")));
+
     std::cout << "[PASS] testMathTemplateCatalogDialogAndSizePresets\n";
 }
 
@@ -2827,6 +2863,18 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     REQUIRE(!widthCombos.isEmpty());
     REQUIRE(widthCombos.first()->isVisible());
     REQUIRE(widthCombos.first()->geometry().right() <= tbTools->rect().right());
+
+    // Verify quick formula menu exposes top-level Magnitude entry without hunting through submenus
+    auto* btnFormulaMenu = tbTools->findChild<QToolButton*>(QStringLiteral("btnFormulaMenu"));
+    REQUIRE(btnFormulaMenu != nullptr && btnFormulaMenu->menu() != nullptr);
+    bool hasTopLevelMagnitude = false;
+    for (QAction* a : btnFormulaMenu->menu()->actions()) {
+        if (a->text().contains(QStringLiteral("Magnitud"), Qt::CaseInsensitive) && !a->menu()) {
+            hasTopLevelMagnitude = true;
+            break;
+        }
+    }
+    REQUIRE(hasTopLevelMagnitude);
 
     std::cout << "[PASS] testMainWindowToolbarNoOverflowAndAnchoredColorMenu\n";
 }

@@ -2608,6 +2608,10 @@ static void testMathProcessTuplesAndNoHallucinations() {
                                    {x + 0.10 * h, y + 0.46 * h}, {x + 0.38 * h, y + 0.50 * h},
                                    {x + 0.42 * h, y + 0.82 * h}, {x + 0.12 * h, y + h}});
                 break;
+            case '7':
+                pushStroke(dst, {{x + 0.06 * h, y + 0.05 * h}, {x + 0.44 * h, y + 0.05 * h},
+                                   {x + 0.18 * h, y + h}});
+                break;
             case '9':
                 pushStroke(dst, {{x + 0.42 * h, y + 0.26 * h}, {x + 0.24 * h, y + 0.04 * h},
                                    {x + 0.08 * h, y + 0.26 * h}, {x + 0.24 * h, y + 0.48 * h},
@@ -2727,6 +2731,48 @@ static void testMathProcessTuplesAndNoHallucinations() {
         const auto resSub = mathRec.recognizeStrokes(subLine);
         REQUIRE(resSub.size() == 1);
         REQUIRE(resSub[0].latex.endsWith(QStringLiteral("_{0} = 3")));
+    }
+
+    // 4) Comma precision in negative coordinate pairs (-9, -7) / -9,-7 / nearly straight commas (never -9/-7 or -91-7!)
+    {
+        for (const QString& pairExpr : {
+                 QStringLiteral("-9, -7"),
+                 QStringLiteral("-9,-7"),
+                 QStringLiteral("(-9, -7)"),
+             }) {
+            const auto resPair = mathRec.recognizeStrokes(buildLine(pairExpr, 100.0, 14.0));
+            REQUIRE(resPair.size() == 1);
+            const QString expected = pairExpr.startsWith(QLatin1Char('('))
+                                         ? QStringLiteral("(-9, -7)")
+                                         : QStringLiteral("-9, -7");
+            REQUIRE(resPair[0].latex == expected);
+        }
+
+        // Also test a nearly vertical straight low comma between -9 and -7 (12 pt size)
+        QVector<Stroke> straightCommaLine;
+        double cx = 40.0;
+        cx = addChar(straightCommaLine, QLatin1Char('-'), cx, 100.0, 12.0);
+        cx = addChar(straightCommaLine, QLatin1Char('9'), cx, 100.0, 12.0);
+        pushStroke(straightCommaLine, {{cx + 2.2, 109.2}, {cx + 1.8, 113.8}});  // 4.6px low baseline comma
+        cx += 5.5;
+        cx = addChar(straightCommaLine, QLatin1Char('-'), cx, 100.0, 12.0);
+        addChar(straightCommaLine, QLatin1Char('7'), cx, 100.0, 12.0);
+        const auto resSC = mathRec.recognizeStrokes(straightCommaLine);
+        REQUIRE(resSC.size() == 1);
+        REQUIRE(resSC[0].latex == QStringLiteral("-9, -7"));
+
+        // Contextual comma edit right next to existing 12pt MathItem "-9" on bottom baseline
+        MathItem negNine;
+        negNine.id = nextItemId();
+        negNine.pos = QPointF(60.0, 100.0);
+        negNine.latex = QStringLiteral("-9");
+        negNine.fontSize = 12.0;
+        negNine.fontFamily = QStringLiteral("Coming Soon");
+        const QRectF nb9 = MathLayout::bounds(negNine);
+        double shiftX = 0.0;
+        REQUIRE(MathLayout::applyContextualEdit(
+            negNine, QRectF(nb9.right() + 2.0, nb9.bottom() - 5.0, 3.0, 6.0), QStringLiteral(","), shiftX));
+        REQUIRE(negNine.latex == QStringLiteral("-9,"));
     }
 
     std::cout << "[PASS] testMathProcessTuplesAndNoHallucinations\n";

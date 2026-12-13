@@ -535,9 +535,56 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
     const double maxBaseH = baseHeights.back();
     const double baseMidY = 0.5 * (baseTop + baseBot);
 
-    enum class Role { Base, Sup, Sub };
+    enum class Role { Base, Sup, Sub, Comma };
     QVector<Role> roles(units.size(), Role::Base);
     bool anyScript = false;
+
+    auto isBaselineCommaUnit = [&](int i, const QRectF& prevAnchorBox) -> bool {
+        if (i <= 0 || units[i].strokes.size() != 1) {
+            return false;
+        }
+        const QRectF& ub = units[i].box;
+        const Stroke& st = units[i].strokes[0];
+        if (st.points.size() < 2) {
+            return false;
+        }
+        const StrokeGeom ug = measureStroke(st, 0);
+        if (isHorizontalBar(ug, 4.0) || ub.height() < ub.width() * 0.72) {
+            return false;
+        }
+        // Real digits '1' and slashes '/' reach up near baseTop; a comma stays in the lower half/baseline foot.
+        if (ub.height() < 2.8 || ub.height() > std::min(12.0, std::max(8.5, maxBaseH * 0.56)) ||
+            ub.width() > std::max(8.5, maxBaseH * 0.48)) {
+            return false;
+        }
+        if (ub.top() < baseBot - maxBaseH * 0.56 || ub.bottom() < baseBot - maxBaseH * 0.16) {
+            return false;
+        }
+        // Must trace downward monotonically (rules out closed oval '0'/'o' or flat loops 'c'/'e').
+        const double dySpan = st.points.last().y - st.points.first().y;
+        if (dySpan < ub.height() * 0.58) {
+            return false;
+        }
+        if (prevAnchorBox.height() < ub.height() * 1.25) {
+            return false;
+        }
+
+        // Distinguish commas (e.g. -9,-7 or (3, 1) or 9,39) from tight numeric subscripts on bare letters (x_1 = 5):
+        const bool leansLeftComma = (st.points.last().x <= st.points.first().x + 0.5) &&
+                                    (ub.height() <= std::max(8.2, maxBaseH * 0.48));
+        const bool nextIsSignOrClose = [&]() {
+            if (i + 1 >= units.size()) return false;
+            if (units[i + 1].strokes.size() == 1 && isHorizontalBar(measureStroke(units[i + 1].strokes[0], 0), 4.0)) {
+                return true;
+            }
+            const QString ng = (units[i + 1].strokes.size() <= 2) ? tryRecognizeGeometricSymbol(units[i + 1].strokes) : QString();
+            return ng == QStringLiteral("-") || ng == QStringLiteral("+") || ng == QStringLiteral(")");
+        }();
+        const bool spacedAfter = (i + 1 < units.size()) &&
+                                 (units[i + 1].box.left() - ub.right() >= std::max(2.5, maxBaseH * 0.18));
+        const bool compactLowTail = (ub.height() <= std::max(7.2, maxBaseH * 0.44)) || (ub.bottom() > baseBot + 1.0);
+        return leansLeftComma || nextIsSignOrClose || spacedAfter || compactLowTail;
+    };
 
     auto isPunctOrBarUnit = [&](const GlyphUnit& u, QString& geoOut) -> bool {
         if (u.strokes.size() <= 2) {
@@ -604,6 +651,13 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
         }
 
         const double gapFromBase = ub.left() - prevBaseBox.right();
+        if (!isOpOrParen && prevAllowsScript && isBaselineCommaUnit(i, prevBaseBox)) {
+            roles[i] = Role::Comma;
+            anyScript = true;
+            prevBaseBox = ub;
+            prevAllowsScript = false;
+            continue;
+        }
         if (prevAllowsScript && !isCommaOrDot && !isPunctOrOp && gapFromBase <= std::max(16.0, baseH * 0.90)) {
             // Superscript may match x-height when base has no ascender (e.g. x^2, r^2), provided it sits clearly raised above baseline & base center.
             const bool smallForSup = ub.height() <= std::max(baseH * 1.05, prevBaseBox.height() * 1.05);
@@ -644,6 +698,19 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
     int idx = 0;
     while (idx < units.size()) {
         const Role r = roles[idx];
+        if (r == Role::Comma) {
+            const QRectF& cb = units[idx].box;
+            bool addSpaceAfter = false;
+            if (idx + 1 < units.size()) {
+                const bool gap = (units[idx + 1].box.left() - cb.right()) >= std::max(7.5, maxBaseH * 0.45);
+                const bool nextSign = (units[idx + 1].strokes.size() == 1 &&
+                                       isHorizontalBar(measureStroke(units[idx + 1].strokes[0], 0), 4.0));
+                addSpaceAfter = gap || nextSign;
+            }
+            out += addSpaceAfter ? QStringLiteral(", ") : QStringLiteral(",");
+            ++idx;
+            continue;
+        }
         QVector<Stroke> seg;
         while (idx < units.size() && roles[idx] == r) {
             seg += units[idx].strokes;
@@ -661,7 +728,7 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
         } else if (r == Role::Sub) {
             out += QStringLiteral("_{") + part + QStringLiteral("}");
         } else {
-            if (!out.isEmpty() && !out.endsWith(QLatin1Char(' '))) {
+            if (!out.isEmpty() && !out.endsWith(QLatin1Char(' ')) && !out.endsWith(QLatin1Char(','))) {
                 out += QLatin1Char(' ');
             }
             out += part;

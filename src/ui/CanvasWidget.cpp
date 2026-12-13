@@ -3777,10 +3777,12 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
         }
         bool anyStrokeStillExists = false;
         QColor inkColor = m_color;
+        double inkWidth = m_strokeWidth;
         for (const auto& s : pg.strokes) {
             if (rm.strokeIds.contains(s.id)) {
                 anyStrokeStillExists = true;
                 inkColor = s.color;
+                inkWidth = s.baseWidth;
                 break;
             }
         }
@@ -3788,18 +3790,59 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             continue;
         }
 
-        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 16.0) && !tryContextualMathEdit(rm, inkColor)) {
+        RecognizedMath adjRm = rm;
+        if (rm.strokeIds.size() == 1) {
+            const QString tok = rm.latex.trimmed();
+            const bool ambigComma =
+                (tok == QStringLiteral("1") || tok == QStringLiteral("l") || tok == QStringLiteral("I") ||
+                 tok == QStringLiteral("|") || tok == QStringLiteral("/") || tok == QStringLiteral("'") ||
+                 tok == QStringLiteral("’") || tok == QStringLiteral("`") || tok == QStringLiteral(")") ||
+                 tok == QStringLiteral(";"));
+            if (ambigComma) {
+                const double bboxPad = std::max(2.0, inkWidth * 1.5);
+                const double drawnNetH = std::max(1.0, rm.bounds.height() - 2.0 * bboxPad);
+                const double drawnNetW = std::max(1.0, rm.bounds.width() - 2.0 * bboxPad);
+                double bestXDist = 1e9;
+                int nearIdx = -1;
+                QRectF nearBox;
+                for (int k = 0; k < pg.maths.size(); ++k) {
+                    const QRectF kb = MathLayout::bounds(pg.maths[k]);
+                    const double vOv = std::min(kb.bottom(), rm.bounds.bottom()) - std::max(kb.top(), rm.bounds.top());
+                    if (vOv < -8.0) continue;
+                    const double xDist = std::max({0.0, rm.bounds.left() - kb.right(), kb.left() - rm.bounds.right()});
+                    if (xDist < bestXDist && xDist <= 140.0) {
+                        bestXDist = xDist;
+                        nearIdx = k;
+                        nearBox = kb;
+                    }
+                }
+                const double bandFontSize = (nearIdx >= 0) ? pg.maths[nearIdx].fontSize
+                                                           : ((m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0);
+                const bool smallSingle = (drawnNetH <= std::max(9.0, bandFontSize * 0.56)) &&
+                                         (drawnNetW <= std::max(8.5, bandFontSize * 0.60));
+                const bool lowPos = (nearIdx < 0)
+                                        ? (drawnNetH <= 7.0 && drawnNetW <= 6.5)
+                                        : (rm.bounds.top() >= nearBox.top() + nearBox.height() * 0.35 &&
+                                           rm.bounds.center().y() >= nearBox.center().y() - 1.0 &&
+                                           drawnNetH <= std::max(8.5, nearBox.height() * 0.62));
+                if (smallSingle && lowPos) {
+                    adjRm.latex = (drawnNetH <= 2.4 && drawnNetW <= 2.4) ? QStringLiteral(".") : QStringLiteral(",");
+                }
+            }
+        }
+
+        if (!tryFillMathSlot(pg, adjRm.bounds, adjRm.latex, 16.0) && !tryContextualMathEdit(adjRm, inkColor)) {
             MathItem mi;
             mi.id = nextItemId();
-            mi.latex = rm.latex;
+            mi.latex = adjRm.latex;
             mi.color = inkColor;
-            mi.fontSize = resolveMathFontSize(rm);
+            mi.fontSize = resolveMathFontSize(adjRm);
             mi.fontFamily = m_textFontFamily;
-            mi.pos = QPointF(std::max(12.0, rm.bounds.left()), std::max(12.0, rm.bounds.top()));
+            mi.pos = QPointF(std::max(12.0, adjRm.bounds.left()), std::max(12.0, adjRm.bounds.top()));
 
             // Center vertically relative to the handwritten equation box, and align gently with same-row equations.
             const QRectF b = MathLayout::bounds(mi);
-            const double dy = rm.bounds.center().y() - b.center().y();
+            const double dy = adjRm.bounds.center().y() - b.center().y();
             mi.pos.setY(std::clamp(mi.pos.y() + dy * 0.85, 12.0, std::max(12.0, pg.height - b.height() - 12.0)));
 
             const QRectF placedBox = MathLayout::bounds(mi);

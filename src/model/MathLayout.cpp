@@ -2209,7 +2209,12 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
     }
 
     // 4) Inline horizontal continuation (append right or prepend left on the same equation baseline).
-    if (sameVertBand && std::abs(strokeBounds.center().y() - itemBox.center().y()) <= std::max(7.0, item.fontSize * 0.55)) {
+    const bool isLowInlinePunct = (rep == QStringLiteral(",") || rep == QStringLiteral("."));
+    const bool vertAlignedForInline =
+        isLowInlinePunct
+            ? (strokeBounds.center().y() >= itemBox.center().y() - 4.0 && strokeBounds.top() <= itemBox.bottom() + 5.0)
+            : (std::abs(strokeBounds.center().y() - itemBox.center().y()) <= std::max(7.0, item.fontSize * 0.55));
+    if (sameVertBand && vertAlignedForInline) {
         const double gapRight = strokeBounds.left() - itemBox.right();
         const double gapLeft = itemBox.left() - strokeBounds.right();
         const double rightThresh = std::max(9.0, item.fontSize * 0.85);

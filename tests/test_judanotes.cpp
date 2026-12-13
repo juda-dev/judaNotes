@@ -5,6 +5,7 @@
 #include "model/MathLayout.h"
 #include "model/NoteTypes.h"
 #include "ui/CanvasWidget.h"
+#include "ui/MathTemplateDialog.h"
 
 #include <QApplication>
 #include <QDir>
@@ -2346,6 +2347,158 @@ static void testMathVectorMagnitudeAndDigitOneSafety() {
     std::cout << "[PASS] testMathVectorMagnitudeAndDigitOneSafety\n";
 }
 
+static void testMathTemplateCatalogDialogAndSizePresets() {
+    // 1. Catalog coverage across Math 1-4 & Physics 1-3
+    const auto& cats = MathFormulaCatalog::categories();
+    const auto& tpls = MathFormulaCatalog::templates();
+    REQUIRE(cats.size() == 5);
+    REQUIRE(tpls.size() >= 30);
+    for (const char* reqId : {
+             "fraccion",
+             "raiz_cuadrada",
+             "raiz_enesima",
+             "limite",
+             "derivada_parcial",
+             "integral_def",
+             "integral_doble",
+             "integral_triple",
+             "integral_cerrada",
+             "sumatoria",
+             "productoria",
+             "edo_lineal_1",
+             "vector",
+             "magnitud_norma",
+             "newton_segunda_ley",
+             "gauss_flujo",
+             "matriz_3x3",
+             "det_3x3",
+             "funcion_trozos_2",
+         }) {
+        REQUIRE(MathFormulaCatalog::findById(QLatin1String(reqId)) != nullptr);
+    }
+
+    // 2. Human shorthand normalization
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("inf")) == QStringLiteral("\\infty"));
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("theta + pi")) == QStringLiteral("\\theta + \\pi"));
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("sqrt(x^2 + 1)")) == QStringLiteral("\\sqrt{x^2 + 1}"));
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("x^(n+1) >= 0")) == QStringLiteral("x^{n+1} \\ge 0"));
+    REQUIRE(MathFormulaCatalog::normalizeHumanFieldInput(QStringLiteral("frac(a, b) +- c")) == QStringLiteral("\\frac{a}{b} \\pm c"));
+
+    // 3. Every template renders cleanly both in empty-slot mode and filled-example mode
+    QImage img(420, 180, QImage::Format_ARGB32);
+    for (const auto& tmpl : tpls) {
+        // Empty fields -> \slot skeletons
+        const QString blankLatex = MathFormulaCatalog::buildLatex(tmpl, {});
+        REQUIRE(!blankLatex.isEmpty());
+        MathItem blankItem;
+        blankItem.id = nextItemId();
+        blankItem.latex = blankLatex;
+        blankItem.fontFamily = QStringLiteral("Coming Soon");
+        blankItem.fontSize = 15.0;
+        const QRectF bbBlank = MathLayout::bounds(blankItem);
+        REQUIRE(bbBlank.width() > 6.0 && bbBlank.height() > 6.0);
+
+        bool expectsSlot = false;
+        for (const auto& f : tmpl.fields) {
+            if (!f.optionalSlotIfEmpty) {
+                expectsSlot = true;
+                break;
+            }
+        }
+        if (expectsSlot) {
+            const auto targets = MathLayout::hitTargets(blankItem);
+            int slotCount = 0;
+            for (const auto& t : targets) {
+                if (t.isSlot) {
+                    ++slotCount;
+                }
+            }
+            REQUIRE(slotCount >= 1);
+        }
+
+        // Example values
+        QStringList examples;
+        for (const auto& f : tmpl.fields) {
+            examples.push_back(f.exampleValue);
+        }
+        const QString filledLatex = MathFormulaCatalog::buildLatex(tmpl, examples);
+        REQUIRE(!filledLatex.isEmpty());
+        MathItem filledItem = blankItem;
+        filledItem.latex = filledLatex;
+        const QRectF bbFilled = MathLayout::bounds(filledItem);
+        REQUIRE(bbFilled.width() > 6.0 && bbFilled.height() > 6.0);
+
+        img.fill(Qt::white);
+        QPainter painter(&img);
+        MathLayout::render(painter, filledItem, true);
+    }
+
+    // 4. MathTemplateDialog interactive state, live preview & size switching
+    MathTemplateDialog dlg(QStringLiteral("raiz_cuadrada"),
+                           QStringLiteral("Coming Soon"),
+                           QColor(15, 23, 42),
+                           24.0,
+                           nullptr);
+    REQUIRE(dlg.selectedTemplateId() == QStringLiteral("raiz_cuadrada"));
+    REQUIRE(std::abs(dlg.selectedFontSize() - 24.0) < 0.1);
+
+    dlg.setFieldValues({QStringLiteral("x^2 + theta")});
+    REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\sqrt{x^2 + \\theta}")));
+
+    dlg.setTemplateById(QStringLiteral("limite"));
+    dlg.setFieldValues({QStringLiteral("x"), QStringLiteral("inf"), QStringLiteral("frac(1, x)")});
+    dlg.setSelectedFontSize(19.0);
+    REQUIRE(std::abs(dlg.selectedFontSize() - 19.0) < 0.1);
+    REQUIRE(dlg.resultLatex() == QStringLiteral("\\lim_{x \\to \\infty} \\frac{1}{x}"));
+
+    // Quadratic formula exercises repeated tokens (@0@, @1@) alongside literal ^{2}
+    dlg.setTemplateById(QStringLiteral("formula_cuadratica"));
+    dlg.setFieldValues({QStringLiteral("2"), QStringLiteral("5"), QStringLiteral("-3")});
+    REQUIRE(dlg.resultLatex().contains(QStringLiteral("5^{2} - 4\\cdot 2\\cdot -3")) ||
+            dlg.resultLatex().contains(QStringLiteral("5^{2} - 4\\cdot2\\cdot-3")));
+
+    // 5. Empty-slot definite integral + pen slot fill + CanvasWidget size preservation
+    dlg.setTemplateById(QStringLiteral("integral_def"));
+    dlg.setFieldValues({});
+    const QString blankIntLatex = dlg.resultLatex();
+    REQUIRE(blankIntLatex.contains(QStringLiteral("\\int")));
+    REQUIRE(blankIntLatex.contains(QStringLiteral("\\slot")));
+
+    Notebook nb;
+    nb.title = QStringLiteral("PlantillasMate");
+    nb.pages.push_back(Page{});
+    CanvasWidget canvas;
+    canvas.resize(800, 600);
+    canvas.setNotebook(&nb);
+    canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+
+    canvas.setPreferredFontSize(0.0);  // Even when Auto is selected on toolbar, dialog size is honored!
+    canvas.insertMathLatex(blankIntLatex, 10.0);
+    canvas.insertMathLatex(QStringLiteral("\\sqrt{x^{2} + 1}"), 15.0);
+    canvas.insertMathLatex(QStringLiteral("\\sqrt{x^{2} + 1}"), 24.0);
+    REQUIRE(nb.pages[0].maths.size() == 3);
+    REQUIRE(std::abs(nb.pages[0].maths[0].fontSize - 10.0) < 0.1);
+    REQUIRE(std::abs(nb.pages[0].maths[1].fontSize - 15.0) < 0.1);
+    REQUIRE(std::abs(nb.pages[0].maths[2].fontSize - 24.0) < 0.1);
+    REQUIRE(MathLayout::bounds(nb.pages[0].maths[2]).height() >
+            MathLayout::bounds(nb.pages[0].maths[1]).height() + 4.0);
+
+    // Fill the first \slot in the inserted blank integral skeleton cleanly
+    MathItem& insertedInt = nb.pages[0].maths[0];
+    QRectF firstSlotRect;
+    for (const auto& t : MathLayout::hitTargets(insertedInt)) {
+        if (t.isSlot) {
+            firstSlotRect = t.rect;
+            break;
+        }
+    }
+    REQUIRE(firstSlotRect.isValid());
+    REQUIRE(MathLayout::fillSlotNear(insertedInt, firstSlotRect, QStringLiteral("0")));
+    REQUIRE(insertedInt.latex.contains(QStringLiteral("0")));
+
+    std::cout << "[PASS] testMathTemplateCatalogDialogAndSizePresets\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -2368,5 +2521,6 @@ int main(int argc, char* argv[]) {
     testMathDigits189AndTableBarrierIsolation();
     testMathRewrittenEngineMath4Physics3();
     testMathVectorMagnitudeAndDigitOneSafety();
+    testMathTemplateCatalogDialogAndSizePresets();
     return 0;
 }

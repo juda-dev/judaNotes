@@ -23,6 +23,7 @@ enum class ToolKind {
     FreePen,          // Freehand calligraphic drawing pen (never converts to text)
     MathPen,          // Math equation pen (integrals, limits, fractions, roots -> formatted math)
     WordHighlighter,  // Click/swipe straight contour highlighter for words and titles
+    HighlightEraser,  // Removes word highlights & highlighter strokes without touching text/ink
     Highlighter,      // Freehand transparent highlighter
     Eraser,
     Lasso,
@@ -96,7 +97,7 @@ struct WordHighlight {
     QString text;
     QString fontFamily = QStringLiteral("Coming Soon");
     double fontSize = 14.0;
-    QColor color = QColor(245, 210, 89);  // Amarillo miel Mildliner
+    QColor color = QColor(242, 193, 78);  // Ámbar dorado editorial
     double thickness = 9.0; // Contour outline glow thickness around letter glyphs
 };
 

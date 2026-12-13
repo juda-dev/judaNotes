@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -20,6 +21,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QTextEdit>
 #include <QTextLayout>
 #include <QPainterPath>
@@ -2967,34 +2969,111 @@ static void testStartupFitWidthAndHuionExpressActions() {
         actNormal->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
 
-        // 5 & 6: Color cycling through cohesive Mildliner study palette and instant Negro tinta reset (#121620)
+        // 5 & 6: Button 5 opens ColorPaletteDialog with all 10 editorial swatches + descriptions and closes on 1 click;
+        // Button 6 resets immediately to Negro tinta (#121620).
         REQUIRE(canvas->color() == QColor(18, 22, 32));
+        bool sawColorDlg = false;
+        int swatchCardsCount = 0;
+        QTimer::singleShot(35, [&]() {
+            auto* dlg = win.findChild<QDialog*>(QStringLiteral("ColorPaletteDialog"));
+            if (!dlg || !dlg->isVisible()) {
+                return;
+            }
+            sawColorDlg = true;
+            for (QPushButton* b : dlg->findChildren<QPushButton*>()) {
+                if (b->objectName().startsWith(QStringLiteral("swatchCard_"))) {
+                    ++swatchCardsCount;
+                }
+            }
+            if (auto* cardSlate = dlg->findChild<QPushButton*>(QStringLiteral("swatchCard_7ba7cc"))) {
+                cardSlate->click();
+            } else {
+                dlg->reject();
+            }
+        });
         actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(37, 84, 168));   // Azul cobalto
-        actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(200, 62, 77));   // Rojo carmesí
-        actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(36, 117, 88));   // Verde bosque
-        actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(110, 76, 158));  // Ciruela estudio
-        actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(245, 210, 89));  // Amarillo miel (Mildliner)
+        REQUIRE(sawColorDlg);
+        REQUIRE(swatchCardsCount == 10);
+        REQUIRE(canvas->color() == QColor(123, 167, 204));  // Azul pizarra aplicado y cerrado en 1 clic
         actBlack->trigger();
-        REQUIRE(canvas->color() == QColor(18, 22, 32));    // Negro tinta
+        REQUIRE(canvas->color() == QColor(18, 22, 32));     // Botón 6 -> Negro tinta
 
-        // Cycle full ring (10 colors) wraps cleanly back to Negro tinta
-        for (int i = 0; i < 10; ++i) {
-            actCycleColor->trigger();
+        // Verify Palabra dropdown exposes "Quitar resaltado" (HighlightEraser) and removes ONLY highlights without deleting text or ink
+        auto* btnWordHl = win.findChild<QToolButton*>(QStringLiteral("btnWordHighlight"));
+        auto* actWordHl = win.findChild<QAction*>(QStringLiteral("actWordHighlight"));
+        auto* actRemoveHl = win.findChild<QAction*>(QStringLiteral("actHighlightEraser"));
+        REQUIRE(btnWordHl && btnWordHl->menu() && actWordHl && actRemoveHl);
+        {
+            Notebook* nbPtr = canvas->notebook();
+            REQUIRE(nbPtr != nullptr && !nbPtr->pages.isEmpty());
+            Page& pg0 = nbPtr->pages[0];
+            TextItem ti{nextItemId(), QPointF(90.0, 90.0), QStringLiteral("Teorema"), QColor(18, 22, 32), 20.0, QStringLiteral("Coming Soon")};
+            pg0.texts.push_back(ti);
+            WordHighlight wh{nextItemId(), QPointF(90.0, 90.0), QStringLiteral("Teorema"), QStringLiteral("Coming Soon"), 20.0, QColor(242, 193, 78), 9.0};
+            pg0.wordHighlights.push_back(wh);
+
+            Stroke hlStroke;
+            hlStroke.id = nextItemId();
+            hlStroke.color = QColor(132, 184, 153);
+            hlStroke.baseWidth = 12.0;
+            hlStroke.isHighlighter = true;
+            hlStroke.layer = 1;
+            hlStroke.points = {{85.0, 150.0, 0.5f}, {200.0, 150.0, 0.5f}};
+            pg0.strokes.push_back(hlStroke);
+
+            Stroke inkStroke;
+            inkStroke.id = nextItemId();
+            inkStroke.color = QColor(18, 22, 32);
+            inkStroke.baseWidth = 1.5;
+            inkStroke.isHighlighter = false;
+            inkStroke.layer = 1;
+            inkStroke.points = {{90.0, 150.0, 0.6f}, {195.0, 150.0, 0.6f}};
+            pg0.strokes.push_back(inkStroke);
+
+            canvas->refreshAllPages();
+            canvas->setTool(ToolKind::HighlightEraser);
+            // Sweep across both "Teorema" WordHighlight and the Highlighter stroke underneath
+            const QPointF wStart = QPointF(canvas->width() * 0.5 - 240.0, 120.0);
+            const QPointF wEnd = QPointF(canvas->width() * 0.5 + 240.0, 175.0);
+            const QPoint vpCenterTop(scrollArea->viewport()->width() / 2, 140);
+            Q_UNUSED(wStart);
+            Q_UNUSED(wEnd);
+            Q_UNUSED(vpCenterTop);
+
+            // Convert page rectangle (70, 75)-(220, 165) to widget coords via mouse events on canvas
+            // First place page near top of viewport so coordinates are clean
+            scrollArea->verticalScrollBar()->setValue(0);
+            QApplication::processEvents();
+            const double z = canvas->zoom();
+            const double leftOff = std::max(10.0, (canvas->width() - pg0.width * z) * 0.5);
+            const QPointF p1(leftOff + 70.0 * z, 10.0 + 75.0 * z + (canvas->rulersVisible() ? 22.0 : 0.0));
+            const QPointF p2(leftOff + 220.0 * z, 10.0 + 165.0 * z + (canvas->rulersVisible() ? 22.0 : 0.0));
+            QMouseEvent evP(QEvent::MouseButtonPress, p1, p1, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent evM(QEvent::MouseMove, p2, p2, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent evR(QEvent::MouseButtonRelease, p2, p2, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &evP);
+            QApplication::sendEvent(canvas, &evM);
+            QApplication::sendEvent(canvas, &evR);
+
+            REQUIRE(pg0.wordHighlights.isEmpty());
+            REQUIRE(pg0.texts.size() == 1);      // Text preserved!
+            REQUIRE(pg0.strokes.size() == 1);    // Only inkStroke remains; hlStroke removed!
+            REQUIRE(!pg0.strokes[0].isHighlighter);
+
+            // Clean up synthetic items before testing paste count
+            pg0.texts.clear();
+            pg0.strokes.clear();
+            canvas->undoStack()->clear();
+            canvas->refreshAllPages();
         }
-        REQUIRE(canvas->color() == QColor(18, 22, 32));
 
-        // Verify WordHighlight renders cleanly without crashing and falls back to Mildliner honey yellow on black ink
+        // Verify WordHighlight renders cleanly with new editorial palette
         {
             WordHighlight wh;
             wh.text = QStringLiteral("Matemáticas");
             wh.pos = QPointF(40, 40);
             wh.fontSize = 24.0;
-            wh.color = QColor(245, 164, 106);  // Durazno cálido Mildliner
+            wh.color = QColor(242, 193, 78);  // Ámbar dorado
             QImage out(320, 90, QImage::Format_ARGB32_Premultiplied);
             out.fill(Qt::white);
             QPainter p(&out);

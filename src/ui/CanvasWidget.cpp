@@ -1398,7 +1398,7 @@ QRectF CanvasWidget::textItemBounds(const TextItem& t, double pageWidth) const {
 QColor CanvasWidget::effectiveHighlightColor() const {
     const double lum = 0.299 * m_color.red() + 0.587 * m_color.green() + 0.114 * m_color.blue();
     if (lum < 75.0) {
-        return QColor(245, 210, 89);
+        return QColor(242, 193, 78);
     }
     return m_color;
 }
@@ -1579,6 +1579,36 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
         pg.strokes.push_back(std::move(hl));
     }
     pushPageSnapshot(pageIdx, QStringLiteral("Resaltar palabra"), before);
+}
+
+void CanvasWidget::removeHighlightsInRect(int pageIdx, QPointF startPos, QPointF endPos) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return;
+    }
+    Page& pg = m_notebook->pages[pageIdx];
+    const QRectF dragRect = QRectF(startPos, endPos).normalized().adjusted(-4.0, -4.0, 4.0, 4.0);
+    Page before = pg;
+    bool removed = false;
+
+    for (int wi = pg.wordHighlights.size() - 1; wi >= 0; --wi) {
+        if (Beautifier::wordHighlightBounds(pg.wordHighlights[wi]).intersects(dragRect)) {
+            m_selectedWordHighlightIds.remove(pg.wordHighlights[wi].id);
+            pg.wordHighlights.removeAt(wi);
+            removed = true;
+        }
+    }
+    for (int si = pg.strokes.size() - 1; si >= 0; --si) {
+        const Stroke& ex = pg.strokes[si];
+        if (ex.isHighlighter && ex.layer != 0 && strokeIntersectsRect(ex, dragRect)) {
+            m_selectedStrokeIds.remove(ex.id);
+            pg.strokes.removeAt(si);
+            removed = true;
+        }
+    }
+    if (removed) {
+        pushPageSnapshot(pageIdx, QStringLiteral("Quitar resaltado"), before);
+        emit statusMessage(QStringLiteral("Resaltado quitado sin modificar el texto."));
+    }
 }
 
 void CanvasWidget::renderPageItems(QPainter& p,
@@ -1920,11 +1950,14 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
                 m_activeEffectiveTool == ToolKind::MathPen ||
                 m_activeEffectiveTool == ToolKind::Highlighter) {
                 renderStroke(p, m_activeStroke);
-            } else if (m_activeEffectiveTool == ToolKind::WordHighlighter) {
+            } else if (m_activeEffectiveTool == ToolKind::WordHighlighter ||
+                       m_activeEffectiveTool == ToolKind::HighlightEraser) {
                 const QRectF box = QRectF(m_shapeStart, m_shapeEnd).normalized();
-                QColor hc = effectiveHighlightColor();
+                const QColor hc = (m_activeEffectiveTool == ToolKind::HighlightEraser)
+                                      ? QColor(200, 90, 72)
+                                      : effectiveHighlightColor();
                 QColor fillHc = hc;
-                fillHc.setAlpha(45);
+                fillHc.setAlpha(42);
                 p.setBrush(fillHc);
                 p.setPen(QPen(hc.darker(115), 1.0 / m_zoom, Qt::DashLine));
                 p.drawRoundedRect(box, 4.0, 4.0);
@@ -2242,7 +2275,7 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
         return;
     }
 
-    if (effectiveTool == ToolKind::WordHighlighter) {
+    if (effectiveTool == ToolKind::WordHighlighter || effectiveTool == ToolKind::HighlightEraser) {
         m_shapeStart = pagePos;
         m_shapeEnd = pagePos;
         m_drawing = true;
@@ -2337,7 +2370,8 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
         return;
     }
 
-    if (m_activeEffectiveTool == ToolKind::WordHighlighter) {
+    if (m_activeEffectiveTool == ToolKind::WordHighlighter ||
+        m_activeEffectiveTool == ToolKind::HighlightEraser) {
         m_shapeEnd = pagePos;
         update(pageRectWidget(m_activePage).toAlignedRect());
         return;
@@ -2529,10 +2563,15 @@ void CanvasWidget::endPointer() {
         return;
     }
 
-    if (m_activeEffectiveTool == ToolKind::WordHighlighter) {
+    if (m_activeEffectiveTool == ToolKind::WordHighlighter ||
+        m_activeEffectiveTool == ToolKind::HighlightEraser) {
         m_drawing = false;
         m_activePage = -1;
-        applyWordHighlight(pgIdx, m_shapeStart, m_shapeEnd);
+        if (m_activeEffectiveTool == ToolKind::HighlightEraser) {
+            removeHighlightsInRect(pgIdx, m_shapeStart, m_shapeEnd);
+        } else {
+            applyWordHighlight(pgIdx, m_shapeStart, m_shapeEnd);
+        }
         update();
         return;
     }

@@ -184,6 +184,7 @@ private:
 
     QColor effectiveHighlightColor() const;
     void applyWordHighlight(int pageIdx, QPointF startPos, QPointF endPos);
+    void removeHighlightsInRect(int pageIdx, QPointF startPos, QPointF endPos);
 
     void beginPointer(int pageIdx, const QPointF& pagePos, float pressure, ToolKind effectiveTool);
     void movePointer(const QPointF& pagePos, float pressure);

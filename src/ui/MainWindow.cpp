@@ -12,6 +12,7 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -310,7 +311,7 @@ void MainWindow::setupMenuAndToolbars() {
 
     huionMenu->addAction(actPaste);
 
-    auto* actCycleColor = huionMenu->addAction(QStringLiteral("Siguiente color de la paleta [Botón 5]"), this, &MainWindow::cycleNextColor);
+    auto* actCycleColor = huionMenu->addAction(QStringLiteral("Abrir selector de colores con guía [Botón 5]"), this, &MainWindow::openColorPaletteDialog);
     actCycleColor->setObjectName(QStringLiteral("actCycleColor"));
     actCycleColor->setShortcuts({QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))});
 
@@ -585,8 +586,28 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addWidget(btnFormulaMenu);
 
     tbTools->addSeparator();
-    registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
-                       QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"), QStringLiteral("3"));
+    auto* actWordHl = registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
+                                         QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"),
+                                         QStringLiteral("3"), false);
+    actWordHl->setObjectName(QStringLiteral("actWordHighlight"));
+    auto* actRemoveHl = registerToolAction(
+        QStringLiteral("🧹 Sin resalt."), ToolKind::HighlightEraser,
+        QStringLiteral("Quitar resaltado: arrastra o toca sobre palabras/trazos resaltados para quitar solo el resaltado sin borrar el texto"),
+        {}, false);
+    actRemoveHl->setObjectName(QStringLiteral("actHighlightEraser"));
+    auto* btnWordHl = new QToolButton(this);
+    btnWordHl->setObjectName(QStringLiteral("btnWordHighlight"));
+    btnWordHl->setDefaultAction(actWordHl);
+    btnWordHl->setPopupMode(QToolButton::MenuButtonPopup);
+    auto* mWordHlMenu = new QMenu(btnWordHl);
+    mWordHlMenu->addAction(actWordHl);
+    mWordHlMenu->addAction(actRemoveHl);
+    connect(mWordHlMenu, &QMenu::triggered, this, [btnWordHl](QAction* chosen) {
+        btnWordHl->setDefaultAction(chosen);
+    });
+    btnWordHl->setMenu(mWordHlMenu);
+    tbTools->addWidget(btnWordHl);
+
     registerToolAction(QStringLiteral("🖍 Libre"), ToolKind::Highlighter,
                        QStringLiteral("Resaltador Libre (4): trazo libre transparente debajo del texto"), QStringLiteral("4"));
 
@@ -711,44 +732,33 @@ void MainWindow::setupMenuAndToolbars() {
 
     tbTools->addSeparator();
 
-    struct StudyColorSpec {
-        QString name;
-        QColor color;
-        QString roleHint;
-        bool isHighlighter;
-    };
-    const QVector<StudyColorSpec> studyPalette = {
-        // Fila 1: Tintas académicas (escritura, fórmulas, ejes y anotaciones)
-        {QStringLiteral("Negro tinta"), QColor(18, 22, 32), QStringLiteral("Texto normal, definiciones, tablas y fórmulas base"), false},
-        {QStringLiteral("Azul cobalto"), QColor(37, 84, 168), QStringLiteral("Subtítulos en tinta, variables, teoremas y ejes"), false},
-        {QStringLiteral("Rojo carmesí"), QColor(200, 62, 77), QStringLiteral("Alertas, signos clave, errores comunes y resultados"), false},
-        {QStringLiteral("Verde bosque"), QColor(36, 117, 88), QStringLiteral("Ejemplos resueltos, comprobaciones y gráficas"), false},
-        {QStringLiteral("Ciruela estudio"), QColor(110, 76, 158), QStringLiteral("Dudas, preguntas de examen y notas al margen"), false},
-        // Fila 2: Resaltadores estilo Zebra Mildliner (títulos y apuntes sin saturar)
-        {QStringLiteral("Amarillo miel (Mildliner)"), QColor(245, 210, 89), QStringLiteral("Ideas clave, definiciones y fórmulas principales"), true},
-        {QStringLiteral("Durazno cálido (Mildliner)"), QColor(245, 164, 106), QStringLiteral("Títulos principales y encabezados de tema"), true},
-        {QStringLiteral("Azul serenidad (Mildliner)"), QColor(120, 183, 232), QStringLiteral("Subtítulos, conceptos base y categorías"), true},
-        {QStringLiteral("Verde menta (Mildliner)"), QColor(111, 199, 158), QStringLiteral("Encabezados de tablas, pasos y procesos"), true},
-        {QStringLiteral("Rosa palo (Mildliner)"), QColor(232, 146, 178), QStringLiteral("Recordatorios de examen, excepciones y contrastes"), true},
+    m_studyColors = {
+        // Columna 1: Tintas editoriales (cuerpo, fórmulas, ejes y anotaciones)
+        {QStringLiteral("Negro tinta"), QColor(18, 22, 32), QStringLiteral("Texto principal, cuerpo de apuntes, tablas y ecuaciones base."), false},
+        {QStringLiteral("Índigo profundo"), QColor(43, 76, 126), QStringLiteral("Subtítulos en tinta, nombres de teoremas, vectores y ejes."), false},
+        {QStringLiteral("Terracota coral"), QColor(200, 90, 72), QStringLiteral("Resultados finales, signos clave, errores que evitar y alertas."), false},
+        {QStringLiteral("Salvia oscuro"), QColor(47, 111, 94), QStringLiteral("Pasos de demostración, comprobaciones y segundas curvas."), false},
+        {QStringLiteral("Berenjena cálida"), QColor(122, 73, 104), QStringLiteral("Dudas de clase, preguntas de parcial y notas al margen."), false},
+        // Columna 2: Resaltadores editoriales armónicos (combinan limpios entre sí)
+        {QStringLiteral("Ámbar dorado"), QColor(242, 193, 78), QStringLiteral("Títulos principales, fórmulas centrales e ideas que memorizar."), true},
+        {QStringLiteral("Coral melocotón"), QColor(240, 138, 108), QStringLiteral("Conceptos clave, advertencias importantes y puntos de examen."), true},
+        {QStringLiteral("Azul pizarra"), QColor(123, 167, 204), QStringLiteral("Subtítulos, definiciones técnicas y vocabulario (ej. Escalar, Vector)."), true},
+        {QStringLiteral("Salvia fresca"), QColor(132, 184, 153), QStringLiteral("Encabezados de tablas, procesos paso a paso y ejemplos resueltos."), true},
+        {QStringLiteral("Malva rosado"), QColor(201, 150, 184), QStringLiteral("Notas secundarias, excepciones y contrastes entre métodos."), true},
     };
     const QList<QPair<QString, QColor>> quickInkColors = {
-        {studyPalette[0].name + QStringLiteral(" — ") + studyPalette[0].roleHint, studyPalette[0].color},
-        {studyPalette[1].name + QStringLiteral(" — ") + studyPalette[1].roleHint, studyPalette[1].color},
-        {studyPalette[2].name + QStringLiteral(" — ") + studyPalette[2].roleHint, studyPalette[2].color},
-        {studyPalette[5].name + QStringLiteral(" — ") + studyPalette[5].roleHint, studyPalette[5].color},
+        {m_studyColors[0].name + QStringLiteral(" — ") + m_studyColors[0].roleHint, m_studyColors[0].color},
+        {m_studyColors[1].name + QStringLiteral(" — ") + m_studyColors[1].roleHint, m_studyColors[1].color},
+        {m_studyColors[2].name + QStringLiteral(" — ") + m_studyColors[2].roleHint, m_studyColors[2].color},
+        {m_studyColors[5].name + QStringLiteral(" — ") + m_studyColors[5].roleHint, m_studyColors[5].color},
     };
-    m_paletteColors.clear();
-    for (const auto& sp : studyPalette) {
-        m_paletteColors.push_back({sp.name, sp.color});
-    }
-    m_paletteColorIndex = 0;
 
     // Anchored Color + Thickness dropdown right under the button (never jumps to bottom-left via toolbar overflow!)
     m_btnActiveColor = new QToolButton(this);
     m_btnActiveColor->setObjectName(QStringLiteral("btnActiveColor"));
     m_btnActiveColor->setFixedSize(40, 24);
     m_btnActiveColor->setPopupMode(QToolButton::InstantPopup);
-    m_btnActiveColor->setToolTip(QStringLiteral("Color activo y paleta estudio Mildliner (+ grosor) aquí mismo"));
+    m_btnActiveColor->setToolTip(QStringLiteral("Color activo, paleta armónica y grosor (Botón 5 abre guía completa)"));
 
     auto* mColorMenu = new QMenu(m_btnActiveColor);
     mColorMenu->setStyleSheet(QStringLiteral("QMenu { background: #1e2430; border: 1px solid #3e4758; padding: 6px; }"));
@@ -764,7 +774,7 @@ void MainWindow::setupMenuAndToolbars() {
 
         auto* row = new QHBoxLayout();
         row->setSpacing(6);
-        for (const auto& sp : studyPalette) {
+        for (const auto& sp : m_studyColors) {
             if (sp.isHighlighter != wantHighlighter) {
                 continue;
             }
@@ -783,8 +793,19 @@ void MainWindow::setupMenuAndToolbars() {
         }
         popLay->addLayout(row);
     };
-    addPaletteSection(QStringLiteral("Tintas · Escritura, fórmulas y planos"), false);
-    addPaletteSection(QStringLiteral("Resaltadores Mildliner · Títulos y apuntes"), true);
+    addPaletteSection(QStringLiteral("Tintas · Escritura, fórmulas y ejes"), false);
+    addPaletteSection(QStringLiteral("Resaltadores · Títulos, tablas y claves"), true);
+
+    auto* btnGuidePop = new QPushButton(QStringLiteral("Abrir selector con guía de colores (Botón 5)"), popHost);
+    btnGuidePop->setStyleSheet(
+        QStringLiteral("QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
+                       "border-radius: 4px; padding: 4px 8px; font-weight: 600; }"
+                       "QPushButton:hover { background: #31405a; }"));
+    connect(btnGuidePop, &QPushButton::clicked, this, [this, mColorMenu]() {
+        mColorMenu->close();
+        openColorPaletteDialog();
+    });
+    popLay->addWidget(btnGuidePop);
 
     auto* btnCustomPop = new QPushButton(QStringLiteral("+ Elegir otro color..."), popHost);
     btnCustomPop->setStyleSheet(
@@ -880,12 +901,6 @@ void MainWindow::setupMenuAndToolbars() {
 }
 
 void MainWindow::applySelectedColor(const QColor& c) {
-    for (int i = 0; i < m_paletteColors.size(); ++i) {
-        if (m_paletteColors[i].second == c) {
-            m_paletteColorIndex = i;
-            break;
-        }
-    }
     m_canvas->setColor(c);
     m_canvas->recolorSelection(c);
     if (m_btnActiveColor) {
@@ -940,14 +955,152 @@ void MainWindow::cycleFontSizeGroup(const QVector<double>& presetsPt) {
     selectFontSizePreset(nextPt);
 }
 
-void MainWindow::cycleNextColor() {
-    if (m_paletteColors.isEmpty()) {
+void MainWindow::openColorPaletteDialog() {
+    if (m_activeColorDlg) {
+        m_activeColorDlg->reject();
         return;
     }
-    m_paletteColorIndex = (m_paletteColorIndex + 1) % m_paletteColors.size();
-    const auto& entry = m_paletteColors[m_paletteColorIndex];
-    applySelectedColor(entry.second);
-    statusBar()->showMessage(QStringLiteral("Color: %1").arg(entry.first), 2500);
+
+    QDialog dlg(this);
+    m_activeColorDlg = &dlg;
+    dlg.setObjectName(QStringLiteral("ColorPaletteDialog"));
+    dlg.setWindowTitle(QStringLiteral("Paleta armónica y guía de uso — JuDa Notes"));
+    dlg.setMinimumWidth(740);
+    dlg.setStyleSheet(QStringLiteral("QDialog { background: #161b24; color: #f1f5f9; }"));
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(18, 16, 18, 14);
+    root->setSpacing(12);
+
+    auto* lblTitle = new QLabel(QStringLiteral("Selector de colores para apuntes armónicos"), &dlg);
+    lblTitle->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: bold; color: #f8fafc;"));
+    root->addWidget(lblTitle);
+
+    auto* lblSub = new QLabel(
+        QStringLiteral("Colores calibrados para combinar bien entre sí sobre papel blanco. Haz clic en cualquiera para aplicarlo y cerrar."),
+        &dlg);
+    lblSub->setWordWrap(true);
+    lblSub->setStyleSheet(QStringLiteral("font-size: 12px; color: #94a3b8;"));
+    root->addWidget(lblSub);
+
+    auto* cols = new QHBoxLayout();
+    cols->setSpacing(14);
+    const QColor activeColor = m_canvas ? m_canvas->color() : QColor(18, 22, 32);
+
+    auto buildGroupColumn = [&](const QString& heading, const QString& accentCss, bool wantHighlighter) {
+        auto* colWidget = new QWidget(&dlg);
+        auto* colLay = new QVBoxLayout(colWidget);
+        colLay->setContentsMargins(0, 4, 0, 0);
+        colLay->setSpacing(8);
+
+        auto* lblHead = new QLabel(heading, colWidget);
+        lblHead->setStyleSheet(accentCss + QStringLiteral(" font-size: 12.5px; font-weight: bold; padding-bottom: 2px;"));
+        colLay->addWidget(lblHead);
+
+        for (const auto& sp : m_studyColors) {
+            if (sp.isHighlighter != wantHighlighter) {
+                continue;
+            }
+            const bool isActive = (sp.color == activeColor);
+            auto* card = new QPushButton(colWidget);
+            card->setObjectName(QStringLiteral("swatchCard_") + sp.color.name().mid(1));
+            card->setCursor(Qt::PointingHandCursor);
+            card->setMinimumSize(330, 58);
+            card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+            card->setStyleSheet(
+                QStringLiteral("QPushButton { background: %1; border: %2; border-radius: 8px; text-align: left; padding: 0px; }"
+                               "QPushButton:hover { background: #263042; border: 1.5px solid #93c5fd; }"
+                               "QPushButton:pressed { background: #2f3b52; }")
+                    .arg(isActive ? QStringLiteral("#222c3d") : QStringLiteral("#1d2330"),
+                         isActive ? QStringLiteral("2px solid #60a5fa") : QStringLiteral("1px solid #334155")));
+
+            auto* cardLay = new QHBoxLayout(card);
+            cardLay->setContentsMargins(10, 8, 10, 8);
+            cardLay->setSpacing(10);
+
+            auto* pill = new QLabel(card);
+            pill->setFixedSize(28, 28);
+            pill->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            pill->setStyleSheet(
+                QStringLiteral("background: %1; border: 1.5px solid %2; border-radius: 14px;")
+                    .arg(sp.color.name(),
+                         sp.color.lightness() < 60 ? QStringLiteral("#94a3b8") : QStringLiteral("rgba(255,255,255,0.35)")));
+            cardLay->addWidget(pill, 0, Qt::AlignVCenter);
+
+            auto* txtCol = new QVBoxLayout();
+            txtCol->setContentsMargins(0, 0, 0, 0);
+            txtCol->setSpacing(2);
+
+            auto* topRow = new QHBoxLayout();
+            topRow->setContentsMargins(0, 0, 0, 0);
+            topRow->setSpacing(6);
+            auto* lblName = new QLabel(sp.name, card);
+            lblName->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            lblName->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: bold; color: #f8fafc; background: transparent;"));
+            topRow->addWidget(lblName);
+            if (isActive) {
+                auto* badge = new QLabel(QStringLiteral("Activo"), card);
+                badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+                badge->setStyleSheet(
+                    QStringLiteral("font-size: 10.5px; font-weight: bold; color: #93c5fd; "
+                                   "background: rgba(59, 130, 246, 0.24); border-radius: 4px; padding: 1px 6px;"));
+                topRow->addWidget(badge);
+            }
+            topRow->addStretch(1);
+            txtCol->addLayout(topRow);
+
+            auto* lblDesc = new QLabel(sp.roleHint, card);
+            lblDesc->setWordWrap(true);
+            lblDesc->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            lblDesc->setStyleSheet(QStringLiteral("font-size: 11.5px; color: #cbd5e1; background: transparent;"));
+            txtCol->addWidget(lblDesc);
+
+            cardLay->addLayout(txtCol, 1);
+
+            connect(card, &QPushButton::clicked, &dlg, [this, &dlg, sp]() {
+                applySelectedColor(sp.color);
+                statusBar()->showMessage(QStringLiteral("Color: %1 — %2").arg(sp.name, sp.roleHint), 3500);
+                dlg.accept();
+            });
+            colLay->addWidget(card);
+        }
+        colLay->addStretch(1);
+        return colWidget;
+    };
+
+    cols->addWidget(buildGroupColumn(
+        QStringLiteral("✒ Tintas · Escritura, fórmulas y diagramas"), QStringLiteral("color: #93c5fd;"), false), 1);
+    cols->addWidget(buildGroupColumn(
+        QStringLiteral("🖍 Resaltadores · Títulos, tablas y claves"), QStringLiteral("color: #fcd34d;"), true), 1);
+    root->addLayout(cols);
+
+    auto* footer = new QHBoxLayout();
+    auto* btnCustom = new QPushButton(QStringLiteral("+ Elegir otro color personalizado..."), &dlg);
+    btnCustom->setStyleSheet(
+        QStringLiteral("QPushButton { background: #242c3b; color: #e2e8f0; border: 1px solid #475569; border-radius: 5px; padding: 6px 12px; }"
+                       "QPushButton:hover { background: #303b4f; }"));
+    connect(btnCustom, &QPushButton::clicked, &dlg, [this, &dlg, activeColor]() {
+        const QColor c = QColorDialog::getColor(activeColor, &dlg, QStringLiteral("Elegir color personalizado"));
+        if (c.isValid()) {
+            applySelectedColor(c);
+            statusBar()->showMessage(QStringLiteral("Color personalizado: %1").arg(c.name()), 3000);
+            dlg.accept();
+        }
+    });
+    auto* btnClose = new QPushButton(QStringLiteral("Cerrar (Esc)"), &dlg);
+    btnClose->setStyleSheet(
+        QStringLiteral("QPushButton { background: #242c3b; color: #cbd5e1; border: 1px solid #475569; border-radius: 5px; padding: 6px 14px; }"
+                       "QPushButton:hover { background: #303b4f; }"));
+    connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::reject);
+    footer->addWidget(btnCustom);
+    footer->addStretch(1);
+    footer->addWidget(btnClose);
+    root->addLayout(footer);
+
+    dlg.adjustSize();
+    dlg.move(geometry().center() - QPoint(dlg.width() / 2, dlg.height() / 2));
+    dlg.exec();
+    m_activeColorDlg = nullptr;
 }
 
 void MainWindow::selectBlackColor() {

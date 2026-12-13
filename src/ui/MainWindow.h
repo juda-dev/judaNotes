@@ -6,6 +6,7 @@
 
 #include <QMainWindow>
 #include <QPair>
+#include <QPointer>
 #include <QTimer>
 #include <QVector>
 
@@ -13,6 +14,7 @@ class QAction;
 class QActionGroup;
 class QCheckBox;
 class QComboBox;
+class QDialog;
 class QDockWidget;
 class QEvent;
 class QFileSystemModel;
@@ -73,7 +75,7 @@ private:
     void applySelectedColor(const QColor& c);
     void selectFontSizePreset(double pointSize);
     void cycleFontSizeGroup(const QVector<double>& presetsPt);
-    void cycleNextColor();
+    void openColorPaletteDialog();
     void selectBlackColor();
     void onPasteAction();
     void syncToolButton(ToolKind kind);
@@ -115,8 +117,14 @@ private:
     QToolButton* m_btnFitPage = nullptr;
     QToolButton* m_btnFitWidth = nullptr;
 
-    QVector<QPair<QString, QColor>> m_paletteColors;
-    int m_paletteColorIndex = 0;
+    struct StudyColorSpec {
+        QString name;
+        QColor color;
+        QString roleHint;
+        bool isHighlighter = false;
+    };
+    QVector<StudyColorSpec> m_studyColors;
+    QPointer<QDialog> m_activeColorDlg;
 
     QTimer m_autosaveTimer;
     QTimer m_thumbRefreshTimer;

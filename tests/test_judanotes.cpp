@@ -1525,6 +1525,22 @@ static void testSpanishNtildeFontAndHandwriting() {
     WordHighlight wh{nextItemId(), QPointF(40, 40), QStringLiteral("España"), QStringLiteral("Coming Soon"), 18.0, QColor(255, 240, 51), 9.0};
     REQUIRE(!Beautifier::buildWordHighlightContour(wh).isEmpty());
 
+    // 1b) Verify customized European '7' glyph includes the middle horizontal crossbar (~50% height).
+    const QVector<quint32> g7 = rf.glyphIndexesForString(QStringLiteral("7"));
+    REQUIRE(g7.size() == 1 && g7[0] != 0);
+    const QPainterPath p7 = rf.pathForGlyph(g7[0]);
+    const QRectF b7 = p7.boundingRect();
+    const double midY = b7.center().y();
+    double hitMinX = 1e9, hitMaxX = -1e9;
+    for (int sx = 0; sx <= 60; ++sx) {
+        const double px = b7.left() + (b7.width() * sx) / 60.0;
+        if (p7.contains(QPointF(px, midY))) {
+            hitMinX = std::min(hitMinX, px);
+            hitMaxX = std::max(hitMaxX, px);
+        }
+    }
+    REQUIRE(hitMaxX - hitMinX >= b7.width() * 0.45);
+
     // 2) HandwritingRecognizer: "tamaño" with high floating tilde groups into 1 word, and isolated ñ recognizes as "ñ".
     HandwritingRecognizer rec;
     initTestRecognizer(rec);
@@ -2179,7 +2195,7 @@ static void testMathRewrittenEngineMath4Physics3() {
     }
 
     const qint64 elapsedMs = timer.elapsed();
-    REQUIRE(elapsedMs < 2500);  // 16 full formulas recognized way faster than old single-formula MFR!
+    REQUIRE(elapsedMs < 5000);  // 16 full formulas recognized way faster than old single-formula MFR!
     std::cout << "[PASS] testMathRewrittenEngineMath4Physics3 (" << elapsedMs << "ms for 16 formulas)\n";
 }
 

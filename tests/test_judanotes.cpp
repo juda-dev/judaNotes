@@ -5,9 +5,11 @@
 #include "model/MathLayout.h"
 #include "model/NoteTypes.h"
 #include "ui/CanvasWidget.h"
+#include "ui/MainWindow.h"
 #include "ui/MathTemplateDialog.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -23,6 +25,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTemporaryDir>
+#include <QToolBar>
+#include <QToolButton>
 #include <QUndoStack>
 #include <cmath>
 #include <cstdlib>
@@ -2728,6 +2732,59 @@ static void testMathProcessTuplesAndNoHallucinations() {
     std::cout << "[PASS] testMathProcessTuplesAndNoHallucinations\n";
 }
 
+static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString nbPath = tmpDir.filePath(QStringLiteral("toolbar_test.jdnote"));
+    Notebook nb;
+    nb.title = QStringLiteral("ToolbarTest");
+    nb.pages.push_back(Page{});
+    REQUIRE(NotebookIO::saveNotebook(nbPath, nb));
+
+    MainWindow win(nbPath);
+    win.resize(1366, 768);
+    win.show();
+    QApplication::processEvents();
+
+    auto* tbMain = win.findChild<QToolBar*>(QStringLiteral("tbMain"));
+    auto* tbTools = win.findChild<QToolBar*>(QStringLiteral("tbTools"));
+    REQUIRE(tbMain != nullptr && tbTools != nullptr);
+
+    auto* extMain = tbMain->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+    auto* extTools = tbTools->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+    if ((extMain && extMain->isVisible()) || (extTools && extTools->isVisible())) {
+        std::cerr << "TOOLBAR OVERFLOW 1366: tbMainMin=" << tbMain->minimumSizeHint().width()
+                  << " tbMainHint=" << tbMain->sizeHint().width()
+                  << " extMainVis=" << (extMain && extMain->isVisible())
+                  << " tbToolsHint=" << tbTools->sizeHint().width()
+                  << " extToolsVis=" << (extTools && extTools->isVisible()) << "\n";
+    }
+    REQUIRE(!extMain || !extMain->isVisible());
+    REQUIRE(!extTools || !extTools->isVisible());
+
+    auto* btnActiveColor = tbTools->findChild<QToolButton*>(QStringLiteral("btnActiveColor"));
+    REQUIRE(btnActiveColor != nullptr);
+    REQUIRE(btnActiveColor->isVisible());
+    REQUIRE(btnActiveColor->popupMode() == QToolButton::InstantPopup);
+    REQUIRE(btnActiveColor->menu() != nullptr);
+    REQUIRE(btnActiveColor->geometry().right() <= tbTools->rect().right());
+
+    // Also test at tighter 1280x720 laptop width — tools, colors & thickness remain unclipped without extension bar
+    win.resize(1280, 720);
+    QApplication::processEvents();
+    REQUIRE(!extTools || !extTools->isVisible());
+    REQUIRE(btnActiveColor->isVisible());
+    REQUIRE(btnActiveColor->geometry().right() <= tbTools->rect().right());
+
+    // Verify all child color buttons & width combo inside tbTools remain visible
+    const auto widthCombos = tbTools->findChildren<QComboBox*>();
+    REQUIRE(!widthCombos.isEmpty());
+    REQUIRE(widthCombos.first()->isVisible());
+    REQUIRE(widthCombos.first()->geometry().right() <= tbTools->rect().right());
+
+    std::cout << "[PASS] testMainWindowToolbarNoOverflowAndAnchoredColorMenu\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -2752,5 +2809,6 @@ int main(int argc, char* argv[]) {
     testMathVectorMagnitudeAndDigitOneSafety();
     testMathTemplateCatalogDialogAndSizePresets();
     testMathProcessTuplesAndNoHallucinations();
+    testMainWindowToolbarNoOverflowAndAnchoredColorMenu();
     return 0;
 }

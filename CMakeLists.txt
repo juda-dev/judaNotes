@@ -42,6 +42,8 @@ add_library(judanotes_core STATIC
     src/ui/CanvasWidget.cpp
     src/ui/MathTemplateDialog.h
     src/ui/MathTemplateDialog.cpp
+    src/ui/MainWindow.h
+    src/ui/MainWindow.cpp
 )
 target_include_directories(judanotes_core PUBLIC src ${ONNXRUNTIME_INCLUDE_DIR})
 target_link_libraries(judanotes_core PUBLIC
@@ -61,8 +63,6 @@ target_compile_options(judanotes_core PRIVATE -O3 -Wall -Wextra)
 
 add_executable(judanotes
     src/main.cpp
-    src/ui/MainWindow.h
-    src/ui/MainWindow.cpp
 )
 target_link_libraries(judanotes PRIVATE judanotes_core)
 target_compile_options(judanotes PRIVATE -O3 -Wall -Wextra)

@@ -98,8 +98,9 @@ private:
 
     QActionGroup* m_toolGroup = nullptr;
     QHash<int, QAction*> m_toolActions;
-    QLabel* m_lblActiveColor = nullptr;
+    QToolButton* m_btnActiveColor = nullptr;
     QComboBox* m_cmbFontSize = nullptr;
+    QComboBox* m_cmbWidth = nullptr;
     QComboBox* m_cmbBg = nullptr;
     QSpinBox* m_spinPage = nullptr;
     QLabel* m_lblPageTotal = nullptr;

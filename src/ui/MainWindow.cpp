@@ -16,6 +16,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemModel>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -36,6 +37,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 namespace judanotes {
 
@@ -352,17 +354,18 @@ void MainWindow::setupMenuAndToolbars() {
     viewMenu->addMenu(mRulerOpts)->setText(QStringLiteral("Opciones de reglas y guías"));
 
     const QString compactBarCss = QStringLiteral(
-        "QToolBar { spacing: 5px; padding: 3px 8px; border: none; }"
-        "QToolButton { padding: 4px 8px; border-radius: 4px; }"
-        "QToolButton[popupMode=\"2\"] { padding: 4px 22px 4px 8px; }"
-        "QToolButton[popupMode=\"1\"] { padding: 4px 26px 4px 8px; }"
-        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 6px; width: 10px; }"
-        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 18px; }"
-        "QToolButton::menu-arrow { width: 8px; height: 8px; }"
+        "QToolBar { spacing: 3px; padding: 3px 6px; border: none; }"
+        "QToolButton { padding: 3px 6px; border-radius: 4px; }"
+        "QToolButton[popupMode=\"2\"] { padding: 3px 18px 3px 6px; }"
+        "QToolButton[popupMode=\"1\"] { padding: 3px 21px 3px 6px; }"
+        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 5px; width: 9px; }"
+        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 15px; }"
+        "QToolButton::menu-arrow { width: 7px; height: 7px; }"
         "QToolButton:checked { background: rgba(59, 130, 246, 0.25); border: 1px solid #3b82f6; }");
 
     // Toolbar 1 (Compact): File dropdown, Save, Insert Image/PDF, Undo/Redo, Font, Pages, Panel.
     auto* tbMain = addToolBar(QStringLiteral("Principal"));
+    tbMain->setObjectName(QStringLiteral("tbMain"));
     tbMain->setMovable(false);
     tbMain->setStyleSheet(compactBarCss);
 
@@ -401,6 +404,7 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addSeparator();
     tbMain->addWidget(new QLabel(QStringLiteral("Letra: "), this));
     auto* cmbFont = new QComboBox(this);
+    cmbFont->setMaximumWidth(155);
     cmbFont->setToolTip(QStringLiteral("Fuente para escritura, texto y fórmulas"));
     cmbFont->addItem(QStringLiteral("Coming Soon (Tu letra)"), QStringLiteral("Coming Soon"));
     cmbFont->addItem(QStringLiteral("Caveat (Fina)"), QStringLiteral("Caveat"));
@@ -415,6 +419,7 @@ void MainWindow::setupMenuAndToolbars() {
 
     tbMain->addWidget(new QLabel(QStringLiteral(" Tam: "), this));
     m_cmbFontSize = new QComboBox(this);
+    m_cmbFontSize->setMaximumWidth(122);
     m_cmbFontSize->setToolTip(QStringLiteral("Tamaño para Pluma Escritura, Plantillas Matemáticas, Texto por teclado y selección actual"));
     m_cmbFontSize->addItem(QStringLiteral("Mini (10 pt)"), 10.0);
     m_cmbFontSize->addItem(QStringLiteral("Pequeño (12 pt)"), 12.0);
@@ -463,8 +468,9 @@ void MainWindow::setupMenuAndToolbars() {
 
     addToolBarBreak();
 
-    // Toolbar 2 (Compact): Writing & Editing tools, Eraser Size, Shapes menu, Planes menu, Inline Colors (ZERO overflow arrows!).
+    // Toolbar 2 (Compact): Writing & Editing tools, Eraser Size, Shapes menu, Planes menu, Anchored Color/Thickness Strip (zero overflow!).
     auto* tbTools = addToolBar(QStringLiteral("Herramientas"));
+    tbTools->setObjectName(QStringLiteral("tbTools"));
     tbTools->setMovable(false);
     tbTools->setStyleSheet(compactBarCss);
     m_toolGroup = new QActionGroup(this);
@@ -562,7 +568,7 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addWidget(btnEraser);
 
     auto* actSelectTool = registerToolAction(
-        QStringLiteral("⬚ Seleccionar"), ToolKind::Lasso,
+        QStringLiteral("⬚ Selec."), ToolKind::Lasso,
         QStringLiteral("Seleccionar marco rectangular o lazo para mover, escalar y recolorear (6). Arrastra para seleccionar todo lo incluido."),
         QStringLiteral("6"), false);
     auto* btnSelect = new QToolButton(this);
@@ -580,7 +586,7 @@ void MainWindow::setupMenuAndToolbars() {
     selModeGroup->addAction(actSelLasso);
     connect(actSelRect, &QAction::triggered, this, [this, actSelectTool]() {
         m_canvas->setSelectionMode(CanvasWidget::SelectionMode::Rect);
-        actSelectTool->setText(QStringLiteral("⬚ Seleccionar"));
+        actSelectTool->setText(QStringLiteral("⬚ Selec."));
         actSelectTool->trigger();
     });
     connect(actSelLasso, &QAction::triggered, this, [this, actSelectTool]() {
@@ -597,16 +603,16 @@ void MainWindow::setupMenuAndToolbars() {
 
     tbTools->addSeparator();
 
-    // Shapes compact dropdown (clicking selects active shape; arrow menu never flickers/closes unexpectedly).
+    // Shapes compact dropdown (short labels keep toolbar width stable even when Rect/Ellipse is active).
     auto* btnShapes = new QToolButton(this);
     btnShapes->setPopupMode(QToolButton::MenuButtonPopup);
     btnShapes->setToolTip(QStringLiteral("Figuras geométricas (Línea, Flechas, Rectángulo, Elipse)"));
     auto* mShapes = new QMenu(btnShapes);
     auto* actLine = registerToolAction(QStringLiteral("╱ Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = 15°)"), {}, false);
     auto* actArrow = registerToolAction(QStringLiteral("➔ Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"), {}, false);
-    auto* actDArrow = registerToolAction(QStringLiteral("↔ Flecha doble"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"), {}, false);
-    auto* actRect = registerToolAction(QStringLiteral("▭ Rectángulo"), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"), {}, false);
-    auto* actEllipse = registerToolAction(QStringLiteral("◯ Elipse / Círculo"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo)"), {}, false);
+    auto* actDArrow = registerToolAction(QStringLiteral("↔ Doble"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"), {}, false);
+    auto* actRect = registerToolAction(QStringLiteral("▭ Rect."), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"), {}, false);
+    auto* actEllipse = registerToolAction(QStringLiteral("◯ Elipse"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo)"), {}, false);
     mShapes->addAction(actLine);
     mShapes->addAction(actArrow);
     mShapes->addAction(actDArrow);
@@ -648,60 +654,165 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addWidget(btnPlanes);
 
     tbTools->addSeparator();
-    m_lblActiveColor = new QLabel(this);
-    m_lblActiveColor->setFixedSize(20, 20);
-    m_lblActiveColor->setToolTip(QStringLiteral("Color activo"));
-    tbTools->addWidget(m_lblActiveColor);
 
-    const QList<QPair<QString, QColor>> palette = {
+    const QList<QPair<QString, QColor>> quickInkColors = {
         {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
         {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
         {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
         {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
+    };
+    const QList<QPair<QString, QColor>> fullPalette = {
+        {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
+        {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
+        {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
+        {QStringLiteral("Naranja"), QColor(255, 158, 44)},
+        {QStringLiteral("Morado"), QColor(192, 132, 252)},
+        {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
         {QStringLiteral("Verde resaltador"), QColor(118, 255, 74)},
         {QStringLiteral("Rosa resaltador"), QColor(255, 110, 199)},
-        {QStringLiteral("Naranja resaltador"), QColor(255, 158, 44)},
         {QStringLiteral("Celeste resaltador"), QColor(56, 232, 255)},
-        {QStringLiteral("Morado resaltador"), QColor(192, 132, 252)},
+        {QStringLiteral("Verde tinta"), QColor(22, 163, 74)},
     };
-    for (const auto& entry : palette) {
-        auto* btnColor = new QToolButton(this);
-        btnColor->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
-        btnColor->setFixedSize(18, 18);
-        btnColor->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid #475569; border-radius: 9px; margin: 0px 1px; }")
-                                    .arg(entry.second.name()));
-        connect(btnColor, &QToolButton::clicked, this, [this, c = entry.second]() { applySelectedColor(c); });
-        tbTools->addWidget(btnColor);
+
+    // Anchored Color + Thickness dropdown right under the button (never jumps to bottom-left via toolbar overflow!)
+    m_btnActiveColor = new QToolButton(this);
+    m_btnActiveColor->setObjectName(QStringLiteral("btnActiveColor"));
+    m_btnActiveColor->setFixedSize(40, 24);
+    m_btnActiveColor->setPopupMode(QToolButton::InstantPopup);
+    m_btnActiveColor->setToolTip(QStringLiteral("Color activo y paleta completa (+ grosor) aquí mismo"));
+
+    auto* mColorMenu = new QMenu(m_btnActiveColor);
+    mColorMenu->setStyleSheet(QStringLiteral("QMenu { background: #1e2430; border: 1px solid #3e4758; padding: 6px; }"));
+    auto* popHost = new QWidget(mColorMenu);
+    auto* popLay = new QVBoxLayout(popHost);
+    popLay->setContentsMargins(6, 6, 6, 6);
+    popLay->setSpacing(6);
+
+    auto* lblPal = new QLabel(QStringLiteral("Colores (tintas y resaltadores)"), popHost);
+    lblPal->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: bold;"));
+    popLay->addWidget(lblPal);
+
+    auto* swatchGrid = new QGridLayout();
+    swatchGrid->setSpacing(6);
+    for (int i = 0; i < fullPalette.size(); ++i) {
+        const auto& entry = fullPalette[i];
+        auto* sw = new QToolButton(popHost);
+        sw->setFixedSize(26, 26);
+        sw->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
+        sw->setStyleSheet(
+            QStringLiteral("QToolButton { background: %1; border: 1.5px solid #64748b; border-radius: 13px; }"
+                           "QToolButton:hover { border: 2px solid #f8fafc; }")
+                .arg(entry.second.name()));
+        connect(sw, &QToolButton::clicked, this, [this, c = entry.second, mColorMenu]() {
+            applySelectedColor(c);
+            mColorMenu->close();
+        });
+        swatchGrid->addWidget(sw, i / 5, i % 5);
     }
-    auto* btnCustomColor = tbTools->addAction(QStringLiteral("+"), this, [this]() {
+    popLay->addLayout(swatchGrid);
+
+    auto* btnCustomPop = new QPushButton(QStringLiteral("+ Elegir otro color..."), popHost);
+    btnCustomPop->setStyleSheet(
+        QStringLiteral("QPushButton { background: #2c3444; color: #e2e8f0; border: 1px solid #475569; "
+                       "border-radius: 4px; padding: 4px 8px; }"
+                       "QPushButton:hover { background: #374156; }"));
+    connect(btnCustomPop, &QPushButton::clicked, this, [this, mColorMenu]() {
+        mColorMenu->close();
         const QColor c = QColorDialog::getColor(m_canvas->color(), this, QStringLiteral("Elegir color personalizado"));
         if (c.isValid()) {
             applySelectedColor(c);
         }
     });
-    btnCustomColor->setToolTip(QStringLiteral("Más colores..."));
+    popLay->addWidget(btnCustomPop);
+
+    auto* lblWidthPop = new QLabel(QStringLiteral("Grosor de pluma y figuras"), popHost);
+    lblWidthPop->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: bold; margin-top: 2px;"));
+    popLay->addWidget(lblWidthPop);
+
+    m_cmbWidth = new QComboBox(this);
+    m_cmbWidth->setMaximumWidth(74);
+    m_cmbWidth->setToolTip(QStringLiteral("Grosor de pluma y figuras"));
+    m_cmbWidth->addItem(QStringLiteral("Fino"), 1.2);
+    m_cmbWidth->addItem(QStringLiteral("Medio"), 1.55);
+    m_cmbWidth->addItem(QStringLiteral("Grueso"), 2.4);
+    m_cmbWidth->setCurrentIndex(1);
+
+    auto* widthRow = new QHBoxLayout();
+    widthRow->setSpacing(4);
+    const QList<QPair<QString, int>> widthOpts = {
+        {QStringLiteral("Fino"), 0},
+        {QStringLiteral("Medio"), 1},
+        {QStringLiteral("Grueso"), 2},
+    };
+    QVector<QPushButton*> widthBtns;
+    for (const auto& wo : widthOpts) {
+        auto* wb = new QPushButton(wo.first, popHost);
+        wb->setCheckable(true);
+        wb->setChecked(wo.second == 1);
+        wb->setStyleSheet(
+            QStringLiteral("QPushButton { background: #2c3444; color: #e2e8f0; border: 1px solid #475569; "
+                           "border-radius: 4px; padding: 4px 8px; }"
+                           "QPushButton:checked { background: #2563eb; color: white; border-color: #60a5fa; }"));
+        widthRow->addWidget(wb);
+        widthBtns.push_back(wb);
+    }
+    popLay->addLayout(widthRow);
+
+    auto syncWidthBtns = [widthBtns](int activeIdx) {
+        for (int k = 0; k < widthBtns.size(); ++k) {
+            widthBtns[k]->blockSignals(true);
+            widthBtns[k]->setChecked(k == activeIdx);
+            widthBtns[k]->blockSignals(false);
+        }
+    };
+    for (int k = 0; k < widthBtns.size(); ++k) {
+        connect(widthBtns[k], &QPushButton::clicked, this, [this, k, mColorMenu, syncWidthBtns]() {
+            if (m_cmbWidth) {
+                m_cmbWidth->setCurrentIndex(k);
+            }
+            syncWidthBtns(k);
+            mColorMenu->close();
+        });
+    }
+    connect(m_cmbWidth, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, syncWidthBtns](int idx) {
+        if (idx >= 0) {
+            m_canvas->setStrokeWidth(m_cmbWidth->itemData(idx).toDouble());
+            syncWidthBtns(idx);
+        }
+    });
+
+    auto* wa = new QWidgetAction(mColorMenu);
+    wa->setDefaultWidget(popHost);
+    mColorMenu->addAction(wa);
+    m_btnActiveColor->setMenu(mColorMenu);
+    tbTools->addWidget(m_btnActiveColor);
+
+    // 4 instant 1-tap quick ink/highlighter swatches right inline beside [■ ▾]
+    for (const auto& entry : quickInkColors) {
+        auto* btnColor = new QToolButton(this);
+        btnColor->setToolTip(entry.first + QStringLiteral(" (1 clic rápido)"));
+        btnColor->setFixedSize(18, 18);
+        btnColor->setStyleSheet(
+            QStringLiteral("QToolButton { background: %1; border: 1px solid #475569; border-radius: 9px; margin: 0px 1px; }"
+                           "QToolButton:hover { border: 1.5px solid #f8fafc; }")
+                .arg(entry.second.name()));
+        connect(btnColor, &QToolButton::clicked, this, [this, c = entry.second]() { applySelectedColor(c); });
+        tbTools->addWidget(btnColor);
+    }
 
     applySelectedColor(QColor(18, 22, 32));
-
-    tbTools->addSeparator();
-    auto* cmbWidth = new QComboBox(this);
-    cmbWidth->setToolTip(QStringLiteral("Grosor de pluma y figuras"));
-    cmbWidth->addItem(QStringLiteral("Fino"), 1.2);
-    cmbWidth->addItem(QStringLiteral("Medio"), 1.55);
-    cmbWidth->addItem(QStringLiteral("Grueso"), 2.4);
-    cmbWidth->setCurrentIndex(1);
-    connect(cmbWidth, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, cmbWidth](int idx) {
-        m_canvas->setStrokeWidth(cmbWidth->itemData(idx).toDouble());
-    });
-    tbTools->addWidget(cmbWidth);
+    tbTools->addWidget(m_cmbWidth);
 }
 
 void MainWindow::applySelectedColor(const QColor& c) {
     m_canvas->setColor(c);
     m_canvas->recolorSelection(c);
-    if (m_lblActiveColor) {
-        m_lblActiveColor->setStyleSheet(
-            QStringLiteral("QLabel { background: %1; border: 2px solid #f8fafc; border-radius: 4px; margin-right: 4px; }")
+    if (m_btnActiveColor) {
+        m_btnActiveColor->setStyleSheet(
+            QStringLiteral("QToolButton { background: %1; border: 2px solid #f8fafc; border-radius: 5px; "
+                           "padding: 2px 16px 2px 4px; }"
+                           "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; "
+                           "right: 4px; width: 9px; background: rgba(15, 23, 42, 0.55); border-radius: 3px; }")
                 .arg(c.name()));
     }
 }

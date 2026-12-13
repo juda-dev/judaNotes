@@ -10,7 +10,7 @@
 #include <QVector>
 
 class QComboBox;
-class QGroupBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -117,15 +117,14 @@ private:
     MiniInkPadWidget* m_inkPad = nullptr;
     QPushButton* m_btnRecognizeInk = nullptr;
     QLabel* m_lblInkHint = nullptr;
-    QGroupBox* m_grpInk = nullptr;
+    QFrame* m_grpInk = nullptr;
     QToolButton* m_btnToggleInk = nullptr;
 
-    QGroupBox* m_grpSheet = nullptr;
+    QFrame* m_grpSheet = nullptr;
     QToolButton* m_btnToggleSheet = nullptr;
     SheetReferenceWidget* m_sheetRefWidget = nullptr;
 
     MathPreviewWidget* m_previewWidget = nullptr;
-    QLabel* m_lblLatexCode = nullptr;
     QLabel* m_lblScaleInfo = nullptr;
 };
 

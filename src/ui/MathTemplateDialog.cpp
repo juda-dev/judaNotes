@@ -8,7 +8,6 @@
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -757,8 +756,7 @@ QString MathFormulaCatalog::buildLatex(const MathFormulaTemplate& tmpl, const QS
 class MiniInkPadWidget : public QWidget {
 public:
     explicit MiniInkPadWidget(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumHeight(96);
-        setMaximumHeight(124);
+        setFixedHeight(86);
         setAttribute(Qt::WA_TabletTracking, true);
         setMouseTracking(true);
         setCursor(Qt::CrossCursor);
@@ -1253,17 +1251,25 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     m_lblDescription->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
     rootLayout->addWidget(m_lblDescription);
 
+    const QString cardStyle = QStringLiteral(
+        "QFrame#cardPanel { background: #20252f; border: 1px solid #353d4d; border-radius: 7px; }");
+    const QString secTitleStyle = QStringLiteral("font-weight: bold; font-size: 12px; color: #dbe4f3; border: none;");
+
     // ── Vertical Splitter: Top (Sheet Reference Snapshot) | Bottom (Fields + Large Live Preview) ──
     auto* vSplitter = new QSplitter(Qt::Vertical, this);
     vSplitter->setChildrenCollapsible(false);
 
-    m_grpSheet = new QGroupBox(QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"), vSplitter);
+    m_grpSheet = new QFrame(vSplitter);
+    m_grpSheet->setObjectName(QStringLiteral("cardPanel"));
+    m_grpSheet->setStyleSheet(cardStyle);
     auto* sheetLay = new QVBoxLayout(m_grpSheet);
-    sheetLay->setContentsMargins(8, 8, 8, 6);
-    sheetLay->setSpacing(4);
+    sheetLay->setContentsMargins(10, 8, 10, 8);
+    sheetLay->setSpacing(6);
 
     auto* sheetCtrlBar = new QHBoxLayout();
     sheetCtrlBar->setSpacing(6);
+    auto* lblSheetTitle = new QLabel(QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"), m_grpSheet);
+    lblSheetTitle->setStyleSheet(secTitleStyle);
     auto* btnSheetCrop = new QToolButton(m_grpSheet);
     btnSheetCrop->setText(QStringLiteral("Enfocar apuntes"));
     btnSheetCrop->setCheckable(true);
@@ -1278,6 +1284,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     auto* btnSheetReset = new QToolButton(m_grpSheet);
     btnSheetReset->setText(QStringLiteral("Restablecer"));
     btnSheetReset->setFocusPolicy(Qt::NoFocus);
+    sheetCtrlBar->addWidget(lblSheetTitle);
     sheetCtrlBar->addStretch(1);
     sheetCtrlBar->addWidget(btnSheetCrop);
     sheetCtrlBar->addWidget(btnSheetZoomOut);
@@ -1300,96 +1307,76 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         m_grpSheet->setVisible(visible);
     });
 
-    // ── Bottom Container: Left (Fields + Symbols + Optional InkPad) | Right (Large Live Preview) ──
+    // ── Bottom Container: Left (Clean Fields + Optional Collapsible InkPad) | Right (Large Live Preview) ──
     auto* editorPane = new QWidget(vSplitter);
     auto* mainSplit = new QHBoxLayout(editorPane);
-    mainSplit->setContentsMargins(0, 4, 0, 0);
+    mainSplit->setContentsMargins(0, 6, 0, 0);
     mainSplit->setSpacing(12);
 
     // Left panel
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(6);
+    leftCol->setSpacing(8);
 
-    auto* grpFields = new QGroupBox(QStringLiteral("1. Rellena los campos (vacío = cuadro [ ] editable con el lápiz)"), editorPane);
+    auto* grpFields = new QFrame(editorPane);
+    grpFields->setObjectName(QStringLiteral("cardPanel"));
+    grpFields->setStyleSheet(cardStyle);
     auto* grpFieldsLay = new QVBoxLayout(grpFields);
-    grpFieldsLay->setContentsMargins(8, 8, 8, 6);
-    m_fieldsScroll = new QScrollArea(grpFields);
-    m_fieldsScroll->setWidgetResizable(true);
-    m_fieldsScroll->setFrameShape(QFrame::NoFrame);
-    grpFieldsLay->addWidget(m_fieldsScroll);
-    leftCol->addWidget(grpFields, 2);
+    grpFieldsLay->setContentsMargins(10, 8, 10, 8);
+    grpFieldsLay->setSpacing(6);
 
-    // Quick Symbols Palette + toggle for optional handwriting mini-pad
-    auto* grpSymbols = new QGroupBox(QStringLiteral("2. Símbolos rápidos"), editorPane);
-    auto* symWrap = new QVBoxLayout(grpSymbols);
-    symWrap->setSpacing(4);
-    symWrap->setContentsMargins(8, 8, 8, 6);
-    auto* symGrid = new QGridLayout();
-    symGrid->setSpacing(4);
-
-    struct QuickSym {
-        const char* label;
-        const char* snippet;
-        int cursorBack;
-    };
-    static const QuickSym kQuickSyms[] = {
-        {"π", "π", 0},      {"θ", "θ", 0},       {"α", "α", 0},      {"β", "β", 0},
-        {"Δ", "Δ", 0},      {"ω", "ω", 0},       {"Φ", "Φ", 0},      {"Ω", "Ω", 0},
-        {"∞", "∞", 0},      {"∂", "∂", 0},       {"∇", "∇", 0},      {"→", "→", 0},
-        {"±", "±", 0},      {"·", "·", 0},       {"×", "×", 0},      {"≤", "≤", 0},
-        {"≥", "≥", 0},      {"≠", "≠", 0},       {"x²", "^2", 0},    {"xⁿ", "^()", 1},
-        {"xᵢ", "_()", 1},   {"√( )", "sqrt()", 1},{"v⃗", "vec()", 1}, {"î", "hat()", 1},
-    };
-    for (int i = 0; i < int(sizeof(kQuickSyms) / sizeof(kQuickSyms[0])); ++i) {
-        const auto& qs = kQuickSyms[i];
-        auto* btn = new QPushButton(QString::fromUtf8(qs.label), grpSymbols);
-        btn->setFocusPolicy(Qt::NoFocus);
-        btn->setMinimumSize(30, 24);
-        btn->setMaximumWidth(46);
-        const QString snippet = QString::fromUtf8(qs.snippet);
-        const int back = qs.cursorBack;
-        connect(btn, &QPushButton::clicked, this, [this, snippet, back]() {
-            insertSnippetIntoActiveField(snippet, back);
-        });
-        symGrid->addWidget(btn, i / 8, i % 8);
-    }
-    symWrap->addLayout(symGrid);
-
-    m_btnToggleInk = new QToolButton(grpSymbols);
-    m_btnToggleInk->setText(QStringLiteral("✍ Escribir a mano con el lápiz..."));
+    auto* fieldsHeader = new QHBoxLayout();
+    fieldsHeader->setSpacing(6);
+    auto* lblFieldsTitle = new QLabel(QStringLiteral("Campos (vacío = cuadro [ ] editable en hoja)"), grpFields);
+    lblFieldsTitle->setStyleSheet(secTitleStyle);
+    m_btnToggleInk = new QToolButton(grpFields);
+    m_btnToggleInk->setText(QStringLiteral("✍ Lápiz"));
+    m_btnToggleInk->setToolTip(QStringLiteral("Mostrar u ocultar bloc para escribir a mano en el campo activo"));
     m_btnToggleInk->setCheckable(true);
     m_btnToggleInk->setChecked(false);
     m_btnToggleInk->setFocusPolicy(Qt::NoFocus);
-    symWrap->addWidget(m_btnToggleInk, 0, Qt::AlignLeft);
-    leftCol->addWidget(grpSymbols, 0);
+    fieldsHeader->addWidget(lblFieldsTitle, 1);
+    fieldsHeader->addWidget(m_btnToggleInk);
+    grpFieldsLay->addLayout(fieldsHeader);
 
-    // Optional Stylus Handwriting Pad (collapsed by default to keep editor compact & leave sheet visible)
-    m_grpInk = new QGroupBox(QStringLiteral("3. Escribir a mano en el campo activo"), editorPane);
-    auto* inkLay = new QVBoxLayout(m_grpInk);
-    inkLay->setSpacing(6);
-    inkLay->setContentsMargins(8, 8, 8, 6);
+    m_fieldsScroll = new QScrollArea(grpFields);
+    m_fieldsScroll->setWidgetResizable(true);
+    m_fieldsScroll->setFrameShape(QFrame::NoFrame);
+    m_fieldsScroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+    grpFieldsLay->addWidget(m_fieldsScroll, 1);
+    leftCol->addWidget(grpFields, 1);
+
+    // Optional Stylus Handwriting Pad (collapsed by default, horizontal layout so buttons never overlap pad)
+    m_grpInk = new QFrame(editorPane);
+    m_grpInk->setObjectName(QStringLiteral("cardPanel"));
+    m_grpInk->setStyleSheet(cardStyle);
+    auto* inkOuterLay = new QHBoxLayout(m_grpInk);
+    inkOuterLay->setSpacing(8);
+    inkOuterLay->setContentsMargins(10, 8, 10, 8);
+
     m_inkPad = new MiniInkPadWidget(m_grpInk);
-    inkLay->addWidget(m_inkPad);
+    inkOuterLay->addWidget(m_inkPad, 1);
 
-    auto* inkBtns = new QHBoxLayout();
-    auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar trazo"), m_grpInk);
+    auto* inkSideCol = new QVBoxLayout();
+    inkSideCol->setSpacing(5);
+    auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar"), m_grpInk);
     btnClearInk->setFocusPolicy(Qt::NoFocus);
-    m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo activo"), m_grpInk);
+    m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo"), m_grpInk);
     m_btnRecognizeInk->setFocusPolicy(Qt::NoFocus);
     const bool recReady = (m_recognizer && m_recognizer->isReady());
     m_btnRecognizeInk->setEnabled(recReady);
-    m_lblInkHint = new QLabel(recReady ? QStringLiteral("Escribe arriba y pulsa 'Pasar al campo activo'.")
-                                       : QStringLiteral("Reconocedor de mano no cargado; usa teclado o botones."),
+    m_lblInkHint = new QLabel(recReady ? QStringLiteral("Escribe con lápiz.")
+                                       : QStringLiteral("Solo teclado disponible."),
                               m_grpInk);
-    m_lblInkHint->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
+    m_lblInkHint->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 10px; border: none;"));
     m_lblInkHint->setWordWrap(true);
     connect(btnClearInk, &QPushButton::clicked, this, [this]() { m_inkPad->clear(); });
     connect(m_btnRecognizeInk, &QPushButton::clicked, this, &MathTemplateDialog::onRecognizeInkClicked);
-    inkBtns->addWidget(btnClearInk);
-    inkBtns->addWidget(m_btnRecognizeInk);
-    inkBtns->addStretch(1);
-    inkLay->addLayout(inkBtns);
-    inkLay->addWidget(m_lblInkHint);
+    inkSideCol->addWidget(m_btnRecognizeInk);
+    inkSideCol->addWidget(btnClearInk);
+    inkSideCol->addWidget(m_lblInkHint);
+    inkSideCol->addStretch(1);
+    inkOuterLay->addLayout(inkSideCol, 0);
+
     m_grpInk->setVisible(false);
     leftCol->addWidget(m_grpInk, 0);
 
@@ -1400,29 +1387,29 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     mainSplit->addLayout(leftCol, 5);
 
     // Right panel: Enlarged Live Preview
-    auto* grpPreview = new QGroupBox(QStringLiteral("Vista previa ampliada (cómo quedará en tu hoja)"), editorPane);
+    auto* grpPreview = new QFrame(editorPane);
+    grpPreview->setObjectName(QStringLiteral("cardPanel"));
+    grpPreview->setStyleSheet(cardStyle);
     auto* prevLay = new QVBoxLayout(grpPreview);
     prevLay->setSpacing(6);
-    prevLay->setContentsMargins(10, 10, 10, 8);
+    prevLay->setContentsMargins(10, 8, 10, 8);
+
+    auto* lblPreviewTitle = new QLabel(QStringLiteral("Vista previa ampliada (cómo quedará en tu hoja)"), grpPreview);
+    lblPreviewTitle->setStyleSheet(secTitleStyle);
+    prevLay->addWidget(lblPreviewTitle);
 
     m_previewWidget = new MathPreviewWidget(grpPreview);
     prevLay->addWidget(m_previewWidget, 1);
 
-    m_lblScaleInfo = new QLabel(this);
-    m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
+    m_lblScaleInfo = new QLabel(grpPreview);
+    m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px; border: none;"));
     prevLay->addWidget(m_lblScaleInfo);
-
-    m_lblLatexCode = new QLabel(this);
-    m_lblLatexCode->setWordWrap(true);
-    m_lblLatexCode->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_lblLatexCode->setStyleSheet(
-        QStringLiteral("font-family: monospace; font-size: 11px; color: #b8c4d8; "
-                       "background: #1f242d; padding: 5px; border-radius: 4px;"));
-    prevLay->addWidget(m_lblLatexCode);
 
     mainSplit->addWidget(grpPreview, 6);
     vSplitter->addWidget(editorPane);
-    vSplitter->setSizes({200, 360});
+    vSplitter->setStretchFactor(0, 3);
+    vSplitter->setStretchFactor(1, 5);
+    vSplitter->setSizes({200, 340});
     rootLayout->addWidget(vSplitter, 1);
 
     // ── Bottom Action Bar ──
@@ -1683,7 +1670,6 @@ void MathTemplateDialog::updatePreview() {
     m_previewWidget->setPreviewItem(previewItem);
     m_previewWidget->repaint();
 
-    m_lblLatexCode->setText(QStringLiteral("Fórmula: %1").arg(m_resultLatex));
     const double scale = m_previewWidget->computeScaleForCurrentSize();
     if (scale > 1.05) {
         m_lblScaleInfo->setText(

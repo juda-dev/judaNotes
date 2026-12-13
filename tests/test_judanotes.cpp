@@ -2142,6 +2142,9 @@ static void testMathRewrittenEngineMath4Physics3() {
         st += mkLine(QStringLiteral("2"), x + 1.0, 93.0, 9.0, &x);
         const auto res = mathRec.recognizeStrokes(st);
         REQUIRE(res.size() == 1);
+        if (res[0].latex.compare(QStringLiteral("x^{2} + y^{2} = r^{2}"), Qt::CaseInsensitive) != 0) {
+            std::cerr << "ACTUAL LINE 2145: [" << res[0].latex.toStdString() << "]\n";
+        }
         REQUIRE(res[0].latex.compare(QStringLiteral("x^{2} + y^{2} = r^{2}"), Qt::CaseInsensitive) == 0);
     }
 
@@ -2525,6 +2528,206 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
     std::cout << "[PASS] testMathTemplateCatalogDialogAndSizePresets\n";
 }
 
+static void testMathProcessTuplesAndNoHallucinations() {
+    MathRecognizer mathRec;
+    const QString mathDir = QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math");
+    REQUIRE(mathRec.initialize(mathDir));
+
+    uint64_t nextSid = 610000;
+    auto pushStroke = [&](QVector<Stroke>& dst, const QVector<QPointF>& pts) {
+        Stroke s;
+        s.id = nextSid++;
+        s.layer = 1;
+        s.color = QColor(15, 23, 42);
+        s.baseWidth = 2.0;
+        for (const auto& p : pts) s.points.push_back(StrokePoint{p.x(), p.y(), 0.7f});
+        dst.push_back(std::move(s));
+    };
+
+    auto addChar = [&](QVector<Stroke>& dst, QChar ch, double x, double y, double h, bool bareOne = false) -> double {
+        double adv = 0.65 * h;
+        switch (ch.unicode()) {
+            case 'a':
+                pushStroke(dst, {{x + 0.44 * h, y + 0.48 * h}, {x + 0.24 * h, y + 0.40 * h},
+                                   {x + 0.08 * h, y + 0.62 * h}, {x + 0.14 * h, y + 0.94 * h},
+                                   {x + 0.36 * h, y + 0.98 * h}, {x + 0.44 * h, y + 0.76 * h}});
+                pushStroke(dst, {{x + 0.45 * h, y + 0.40 * h}, {x + 0.46 * h, y + 1.00 * h}});
+                adv = 0.72 * h;
+                break;
+            case 'b':
+                pushStroke(dst, {{x + 0.08 * h, y - 0.18 * h}, {x + 0.08 * h, y + h},
+                                   {x + 0.36 * h, y + 0.96 * h}, {x + 0.46 * h, y + 0.68 * h},
+                                   {x + 0.34 * h, y + 0.42 * h}, {x + 0.08 * h, y + 0.52 * h}});
+                adv = 0.72 * h;
+                break;
+            case 'c':
+                pushStroke(dst, {{x + 0.42 * h, y + 0.42 * h}, {x + 0.16 * h, y + 0.45 * h},
+                                   {x + 0.08 * h, y + 0.72 * h}, {x + 0.18 * h, y + h},
+                                   {x + 0.44 * h, y + 0.96 * h}});
+                break;
+            case 'x':
+                pushStroke(dst, {{x + 0.06 * h, y + 0.42 * h}, {x + 0.46 * h, y + h}});
+                pushStroke(dst, {{x + 0.46 * h, y + 0.42 * h}, {x + 0.06 * h, y + h}});
+                break;
+            case 'v':
+                pushStroke(dst, {{x + 0.06 * h, y + 0.44 * h}, {x + 0.26 * h, y + h}, {x + 0.46 * h, y + 0.44 * h}});
+                break;
+            case '0':
+                pushStroke(dst, {{x + 0.25 * h, y + 0.05 * h}, {x + 0.08 * h, y + 0.30 * h},
+                                   {x + 0.08 * h, y + 0.80 * h}, {x + 0.25 * h, y + h},
+                                   {x + 0.42 * h, y + 0.80 * h}, {x + 0.42 * h, y + 0.30 * h},
+                                   {x + 0.25 * h, y + 0.05 * h}});
+                break;
+            case '1':
+                if (bareOne) {
+                    pushStroke(dst, {{x + 0.24 * h, y + 0.05 * h}, {x + 0.24 * h, y + h}});
+                    adv = 0.46 * h;
+                } else {
+                    pushStroke(dst, {{x + 0.12 * h, y + 0.24 * h}, {x + 0.26 * h, y + 0.04 * h},
+                                       {x + 0.26 * h, y + h}});
+                    adv = 0.50 * h;
+                }
+                break;
+            case '2':
+                pushStroke(dst, {{x + 0.08 * h, y + 0.22 * h}, {x + 0.26 * h, y + 0.04 * h},
+                                   {x + 0.42 * h, y + 0.20 * h}, {x + 0.36 * h, y + 0.50 * h},
+                                   {x + 0.06 * h, y + h}, {x + 0.46 * h, y + h}});
+                break;
+            case '3':
+                pushStroke(dst, {{x + 0.08 * h, y + 0.14 * h}, {x + 0.36 * h, y + 0.04 * h},
+                                   {x + 0.42 * h, y + 0.32 * h}, {x + 0.18 * h, y + 0.48 * h},
+                                   {x + 0.44 * h, y + 0.66 * h}, {x + 0.38 * h, y + h},
+                                   {x + 0.08 * h, y + 0.90 * h}});
+                break;
+            case '5':
+                pushStroke(dst, {{x + 0.42 * h, y + 0.05 * h}, {x + 0.12 * h, y + 0.05 * h},
+                                   {x + 0.10 * h, y + 0.46 * h}, {x + 0.38 * h, y + 0.50 * h},
+                                   {x + 0.42 * h, y + 0.82 * h}, {x + 0.12 * h, y + h}});
+                break;
+            case '9':
+                pushStroke(dst, {{x + 0.42 * h, y + 0.26 * h}, {x + 0.24 * h, y + 0.04 * h},
+                                   {x + 0.08 * h, y + 0.26 * h}, {x + 0.24 * h, y + 0.48 * h},
+                                   {x + 0.42 * h, y + 0.30 * h}, {x + 0.42 * h, y + h}});
+                break;
+            case '(':
+                pushStroke(dst, {{x + 0.32 * h, y - 0.14 * h}, {x + 0.14 * h, y + 0.16 * h},
+                                   {x + 0.08 * h, y + 0.48 * h}, {x + 0.14 * h, y + 0.80 * h},
+                                   {x + 0.32 * h, y + 1.08 * h}});
+                adv = 0.44 * h;
+                break;
+            case ')':
+                pushStroke(dst, {{x + 0.12 * h, y - 0.10 * h}, {x + 0.30 * h, y + 0.18 * h},
+                                   {x + 0.36 * h, y + 0.48 * h}, {x + 0.30 * h, y + 0.80 * h},
+                                   {x + 0.12 * h, y + 1.04 * h}});
+                adv = 0.56 * h;
+                break;
+            case ',':
+                pushStroke(dst, {{x + 0.24 * h, y + 0.78 * h}, {x + 0.22 * h, y + 0.96 * h},
+                                   {x + 0.14 * h, y + 1.12 * h}, {x + 0.06 * h, y + 1.20 * h}});
+                adv = 0.50 * h;
+                break;
+            case '.':
+                pushStroke(dst, {{x + 0.22 * h, y + 0.50 * h}});
+                adv = 0.48 * h;
+                break;
+            case '-':
+                pushStroke(dst, {{x + 0.05 * h, y + 0.52 * h}, {x + 0.46 * h, y + 0.52 * h}});
+                break;
+            case '+':
+                pushStroke(dst, {{x + 0.26 * h, y + 0.24 * h}, {x + 0.26 * h, y + 0.80 * h}});
+                pushStroke(dst, {{x + 0.04 * h, y + 0.52 * h}, {x + 0.48 * h, y + 0.52 * h}});
+                break;
+            case '=':
+                pushStroke(dst, {{x + 0.04 * h, y + 0.38 * h}, {x + 0.46 * h, y + 0.40 * h}});
+                pushStroke(dst, {{x + 0.04 * h, y + 0.64 * h}, {x + 0.46 * h, y + 0.66 * h}});
+                break;
+            case ' ':
+                adv = 0.42 * h;
+                break;
+            default:
+                break;
+        }
+        return x + adv;
+    };
+
+    auto buildLine = [&](const QString& text, double y, double h, bool bareOne = false) {
+        QVector<Stroke> out;
+        double x = 40.0;
+        for (QChar c : text) {
+            x = addChar(out, c, x, y, h, bareOne);
+        }
+        return out;
+    };
+
+    // 1) Regression check for the reported failure: b = (1, -1) MUST NOT become b^2 1_1 - 1!
+    for (bool bareOne : {false, true}) {
+        const auto resTuple = mathRec.recognizeStrokes(buildLine(QStringLiteral("b = (1, -1)"), 100.0, 18.0, bareOne));
+        REQUIRE(resTuple.size() == 1);
+        if (resTuple[0].latex != QStringLiteral("b = (1, -1)")) {
+            std::cerr << "TUPLE MISMATCH (bareOne=" << bareOne << "): "
+                      << resTuple[0].latex.toStdString() << "\n";
+        }
+        REQUIRE(resTuple[0].latex == QStringLiteral("b = (1, -1)"));
+    }
+
+    // Also tight spacing without spaces around '=' or ','
+    {
+        const auto resTight = mathRec.recognizeStrokes(buildLine(QStringLiteral("b=(1,-1)"), 100.0, 18.0, false));
+        REQUIRE(resTight.size() == 1);
+        REQUIRE(!resTight[0].latex.contains(QStringLiteral("^{")));
+        REQUIRE(!resTight[0].latex.contains(QStringLiteral("_{")));
+        REQUIRE(resTight[0].latex == QStringLiteral("b = (1, -1)"));
+    }
+
+    // 2) Two process lines stacked vertically (without fraction bar between) MUST stay 2 separate lines
+    {
+        QVector<Stroke> twoLines = buildLine(QStringLiteral("2x + 3 = 9"), 100.0, 18.0);
+        twoLines += buildLine(QStringLiteral("b = (1, -1)"), 136.0, 18.0);
+        const auto resLines = mathRec.recognizeStrokes(twoLines);
+        REQUIRE(resLines.size() == 2);
+        REQUIRE(resLines[0].latex.compare(QStringLiteral("2x + 3 = 9"), Qt::CaseInsensitive) == 0);
+        REQUIRE(resLines[1].latex == QStringLiteral("b = (1, -1)"));
+    }
+
+    // 3) Decimal comma & dot product + real superscript/subscript still preserved
+    {
+        const auto resDec = mathRec.recognizeStrokes(buildLine(QStringLiteral("9,39"), 100.0, 18.0));
+        REQUIRE(resDec.size() == 1);
+        REQUIRE(resDec[0].latex == QStringLiteral("9,39"));
+
+        const auto resDotCoeff = mathRec.recognizeStrokes(buildLine(QStringLiteral("a . 5c"), 100.0, 18.0));
+        REQUIRE(resDotCoeff.size() == 1);
+        REQUIRE(resDotCoeff[0].latex.contains(QStringLiteral("\\cdot 5c")));
+
+        // Real superscript: x^2 + b^2 = 5
+        QVector<Stroke> supLine;
+        double x = 40.0;
+        x = addChar(supLine, QLatin1Char('x'), x, 100.0, 18.0);
+        x = addChar(supLine, QLatin1Char('2'), x + 1.0, 93.0, 9.0);
+        x = addChar(supLine, QLatin1Char('+'), x + 5.0, 100.0, 18.0);
+        x = addChar(supLine, QLatin1Char('b'), x + 4.0, 100.0, 18.0);
+        x = addChar(supLine, QLatin1Char('2'), x + 1.0, 93.0, 9.0);
+        x = addChar(supLine, QLatin1Char('='), x + 5.0, 100.0, 18.0);
+        addChar(supLine, QLatin1Char('5'), x + 5.0, 100.0, 18.0);
+        const auto resSup = mathRec.recognizeStrokes(supLine);
+        REQUIRE(resSup.size() == 1);
+        REQUIRE(resSup[0].latex.compare(QStringLiteral("x^{2} + b^{2} = 5"), Qt::CaseInsensitive) == 0);
+
+        // Real subscript: v_0 = 3
+        QVector<Stroke> subLine;
+        x = 40.0;
+        x = addChar(subLine, QLatin1Char('v'), x, 100.0, 18.0);
+        x = addChar(subLine, QLatin1Char('0'), x + 1.0, 111.0, 9.0);
+        x = addChar(subLine, QLatin1Char('='), x + 6.0, 100.0, 18.0);
+        addChar(subLine, QLatin1Char('3'), x + 6.0, 100.0, 18.0);
+        const auto resSub = mathRec.recognizeStrokes(subLine);
+        REQUIRE(resSub.size() == 1);
+        REQUIRE(resSub[0].latex.endsWith(QStringLiteral("_{0} = 3")));
+    }
+
+    std::cout << "[PASS] testMathProcessTuplesAndNoHallucinations\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -2548,5 +2751,6 @@ int main(int argc, char* argv[]) {
     testMathRewrittenEngineMath4Physics3();
     testMathVectorMagnitudeAndDigitOneSafety();
     testMathTemplateCatalogDialogAndSizePresets();
+    testMathProcessTuplesAndNoHallucinations();
     return 0;
 }

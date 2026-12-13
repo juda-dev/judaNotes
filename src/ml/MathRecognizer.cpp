@@ -46,8 +46,8 @@ StrokeGeom measureStroke(const Stroke& s, int idx) {
 
 bool isHorizontalBar(const StrokeGeom& g, double minWidth = 10.0) {
     return g.box.width() >= minWidth &&
-           g.box.height() <= std::max(4.5, g.box.width() * 0.18) &&
-           g.endDist >= g.box.width() * 0.82;
+           g.box.height() <= std::max(6.8, g.box.width() * 0.30) &&
+           g.endDist >= g.box.width() * 0.78;
 }
 
 bool isVerticalBar(const StrokeGeom& g, double minHeight = 10.0) {
@@ -97,8 +97,8 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
     }
 
     // Smooth monotonic bilateral C-arc -> '(' or ')'
-    if (g.box.height() >= 10.0 && g.box.width() >= std::max(2.6, g.box.height() * 0.14) &&
-        g.box.height() >= g.box.width() * 1.45 && pts.size() >= 3 &&
+    if (g.box.height() >= 10.0 && g.box.width() >= std::max(2.0, g.box.height() * 0.11) &&
+        g.box.height() >= g.box.width() * 1.40 && pts.size() >= 3 &&
         g.endDist >= g.box.height() * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= g.box.height() * 0.70) {
         const bool goingDown = (lastPt.y() >= firstPt.y());
         for (int i = 1; i < pts.size(); ++i) {
@@ -127,9 +127,9 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
                 maxMidX = std::max(maxMidX, pt.x);
             }
         }
-        const double bowThresh = std::max(2.0, g.box.width() * 0.34);
-        const double oppositeTol = std::max(1.2, g.box.width() * 0.18);
-        const double endBendMin = std::max(1.8, g.box.width() * 0.35);
+        const double bowThresh = std::max(1.5, g.box.width() * 0.28);
+        const double oppositeTol = std::max(1.3, g.box.width() * 0.22);
+        const double endBendMin = std::max(1.4, g.box.width() * 0.28);
         if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol &&
             (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin) {
             return QStringLiteral("(");
@@ -166,11 +166,11 @@ QString tryRecognizeGeometricSymbol(const QVector<Stroke>& strokes) {
         }
 
         // Parallel horizontal bars -> '='
-        if (isHorizontalBar(g0, 6.0) && isHorizontalBar(g1, 6.0)) {
+        if (isHorizontalBar(g0, 5.5) && isHorizontalBar(g1, 5.5)) {
             const double hOv = std::min(g0.box.right(), g1.box.right()) - std::max(g0.box.left(), g1.box.left());
             const double minW = std::min(g0.box.width(), g1.box.width());
             const double dy = std::abs(g0.box.center().y() - g1.box.center().y());
-            if (hOv >= minW * 0.45 && dy >= 2.0 && dy <= 14.0) {
+            if (hOv >= minW * 0.42 && dy >= 2.0 && dy <= 16.0) {
                 return QStringLiteral("=");
             }
         }
@@ -191,8 +191,10 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
     if (n <= 0) {
         return {};
     }
+    QVector<StrokeGeom> geoms(n);
     QVector<QRectF> boxes(n);
     for (int i = 0; i < n; ++i) {
+        geoms[i] = measureStroke(strokes[i], i);
         boxes[i] = strokes[i].boundingBox();
     }
 
@@ -220,10 +222,17 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
             const double hOverlap = std::min(a.right(), b.right()) - std::max(a.left(), b.left());
             const double vOverlap = std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top());
 
-            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.25, 18.0, 32.0);
-            const bool closeSameRow = (vOverlap >= -10.0) && (dx <= rowGap);
-            const bool stackedSameCol = (hOverlap >= -8.0) && (dy <= 28.0);
-            if (closeSameRow || stackedSameCol || (dx <= 14.0 && dy <= 14.0)) {
+            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.35, 20.0, 36.0);
+            const bool closeSameRow = (vOverlap >= -3.5) && (dx <= rowGap);
+            const bool nearbySuperOrSub = (vOverlap >= -5.5) && (dx <= 11.0);
+            const bool intraGlyphVertical = (hOverlap >= -3.0) && (dy <= 6.0);
+            // Only bridge vertically across larger gaps via genuine fraction bars (>= 12 px) that are not part of '='.
+            const bool iIsFracCandidate = isHorizontalBar(geoms[i], 12.0) &&
+                                          geoms[i].box.width() > 9.0;
+            const bool jIsFracCandidate = isHorizontalBar(geoms[j], 12.0) &&
+                                          geoms[j].box.width() > 9.0;
+            const bool barBridge = (hOverlap >= 1.0) && (dy <= 20.0) && (iIsFracCandidate || jIsFracCandidate);
+            if (closeSameRow || nearbySuperOrSub || intraGlyphVertical || barBridge) {
                 unite(i, j);
             }
         }
@@ -304,9 +313,11 @@ QString unicodeMathToLatex(QString s) {
         s.replace(kv.first, kv.second);
     }
 
-    // Multiplication dot written as '.' between algebraic letters/parens (never inside numbers like 3.14)
-    static const QRegularExpression reAlgDot(QStringLiteral("([a-zA-Z\\)\\]])\\s*\\.\\s*([a-zA-Z\\(\\[])"));
+    // Multiplication dot written as '.' between algebraic letters/parens/terms (never decimals like 3.14)
+    static const QRegularExpression reAlgDot(QStringLiteral("([a-zA-Z\\)\\]])\\s*\\.\\s*([0-9a-zA-Z\\(\\[])"));
     s.replace(reAlgDot, QStringLiteral("\\1 \\cdot \\2"));
+    static const QRegularExpression reSpacedDot(QStringLiteral("([0-9])\\s+\\.\\s+([0-9a-zA-Z\\(\\[])"));
+    s.replace(reSpacedDot, QStringLiteral("\\1 \\cdot \\2"));
 
     // Format standard math function names cleanly (sin, cos, tan, log, ln, lim, exp)
     static const QRegularExpression reFuncName(
@@ -328,6 +339,8 @@ QString unicodeMathToLatex(QString s) {
     // Clean binary operator spacing around +, =, and binary - (while preserving unary '-x' / 'a = -2i')
     static const QRegularExpression reBinOpSpace(QStringLiteral("\\s*([+=])\\s*"));
     s.replace(reBinOpSpace, QStringLiteral(" \\1 "));
+    static const QRegularExpression reCommaSign(QStringLiteral(",([+-])"));
+    s.replace(reCommaSign, QStringLiteral(", \\1"));
     QString spaced;
     spaced.reserve(s.size() + 8);
     for (int i = 0; i < s.size(); ++i) {
@@ -377,8 +390,8 @@ QString recognize1DRun(const QVector<Stroke>& run, const HandwritingRecognizer* 
     }
     QString res = unicodeMathToLatex(raw);
     // Any unmatched '|' returned by HTR inside a 1D chunk (paired |...| / ||...|| were already parsed structurally)
-    // is a straight handwritten '1' (e.g. "| + |" -> "1 + 1", "12|" -> "121").
-    static const QRegularExpression reStrayPipeOne(QStringLiteral("(^|[0-9+\\-*/=\\(\\[\\s])\\|(?=$|[0-9+\\-*/=\\)\\]\\s])"));
+    // is a straight handwritten '1' (e.g. "| + |" -> "1 + 1", "12|" -> "121", "(|, -|)" -> "(1, -1)").
+    static const QRegularExpression reStrayPipeOne(QStringLiteral("(^|[0-9+\\-*/=\\(\\[,\\s])\\|(?=$|[0-9+\\-*/=\\)\\],\\s])"));
     for (int pass = 0; pass < 2; ++pass) {
         res.replace(reStrayPipeOne, QStringLiteral("\\11"));
     }
@@ -397,6 +410,13 @@ QString recognize1DRun(const QVector<Stroke>& run, const HandwritingRecognizer* 
         const StrokeGeom g1 = measureStroke(run[1], 1);
         if (isPureVerticalNormBar(run[0], g0) && isPureVerticalNormBar(run[1], g1)) {
             return QStringLiteral("11");
+        }
+    }
+    // Recover a trailing closing ')' dropped by CTC right-edge blank decoding when geometry clearly bowed ')'
+    if (run.size() >= 3 && res.count(QLatin1Char('(')) > res.count(QLatin1Char(')')) &&
+        !res.trimmed().endsWith(QLatin1Char(')'))) {
+        if (tryRecognizeSingleSimpleStroke(run.last()) == QStringLiteral(")")) {
+            res = res.trimmed() + QLatin1Char(')');
         }
     }
     return res;
@@ -512,58 +532,107 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
     std::sort(baseHeights.begin(), baseHeights.end());
     const double baseTop = baseTops[baseTops.size() / 2];
     const double baseH = baseHeights[baseHeights.size() / 2];
+    const double maxBaseH = baseHeights.back();
     const double baseMidY = 0.5 * (baseTop + baseBot);
 
     enum class Role { Base, Sup, Sub };
     QVector<Role> roles(units.size(), Role::Base);
     bool anyScript = false;
 
+    auto isPunctOrBarUnit = [&](const GlyphUnit& u, QString& geoOut) -> bool {
+        if (u.strokes.size() <= 2) {
+            geoOut = tryRecognizeGeometricSymbol(u.strokes);
+            if (!geoOut.isEmpty() && geoOut != QStringLiteral("1")) {
+                return true;
+            }
+        }
+        const QRectF& ub = u.box;
+        if (u.strokes.size() == 1) {
+            const StrokeGeom ug = measureStroke(u.strokes[0], 0);
+            if (isHorizontalBar(ug, 4.5)) {
+                geoOut = QStringLiteral("-");
+                return true;
+            }
+            // Small single-stroke dot or comma near baseline is punctuation, never a subscript!
+            if (ub.width() <= std::max(7.5, baseH * 0.42) &&
+                ub.height() <= std::max(9.5, baseH * 0.52) &&
+                ub.top() >= baseBot - baseH * 0.54) {
+                geoOut = QStringLiteral(",");
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto blocksFollowingScript = [](const QString& geo) -> bool {
+        return geo == QStringLiteral("-") || geo == QStringLiteral("+") ||
+               geo == QStringLiteral("=") || geo == QStringLiteral("(") ||
+               geo == QStringLiteral(",");
+    };
+
+    QString prevGeo;
+    isPunctOrBarUnit(units[0], prevGeo);
+    QRectF prevBaseBox = units[0].box;
+    bool prevAllowsScript = !blocksFollowingScript(prevGeo);
+
     for (int i = 1; i < units.size(); ++i) {
         const QRectF& ub = units[i].box;
-        const QRectF& prevB = units[i - 1].box;
-        const bool isPunctDot = (ub.width() <= 4.2 && ub.height() <= 4.2);
-        const QString geoOp = (units[i].strokes.size() <= 2) ? tryRecognizeGeometricSymbol(units[i].strokes) : QString();
-        const bool isBinaryOrParen = (geoOp == QStringLiteral("-") || geoOp == QStringLiteral("+") ||
-                                      geoOp == QStringLiteral("=") || geoOp == QStringLiteral("(") ||
-                                      geoOp == QStringLiteral(")"));
+        QString geoOp;
+        const bool isPunctOrOp = isPunctOrBarUnit(units[i], geoOp);
+        const bool isCommaOrDot = (geoOp == QStringLiteral(",")) ||
+                                  (ub.width() <= 4.5 && ub.height() <= 4.5);
+        const bool isOpOrParen = (geoOp == QStringLiteral("-") || geoOp == QStringLiteral("+") ||
+                                  geoOp == QStringLiteral("=") || geoOp == QStringLiteral("(") ||
+                                  geoOp == QStringLiteral(")"));
 
         if (roles[i - 1] == Role::Sup) {
-            const bool allowOpInSup = !isBinaryOrParen ||
+            const bool allowOpInSup = !isOpOrParen ||
                                       ((geoOp == QStringLiteral("+") || geoOp == QStringLiteral("-")) &&
-                                       ub.bottom() <= baseMidY - baseH * 0.14);
-            if (allowOpInSup && ub.bottom() <= baseMidY + 1.0 && ub.height() <= baseH * 1.05) {
+                                       ub.bottom() <= baseBot - baseH * 0.40);
+            if (allowOpInSup && !isCommaOrDot && ub.bottom() <= baseMidY + 1.0 && ub.height() <= baseH * 0.85) {
                 roles[i] = Role::Sup;
                 continue;
             }
         } else if (roles[i - 1] == Role::Sub) {
-            const bool allowOpInSub = !isBinaryOrParen ||
+            const bool allowOpInSub = !isOpOrParen ||
                                       ((geoOp == QStringLiteral("+") || geoOp == QStringLiteral("-")) &&
                                        ub.top() >= baseMidY + baseH * 0.12);
-            if (allowOpInSub && ub.top() >= baseMidY - 1.5 && ub.height() <= baseH * 0.90 && !isPunctDot) {
+            if (allowOpInSub && !isCommaOrDot && ub.top() >= baseMidY - 1.5 && ub.height() <= baseH * 0.80) {
                 roles[i] = Role::Sub;
                 continue;
             }
         }
 
-        if (!isPunctDot && !isBinaryOrParen) {
-            // Superscript: sits clearly above baseline midpoint and near/above top shoulder of base
-            if (ub.height() <= baseH * 1.05 &&
-                ub.bottom() <= baseMidY + 1.5 &&
-                ub.top() <= baseTop + baseH * 0.12) {
+        const double gapFromBase = ub.left() - prevBaseBox.right();
+        if (prevAllowsScript && !isCommaOrDot && !isPunctOrOp && gapFromBase <= std::max(16.0, baseH * 0.90)) {
+            // Superscript may match x-height when base has no ascender (e.g. x^2, r^2), provided it sits clearly raised above baseline & base center.
+            const bool smallForSup = ub.height() <= std::max(baseH * 1.05, prevBaseBox.height() * 1.05);
+            const bool raisedAboveBase = (ub.bottom() <= prevBaseBox.center().y() + 1.5) &&
+                                         (ub.bottom() <= baseBot - baseH * 0.34) &&
+                                         (ub.top() <= prevBaseBox.top() + std::max(2.0, prevBaseBox.height() * 0.16));
+            if (smallForSup && raisedAboveBase) {
                 roles[i] = Role::Sup;
                 anyScript = true;
                 continue;
             }
-            // Subscript: small unit tucked clearly lower than baseline or inside bottom foot of a tall letter (e.g. V_0, E_x)
-            const bool belowBase = (ub.bottom() > baseBot + 1.5 && ub.top() >= baseMidY + 0.5);
-            const bool tuckedFoot = (ub.height() <= prevB.height() * 0.62 && ub.top() >= prevB.bottom() - prevB.height() * 0.38);
-            if ((belowBase || tuckedFoot) && ub.height() >= 4.5 && ub.height() <= baseH * 0.92 &&
-                ub.top() >= baseMidY) {
+
+            // Subscript must be compact AND tucked clearly into the bottom foot (never commas/periods or descenders like y/j/q).
+            const bool smallForSub = ub.height() >= std::max(6.0, baseH * 0.30) &&
+                                     ub.height() <= std::min(maxBaseH * 0.78, std::max(baseH * 0.88, prevBaseBox.height() * 0.90));
+            const bool belowBase = (ub.bottom() > std::min(baseBot, prevBaseBox.bottom()) + 1.5 &&
+                                    ub.top() >= prevBaseBox.top() + std::max(2.0, prevBaseBox.height() * 0.30));
+            const bool tuckedFoot = (ub.height() <= prevBaseBox.height() * 0.65 &&
+                                     ub.top() >= prevBaseBox.bottom() - prevBaseBox.height() * 0.38);
+            if (smallForSub && (belowBase || tuckedFoot) && ub.center().y() >= prevBaseBox.center().y() + 1.0) {
                 roles[i] = Role::Sub;
                 anyScript = true;
                 continue;
             }
         }
+
+        // Update baseline anchor for subsequent units
+        prevBaseBox = ub;
+        prevAllowsScript = !blocksFollowingScript(geoOp);
     }
 
     if (!anyScript) {
@@ -580,9 +649,12 @@ QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const Handwriti
             seg += units[idx].strokes;
             ++idx;
         }
-        const QString part = recognize1DRun(seg, htr);
+        QString part = recognize1DRun(seg, htr);
         if (part.isEmpty()) {
             continue;
+        }
+        if (r == Role::Sub && (part == QStringLiteral("o") || part == QStringLiteral("O"))) {
+            part = QStringLiteral("0");
         }
         if (r == Role::Sup) {
             out += QStringLiteral("^{") + part + QStringLiteral("}");
@@ -673,6 +745,10 @@ bool looksLikeIntegralStroke(const Stroke& s, const StrokeGeom& g, double median
         return false;
     }
     if (!tryRecognizeSingleSimpleStroke(s).isEmpty()) {
+        return false;
+    }
+    // Straight diagonal strokes (like division '/') must not hallucinate an integral sign.
+    if (g.endDist >= g.pathLen * 0.93) {
         return false;
     }
     // Tall stroke whose top hooks right relative to its upper chord and bottom hooks left (or vice versa)

@@ -2011,6 +2011,178 @@ static void testMathDigits189AndTableBarrierIsolation() {
     std::cout << "[PASS] testMathDigits189AndTableBarrierIsolation\n";
 }
 
+static void testMathRewrittenEngineMath4Physics3() {
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    auto mkGlyph = [](QChar ch, double x, double y, double h, double& advOut) {
+        QVector<Stroke> out;
+        auto add = [&](std::initializer_list<QPointF> pts) {
+            Stroke s;
+            s.id = nextItemId();
+            for (const auto& p : pts) s.points.push_back({x + p.x() * h, y + p.y() * h, 0.6f});
+            out.push_back(std::move(s));
+        };
+        advOut = 0.72 * h;
+        switch (ch.unicode()) {
+            case '0': add({{0.26,0.0},{0.05,0.25},{0.05,0.75},{0.26,1.0},{0.48,0.75},{0.48,0.25},{0.26,0.0}}); break;
+            case '1': add({{0.10,0.28},{0.32,0.0},{0.32,1.0}}); advOut = 0.55 * h; break;
+            case '2': add({{0.05,0.20},{0.25,0.0},{0.48,0.18},{0.42,0.45},{0.05,1.0},{0.50,1.0}}); break;
+            case '3': add({{0.08,0.12},{0.32,0.0},{0.48,0.22},{0.22,0.48},{0.48,0.72},{0.32,1.0},{0.06,0.88}}); break;
+            case '4': add({{0.08,0.0},{0.08,0.55},{0.50,0.55}}); add({{0.42,0.0},{0.42,1.0}}); break;
+            case '5': add({{0.48,0.0},{0.10,0.0},{0.08,0.45},{0.42,0.48},{0.48,0.78},{0.28,1.0},{0.06,0.90}}); break;
+            case '6': add({{0.45,0.08},{0.18,0.05},{0.06,0.50},{0.12,0.95},{0.42,0.95},{0.48,0.65},{0.26,0.52},{0.08,0.68}}); break;
+            case '7': add({{0.06,0.0},{0.50,0.0},{0.22,1.0}}); break;
+            case '8': add({{0.28,0.0},{0.08,0.18},{0.28,0.46},{0.48,0.18},{0.28,0.0}});
+                      add({{0.28,0.46},{0.05,0.72},{0.28,1.0},{0.50,0.72},{0.28,0.46}}); break;
+            case '9': add({{0.45,0.22},{0.26,0.0},{0.06,0.20},{0.08,0.45},{0.30,0.52},{0.46,0.28},{0.44,0.80},{0.24,1.0},{0.08,0.90}}); break;
+            case 'a': add({{0.42,0.40},{0.16,0.38},{0.06,0.65},{0.16,0.98},{0.40,0.92},{0.44,0.42},{0.46,1.0}}); break;
+            case 'b': add({{0.10,0.0},{0.10,1.0},{0.38,0.95},{0.46,0.65},{0.34,0.42},{0.10,0.52}}); break;
+            case 'c': add({{0.45,0.48},{0.22,0.38},{0.06,0.62},{0.18,0.96},{0.45,0.90}}); break;
+            case 'd': add({{0.44,0.48},{0.18,0.42},{0.06,0.70},{0.18,0.98},{0.44,0.88}});
+                      add({{0.44,0.0},{0.44,1.0}}); break;
+            case 'i': add({{0.22,0.42},{0.22,1.0}}); add({{0.21,0.12},{0.23,0.12},{0.23,0.15},{0.21,0.15}}); advOut = 0.45 * h; break;
+            case 'j': add({{0.28,0.42},{0.28,1.15},{0.14,1.30},{0.02,1.22}}); add({{0.27,0.12},{0.29,0.12},{0.29,0.15},{0.27,0.15}}); advOut = 0.48 * h; break;
+            case 'n': add({{0.08,0.42},{0.08,1.0}}); add({{0.08,0.55},{0.26,0.40},{0.44,0.55},{0.44,1.0}}); break;
+            case 'o': add({{0.26,0.40},{0.06,0.68},{0.26,1.0},{0.46,0.68},{0.26,0.40}}); break;
+            case 'q': add({{0.44,0.45},{0.18,0.40},{0.06,0.68},{0.18,0.94},{0.44,0.82},{0.44,1.32}}); break;
+            case 'r': add({{0.10,0.42},{0.10,1.0}}); add({{0.10,0.56},{0.28,0.40},{0.46,0.46}}); break;
+            case 's': add({{0.42,0.44},{0.16,0.40},{0.10,0.58},{0.42,0.72},{0.40,0.96},{0.10,0.94}}); break;
+            case 'v': add({{0.06,0.42},{0.26,1.0},{0.46,0.42}}); break;
+            case 'x': add({{0.06,0.40},{0.46,1.0}}); add({{0.46,0.40},{0.06,1.0}}); break;
+            case 'y': add({{0.06,0.40},{0.26,0.98}}); add({{0.46,0.40},{0.14,1.30}}); break;
+            case 'B': add({{0.10,0.0},{0.10,1.0}}); add({{0.10,0.0},{0.44,0.10},{0.42,0.45},{0.10,0.48},{0.48,0.65},{0.44,0.96},{0.10,1.0}}); break;
+            case 'F': add({{0.10,0.0},{0.10,1.0}}); add({{0.10,0.0},{0.50,0.0}}); add({{0.10,0.48},{0.40,0.48}}); break;
+            case 'I': add({{0.24,0.0},{0.24,1.0}}); add({{0.10,0.0},{0.38,0.0}}); add({{0.10,1.0},{0.38,1.0}}); advOut = 0.52 * h; break;
+            case 'R': add({{0.10,0.0},{0.10,1.0}}); add({{0.10,0.0},{0.44,0.10},{0.44,0.42},{0.10,0.50},{0.48,1.0}}); break;
+            case 'V': add({{0.05,0.0},{0.28,1.0},{0.52,0.0}}); break;
+            case '+': add({{0.26,0.22},{0.26,0.78}}); add({{0.04,0.50},{0.48,0.50}}); break;
+            case '-': add({{0.04,0.50},{0.48,0.50}}); break;
+            case '=': add({{0.04,0.36},{0.48,0.36}}); add({{0.04,0.64},{0.48,0.64}}); break;
+            case '/': add({{0.44,0.05},{0.08,0.95}}); advOut = 0.58 * h; break;
+            case '(': add({{0.38,0.0},{0.18,0.25},{0.14,0.50},{0.18,0.75},{0.38,1.0}}); advOut = 0.52 * h; break;
+            case ')': add({{0.14,0.0},{0.34,0.25},{0.38,0.50},{0.34,0.75},{0.14,1.0}}); advOut = 0.52 * h; break;
+            case '[': add({{0.38,0.0},{0.14,0.0},{0.14,1.0},{0.38,1.0}}); advOut = 0.52 * h; break;
+            case ']': add({{0.14,0.0},{0.38,0.0},{0.38,1.0},{0.14,1.0}}); advOut = 0.52 * h; break;
+            case ' ': advOut = 0.45 * h; break;
+            default: advOut = 0.60 * h; break;
+        }
+        return out;
+    };
+    auto mkLine = [&](const QString& txt, double x0, double y0, double h, double* xEndOut = nullptr) {
+        QVector<Stroke> all;
+        double x = x0;
+        for (QChar ch : txt) {
+            double adv = 0.0;
+            all += mkGlyph(ch, x, y0, h, adv);
+            x += adv;
+        }
+        if (xEndOut) *xEndOut = x;
+        return all;
+    };
+
+    QElapsedTimer timer;
+    timer.start();
+
+    // 1) Core Math 1-4 & Physics 1-3 1D formulas (no exotic hallucinations!)
+    for (const QString& expr : {
+             QStringLiteral("123456789"),
+             QStringLiteral("-4 - 9"),
+             QStringLiteral("a = -2i + 3j"),
+             QStringLiteral("b = 2i - 3j"),
+             QStringLiteral("2a - 4b"),
+             QStringLiteral("(-4i + 6j) - (8i - 12j)"),
+             QStringLiteral("-12i + 18j"),
+             QStringLiteral("dy/dx = 2x + 3"),
+             QStringLiteral("F = qvB"),
+             QStringLiteral("V = IR"),
+             QStringLiteral("["),
+             QStringLiteral("]"),
+         }) {
+        const auto res = mathRec.recognizeStrokes(mkLine(expr, 40.0, 100.0, 16.0));
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex == expr);
+    }
+
+    // 2) Trig functions: sin(x) + cos(x)
+    {
+        const auto res = mathRec.recognizeStrokes(mkLine(QStringLiteral("sin(x) + cos(x)"), 40.0, 100.0, 16.0));
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex == QStringLiteral("\\sin(x) + \\cos(x)"));
+    }
+
+    // 3) Powers: x^{2} + y^{2} = r^{2}
+    {
+        QVector<Stroke> st;
+        double x = 40.0;
+        st += mkLine(QStringLiteral("x"), x, 100.0, 16.0, &x);
+        st += mkLine(QStringLiteral("2"), x + 1.0, 93.0, 9.0, &x);
+        st += mkLine(QStringLiteral(" + y"), x + 2.0, 100.0, 16.0, &x);
+        st += mkLine(QStringLiteral("2"), x + 1.0, 93.0, 9.0, &x);
+        st += mkLine(QStringLiteral(" = r"), x + 2.0, 100.0, 16.0, &x);
+        st += mkLine(QStringLiteral("2"), x + 1.0, 93.0, 9.0, &x);
+        const auto res = mathRec.recognizeStrokes(st);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex.compare(QStringLiteral("x^{2} + y^{2} = r^{2}"), Qt::CaseInsensitive) == 0);
+    }
+
+    // 4) Fraction: \frac{dy}{dx} = 2x
+    {
+        QVector<Stroke> st;
+        st += mkLine(QStringLiteral("dy"), 52.0, 74.0, 16.0);
+        Stroke bar;
+        bar.id = nextItemId();
+        bar.points = {{44.0, 98.0, 0.6f}, {84.0, 98.0, 0.6f}};
+        st.push_back(bar);
+        st += mkLine(QStringLiteral("dx"), 52.0, 106.0, 16.0);
+        st += mkLine(QStringLiteral(" = 2x"), 92.0, 90.0, 16.0);
+        const auto res = mathRec.recognizeStrokes(st);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex == QStringLiteral("\\frac{dy}{dx} = 2x"));
+    }
+
+    // 5) Square root: \sqrt{x^{2} + 9}
+    {
+        QVector<Stroke> st;
+        Stroke rad;
+        rad.id = nextItemId();
+        rad.points = {{40.0, 106.0, 0.6f}, {47.0, 118.0, 0.6f}, {56.0, 88.0, 0.6f}, {122.0, 88.0, 0.6f}};
+        st.push_back(rad);
+        double x = 60.0;
+        st += mkLine(QStringLiteral("x"), x, 96.0, 16.0, &x);
+        st += mkLine(QStringLiteral("2"), x + 1.0, 90.0, 8.5, &x);
+        st += mkLine(QStringLiteral(" + 9"), x + 2.0, 96.0, 16.0, &x);
+        const auto res = mathRec.recognizeStrokes(st);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex.compare(QStringLiteral("\\sqrt{x^{2} + 9}"), Qt::CaseInsensitive) == 0);
+    }
+
+    // 6) Integral with limits: \int_{0}^{5} x^{2} dx
+    {
+        QVector<Stroke> st;
+        Stroke integ;
+        integ.id = nextItemId();
+        integ.points = {{58.0, 78.0, 0.6f}, {54.0, 76.0, 0.6f}, {50.0, 84.0, 0.6f},
+                        {50.0, 118.0, 0.6f}, {46.0, 126.0, 0.6f}, {42.0, 124.0, 0.6f}};
+        st.push_back(integ);
+        st += mkLine(QStringLiteral("5"), 60.0, 72.0, 9.5);
+        st += mkLine(QStringLiteral("0"), 54.0, 119.0, 9.5);
+        double x = 72.0;
+        st += mkLine(QStringLiteral("x"), x, 92.0, 16.0, &x);
+        st += mkLine(QStringLiteral("2"), x + 1.0, 85.0, 8.5, &x);
+        st += mkLine(QStringLiteral(" dx"), x + 2.0, 92.0, 16.0, &x);
+        const auto res = mathRec.recognizeStrokes(st);
+        REQUIRE(res.size() == 1);
+        REQUIRE(res[0].latex.compare(QStringLiteral("\\int_{0}^{5} x^{2} dx"), Qt::CaseInsensitive) == 0);
+    }
+
+    const qint64 elapsedMs = timer.elapsed();
+    REQUIRE(elapsedMs < 2500);  // 16 full formulas recognized way faster than old single-formula MFR!
+    std::cout << "[PASS] testMathRewrittenEngineMath4Physics3 (" << elapsedMs << "ms for 16 formulas)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -2031,5 +2203,6 @@ int main(int argc, char* argv[]) {
     testFitPageToFitWidthPreservesPosition();
     testMathPenSizePresetsParenthesesAndExponents();
     testMathDigits189AndTableBarrierIsolation();
+    testMathRewrittenEngineMath4Physics3();
     return 0;
 }

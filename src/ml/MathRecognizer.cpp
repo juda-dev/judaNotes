@@ -2,128 +2,164 @@
 
 #include "model/MathLayout.h"
 
-#include <QFile>
-#include <QImage>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QPainter>
-#include <QPainterPath>
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
-#include <onnxruntime_cxx_api.h>
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <mutex>
 #include <vector>
 
 namespace judanotes {
 
 namespace {
 
-constexpr int kModelInputSize = 384;
-constexpr int kMaxDecodeSteps = 64;
-constexpr int64_t kBosId = 1;
-constexpr int64_t kEosId = 2;
+struct StrokeGeom {
+    int index = -1;
+    QRectF box;      // Tight raw point bounds (no stroke-padding inflation)
+    double endDist = 0.0;
+    double pathLen = 0.0;
+};
+
+StrokeGeom measureStroke(const Stroke& s, int idx) {
+    StrokeGeom g;
+    g.index = idx;
+    if (s.points.isEmpty()) {
+        return g;
+    }
+    double minX = s.points[0].x, maxX = minX;
+    double minY = s.points[0].y, maxY = minY;
+    for (int i = 0; i < s.points.size(); ++i) {
+        const auto& p = s.points[i];
+        minX = std::min(minX, p.x);
+        maxX = std::max(maxX, p.x);
+        minY = std::min(minY, p.y);
+        maxY = std::max(maxY, p.y);
+        if (i > 0) {
+            g.pathLen += std::hypot(p.x - s.points[i - 1].x, p.y - s.points[i - 1].y);
+        }
+    }
+    g.box = QRectF(minX, minY, std::max(0.5, maxX - minX), std::max(0.5, maxY - minY));
+    g.endDist = std::hypot(s.points.last().x - s.points.first().x, s.points.last().y - s.points.first().y);
+    return g;
+}
+
+bool isHorizontalBar(const StrokeGeom& g, double minWidth = 10.0) {
+    return g.box.width() >= minWidth &&
+           g.box.height() <= std::max(4.5, g.box.width() * 0.18) &&
+           g.endDist >= g.box.width() * 0.82;
+}
+
+bool isVerticalBar(const StrokeGeom& g, double minHeight = 10.0) {
+    return g.box.height() >= minHeight &&
+           g.box.width() <= std::max(3.0, g.box.height() * 0.22) &&
+           g.endDist >= g.box.height() * 0.85;
+}
 
 QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
     if (stroke.points.size() < 2) {
         return {};
     }
+    const StrokeGeom g = measureStroke(stroke, 0);
     const auto& pts = stroke.points;
-    double minX = pts[0].x, maxX = minX, minY = pts[0].y, maxY = minY;
-    for (const auto& pt : pts) {
-        minX = std::min(minX, pt.x);
-        maxX = std::max(maxX, pt.x);
-        minY = std::min(minY, pt.y);
-        maxY = std::max(maxY, pt.y);
-    }
-    const double netW = maxX - minX;
-    const double netH = maxY - minY;
     const QPointF firstPt(pts.first().x, pts.first().y);
     const QPointF lastPt(pts.last().x, pts.last().y);
-    const double endDist = std::hypot(lastPt.x() - firstPt.x(), lastPt.y() - firstPt.y());
 
-    // Straight horizontal bar / minus sign
-    if (netW >= 7.0 && netH <= std::max(3.6, netW * 0.22) && endDist >= netW * 0.78) {
+    // Horizontal minus / bar
+    if (isHorizontalBar(g, 7.0)) {
         return QStringLiteral("-");
     }
 
-    // Isolated straight vertical stroke -> digit '1' (only when genuinely straight, never curved '(' or ')')
-    if (netH >= 10.0 && netW <= 2.4 && endDist >= netH * 0.92) {
+    // Isolated genuinely straight vertical bar -> '1'
+    if (g.box.height() >= 10.0 && g.box.width() <= 2.4 && g.endDist >= g.box.height() * 0.92) {
         return QStringLiteral("1");
     }
 
-    // Smooth tall opening/closing parenthesis: '(' or ')' (strict bilateral C-arc & monotonic Y so '1' and '9' never match)
-    if (netH >= 10.0 && netW >= std::max(2.6, netH * 0.14) && netH >= netW * 1.45 && pts.size() >= 3 &&
-        endDist >= netH * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= netH * 0.70) {
+    // Smooth monotonic bilateral C-arc -> '(' or ')'
+    if (g.box.height() >= 10.0 && g.box.width() >= std::max(2.6, g.box.height() * 0.14) &&
+        g.box.height() >= g.box.width() * 1.45 && pts.size() >= 3 &&
+        g.endDist >= g.box.height() * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= g.box.height() * 0.70) {
         const bool goingDown = (lastPt.y() >= firstPt.y());
-        bool monotonicY = true;
         for (int i = 1; i < pts.size(); ++i) {
             const double dyStep = pts[i].y - pts[i - 1].y;
             if (goingDown ? (dyStep < -2.2) : (dyStep > 2.2)) {
-                monotonicY = false;
-                break;
+                return {};
             }
         }
-        if (monotonicY) {
-            const QPointF topPt = (firstPt.y() < lastPt.y()) ? firstPt : lastPt;
-            const QPointF botPt = (firstPt.y() < lastPt.y()) ? lastPt : firstPt;
-            const double dySpan = std::max(1.0, botPt.y() - topPt.y());
+        const QPointF topPt = (firstPt.y() < lastPt.y()) ? firstPt : lastPt;
+        const QPointF botPt = (firstPt.y() < lastPt.y()) ? lastPt : firstPt;
+        const double dySpan = std::max(1.0, botPt.y() - topPt.y());
 
-            double minMidDev = 0.0;
-            double maxMidDev = 0.0;
-            double minAnyDev = 0.0;
-            double maxAnyDev = 0.0;
-            double minMidX = 1e18;
-            double maxMidX = -1e18;
-            for (const auto& pt : pts) {
-                const double t = (pt.y - topPt.y()) / dySpan;
-                const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
-                const double dev = pt.x - chordX;
-                minAnyDev = std::min(minAnyDev, dev);
-                maxAnyDev = std::max(maxAnyDev, dev);
-                if (t >= 0.22 && t <= 0.78) {
-                    minMidDev = std::min(minMidDev, dev);
-                    maxMidDev = std::max(maxMidDev, dev);
-                    minMidX = std::min(minMidX, pt.x);
-                    maxMidX = std::max(maxMidX, pt.x);
-                }
+        double minMidDev = 0.0, maxMidDev = 0.0;
+        double minAnyDev = 0.0, maxAnyDev = 0.0;
+        double minMidX = 1e18, maxMidX = -1e18;
+        for (const auto& pt : pts) {
+            const double t = (pt.y - topPt.y()) / dySpan;
+            const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
+            const double dev = pt.x - chordX;
+            minAnyDev = std::min(minAnyDev, dev);
+            maxAnyDev = std::max(maxAnyDev, dev);
+            if (t >= 0.22 && t <= 0.78) {
+                minMidDev = std::min(minMidDev, dev);
+                maxMidDev = std::max(maxMidDev, dev);
+                minMidX = std::min(minMidX, pt.x);
+                maxMidX = std::max(maxMidX, pt.x);
             }
-            const double bowThresh = std::max(2.0, netW * 0.34);
-            const double oppositeTol = std::max(1.2, netW * 0.18);
-            const double endBendMin = std::max(1.8, netW * 0.35);
-            if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol &&
-                (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin) {
-                return QStringLiteral("(");
-            }
-            if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol &&
-                (maxMidX - topPt.x()) >= endBendMin && (maxMidX - botPt.x()) >= endBendMin) {
-                return QStringLiteral(")");
-            }
+        }
+        const double bowThresh = std::max(2.0, g.box.width() * 0.34);
+        const double oppositeTol = std::max(1.2, g.box.width() * 0.18);
+        const double endBendMin = std::max(1.8, g.box.width() * 0.35);
+        if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol &&
+            (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin) {
+            return QStringLiteral("(");
+        }
+        if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol &&
+            (maxMidX - topPt.x()) >= endBendMin && (maxMidX - botPt.x()) >= endBendMin) {
+            return QStringLiteral(")");
         }
     }
     return {};
 }
 
-QString tryRecognizeSimpleMathStroke(const QVector<Stroke>& blockStrokes) {
-    if (blockStrokes.size() == 1) {
-        return tryRecognizeSingleSimpleStroke(blockStrokes[0]);
+QString tryRecognizeGeometricSymbol(const QVector<Stroke>& strokes) {
+    if (strokes.size() == 1) {
+        return tryRecognizeSingleSimpleStroke(strokes[0]);
     }
-    if (blockStrokes.size() == 2) {
-        const QRectF b0 = blockStrokes[0].boundingBox();
-        const QRectF b1 = blockStrokes[1].boundingBox();
-        const bool s0Left = b0.center().x() <= b1.center().x();
-        const Stroke& leftSt = s0Left ? blockStrokes[0] : blockStrokes[1];
-        const Stroke& rightSt = s0Left ? blockStrokes[1] : blockStrokes[0];
-        const QRectF& lBox = s0Left ? b0 : b1;
-        const QRectF& rBox = s0Left ? b1 : b0;
+    if (strokes.size() == 2) {
+        const StrokeGeom g0 = measureStroke(strokes[0], 0);
+        const StrokeGeom g1 = measureStroke(strokes[1], 1);
+
+        // Paired parentheses "( )"
+        const bool firstLeft = g0.box.center().x() <= g1.box.center().x();
+        const Stroke& leftSt = firstLeft ? strokes[0] : strokes[1];
+        const Stroke& rightSt = firstLeft ? strokes[1] : strokes[0];
+        const QRectF& lBox = firstLeft ? g0.box : g1.box;
+        const QRectF& rBox = firstLeft ? g1.box : g0.box;
         const double gap = rBox.left() - lBox.right();
-        const double vOverlap = std::min(lBox.bottom(), rBox.bottom()) - std::max(lBox.top(), rBox.top());
+        const double vOv = std::min(lBox.bottom(), rBox.bottom()) - std::max(lBox.top(), rBox.top());
         const double minH = std::max(1.0, std::min(lBox.height(), rBox.height()));
-        if (gap >= 3.0 && vOverlap >= minH * 0.45 &&
+        if (gap >= 3.0 && vOv >= minH * 0.45 &&
             tryRecognizeSingleSimpleStroke(leftSt) == QStringLiteral("(") &&
             tryRecognizeSingleSimpleStroke(rightSt) == QStringLiteral(")")) {
             return QStringLiteral("()");
+        }
+
+        // Parallel horizontal bars -> '='
+        if (isHorizontalBar(g0, 6.0) && isHorizontalBar(g1, 6.0)) {
+            const double hOv = std::min(g0.box.right(), g1.box.right()) - std::max(g0.box.left(), g1.box.left());
+            const double minW = std::min(g0.box.width(), g1.box.width());
+            const double dy = std::abs(g0.box.center().y() - g1.box.center().y());
+            if (hOv >= minW * 0.45 && dy >= 2.0 && dy <= 14.0) {
+                return QStringLiteral("=");
+            }
+        }
+
+        // Crossing vertical + horizontal bar -> '+'
+        const StrokeGeom* hBar = isHorizontalBar(g0, 6.0) ? &g0 : (isHorizontalBar(g1, 6.0) ? &g1 : nullptr);
+        const StrokeGeom* vBar = isVerticalBar(g0, 6.0) ? &g0 : (isVerticalBar(g1, 6.0) ? &g1 : nullptr);
+        if (hBar && vBar && hBar->index != vBar->index &&
+            hBar->box.adjusted(-2.5, -4.0, 2.5, 4.0).intersects(vBar->box)) {
+            return QStringLiteral("+");
         }
     }
     return {};
@@ -163,11 +199,9 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
             const double hOverlap = std::min(a.right(), b.right()) - std::max(a.left(), b.left());
             const double vOverlap = std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top());
 
-            // Same equation if: overlapping/adjacent horizontally on same band, OR
-            // vertically stacked within the same column (e.g. fraction num/den, integral limits, superscripts).
-            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.30, 18.0, 32.0);
+            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.25, 18.0, 32.0);
             const bool closeSameRow = (vOverlap >= -10.0) && (dx <= rowGap);
-            const bool stackedSameCol = (hOverlap >= -8.0) && (dy <= 26.0);
+            const bool stackedSameCol = (hOverlap >= -8.0) && (dy <= 28.0);
             if (closeSameRow || stackedSameCol || (dx <= 14.0 && dy <= 14.0)) {
                 unite(i, j);
             }
@@ -190,60 +224,617 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
     return out;
 }
 
-QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box) {
-    QImage img(kModelInputSize, kModelInputSize, QImage::Format_RGB888);
-    img.fill(Qt::white);
-    if (blockStrokes.isEmpty() || box.width() < 1.0 || box.height() < 1.0) {
-        return img;
+QString unicodeMathToLatex(QString s) {
+    s = s.trimmed();
+    if (s.isEmpty()) {
+        return {};
+    }
+    // Normalize Unicode minus/dashes and common math operators/symbols from PaddleOCR dict
+    s.replace(QChar(0x2212), QLatin1Char('-'));
+    s.replace(QChar(0x2013), QLatin1Char('-'));
+    s.replace(QChar(0x2014), QLatin1Char('-'));
+    s.replace(QChar(0x2032), QLatin1Char('\''));
+    s.replace(QString(QChar(0x2033)), QStringLiteral("''"));
+
+    static const QList<QPair<QString, QString>> kMap = {
+        {QStringLiteral("·"), QStringLiteral(" \\cdot ")},
+        {QStringLiteral("•"), QStringLiteral(" \\cdot ")},
+        {QStringLiteral("×"), QStringLiteral(" \\times ")},
+        {QStringLiteral("÷"), QStringLiteral(" \\div ")},
+        {QStringLiteral("±"), QStringLiteral(" \\pm ")},
+        {QStringLiteral("∞"), QStringLiteral("\\infty ")},
+        {QStringLiteral("∂"), QStringLiteral("\\partial ")},
+        {QStringLiteral("∇"), QStringLiteral("\\nabla ")},
+        {QStringLiteral("∬"), QStringLiteral("\\iint ")},
+        {QStringLiteral("∮"), QStringLiteral("\\oint ")},
+        {QStringLiteral("∫"), QStringLiteral("\\int ")},
+        {QStringLiteral("∑"), QStringLiteral("\\sum ")},
+        {QStringLiteral("∏"), QStringLiteral("\\prod ")},
+        {QStringLiteral("√"), QStringLiteral("\\sqrt")},
+        {QStringLiteral("≤"), QStringLiteral(" \\le ")},
+        {QStringLiteral("≥"), QStringLiteral(" \\ge ")},
+        {QStringLiteral("≠"), QStringLiteral(" \\neq ")},
+        {QStringLiteral("≈"), QStringLiteral(" \\approx ")},
+        {QStringLiteral("≡"), QStringLiteral(" \\equiv ")},
+        {QStringLiteral("→"), QStringLiteral(" \\to ")},
+        {QStringLiteral("⇒"), QStringLiteral(" \\Rightarrow ")},
+        {QStringLiteral("Δ"), QStringLiteral("\\Delta ")},
+        {QStringLiteral("Θ"), QStringLiteral("\\Theta ")},
+        {QStringLiteral("Π"), QStringLiteral("\\Pi ")},
+        {QStringLiteral("Σ"), QStringLiteral("\\Sigma ")},
+        {QStringLiteral("Φ"), QStringLiteral("\\Phi ")},
+        {QStringLiteral("Ω"), QStringLiteral("\\Omega ")},
+        {QStringLiteral("α"), QStringLiteral("\\alpha ")},
+        {QStringLiteral("β"), QStringLiteral("\\beta ")},
+        {QStringLiteral("γ"), QStringLiteral("\\gamma ")},
+        {QStringLiteral("δ"), QStringLiteral("\\delta ")},
+        {QStringLiteral("ε"), QStringLiteral("\\varepsilon ")},
+        {QStringLiteral("θ"), QStringLiteral("\\theta ")},
+        {QStringLiteral("λ"), QStringLiteral("\\lambda ")},
+        {QStringLiteral("μ"), QStringLiteral("\\mu ")},
+        {QStringLiteral("π"), QStringLiteral("\\pi ")},
+        {QStringLiteral("ρ"), QStringLiteral("\\rho ")},
+        {QStringLiteral("σ"), QStringLiteral("\\sigma ")},
+        {QStringLiteral("τ"), QStringLiteral("\\tau ")},
+        {QStringLiteral("φ"), QStringLiteral("\\varphi ")},
+        {QStringLiteral("ω"), QStringLiteral("\\omega ")},
+    };
+    for (const auto& kv : kMap) {
+        s.replace(kv.first, kv.second);
     }
 
-    const double usable = kModelInputSize - 40.0;
-    const bool isSmallCompact = (box.width() < 75.0 && box.height() < 75.0);
-    const double maxTargetSpan = isSmallCompact ? (usable * 0.56) : usable;
-    const double maxScale = isSmallCompact ? 4.8 : 3.8;
-    const double scale = std::min({maxScale,
-                                   maxTargetSpan / std::max(8.0, box.width()),
-                                   maxTargetSpan / std::max(8.0, box.height())});
-    const double drawW = box.width() * scale;
-    const double drawH = box.height() * scale;
-    const double offX = 0.5 * (kModelInputSize - drawW) - box.left() * scale;
-    const double offY = 0.5 * (kModelInputSize - drawH) - box.top() * scale;
+    // Multiplication dot written as '.' between algebraic letters/parens (never inside numbers like 3.14)
+    static const QRegularExpression reAlgDot(QStringLiteral("([a-zA-Z\\)\\]])\\s*\\.\\s*([a-zA-Z\\(\\[])"));
+    s.replace(reAlgDot, QStringLiteral("\\1 \\cdot \\2"));
 
-    QPainter p(&img);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    const double strokePx = std::clamp(2.3 + 0.32 * scale, 2.4, 4.4);
-    QPen pen(Qt::black, strokePx, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    p.setPen(pen);
-
-    for (const auto& s : blockStrokes) {
-        if (s.points.isEmpty()) {
-            continue;
+    // Format standard math function names cleanly (sin, cos, tan, log, ln, lim, exp)
+    static const QRegularExpression reFuncName(
+        QStringLiteral("(?<![\\\\a-zA-Z])(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|csc|sec|cot|log|ln|lim|exp)(?![a-zA-Z])"));
+    {
+        QString withFuncs;
+        int lastIdx = 0;
+        auto it = reFuncName.globalMatch(s);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            withFuncs += s.mid(lastIdx, m.capturedStart() - lastIdx);
+            withFuncs += QLatin1Char('\\') + m.captured(1);
+            lastIdx = m.capturedEnd();
         }
-        if (s.points.size() == 1) {
-            p.setBrush(Qt::black);
-            p.drawEllipse(QPointF(s.points[0].x * scale + offX, s.points[0].y * scale + offY), strokePx * 0.55, strokePx * 0.55);
-            p.setBrush(Qt::NoBrush);
-            continue;
-        }
-        QPainterPath path;
-        path.moveTo(s.points[0].x * scale + offX, s.points[0].y * scale + offY);
-        for (int i = 1; i < s.points.size(); ++i) {
-            path.lineTo(s.points[i].x * scale + offX, s.points[i].y * scale + offY);
-        }
-        p.drawPath(path);
+        withFuncs += s.mid(lastIdx);
+        s = std::move(withFuncs);
     }
-    return img;
+
+    // Clean binary operator spacing around +, =, and binary - (while preserving unary '-x' / 'a = -2i')
+    static const QRegularExpression reBinOpSpace(QStringLiteral("\\s*([+=])\\s*"));
+    s.replace(reBinOpSpace, QStringLiteral(" \\1 "));
+    QString spaced;
+    spaced.reserve(s.size() + 8);
+    for (int i = 0; i < s.size(); ++i) {
+        const QChar ch = s.at(i);
+        if (ch == QLatin1Char('-')) {
+            QChar prev;
+            for (int p = spaced.size() - 1; p >= 0; --p) {
+                if (!spaced.at(p).isSpace()) {
+                    prev = spaced.at(p);
+                    break;
+                }
+            }
+            const bool unary = prev.isNull() || prev == QLatin1Char('(') || prev == QLatin1Char('[') ||
+                               prev == QLatin1Char('{') || prev == QLatin1Char('=') || prev == QLatin1Char('+') ||
+                               prev == QLatin1Char('-') || prev == QLatin1Char(',');
+            if (unary) {
+                spaced += ch;
+                while (i + 1 < s.size() && s.at(i + 1).isSpace()) {
+                    ++i;
+                }
+            } else {
+                if (!spaced.isEmpty() && !spaced.endsWith(QLatin1Char(' '))) spaced += QLatin1Char(' ');
+                spaced += QStringLiteral("- ");
+                while (i + 1 < s.size() && s.at(i + 1).isSpace()) {
+                    ++i;
+                }
+            }
+        } else {
+            spaced += ch;
+        }
+    }
+    return MathLayout::normalizeLatex(spaced);
+}
+
+QString recognize1DRun(const QVector<Stroke>& run, const HandwritingRecognizer* htr) {
+    if (run.isEmpty()) {
+        return {};
+    }
+    const QString fast = tryRecognizeGeometricSymbol(run);
+    if (!fast.isEmpty()) {
+        return fast;
+    }
+    QString raw;
+    float conf = 0.0f;
+    if (htr && htr->isReady()) {
+        raw = htr->recognizeSingleLine(run, &conf);
+    }
+    QString res = unicodeMathToLatex(raw);
+    if ((res.isEmpty() || res == QStringLiteral("|") || res == QStringLiteral("I") || res == QStringLiteral("l")) &&
+        run.size() == 1) {
+        const StrokeGeom g = measureStroke(run[0], 0);
+        if (g.box.height() >= 10.0 && g.box.width() <= std::max(4.0, g.box.height() * 0.28) &&
+            g.endDist >= g.box.height() * 0.78) {
+            return QStringLiteral("1");
+        }
+    }
+    return res;
+}
+
+struct GlyphUnit {
+    QVector<Stroke> strokes;
+    QRectF box;
+};
+
+QVector<GlyphUnit> groupIntoGlyphUnits(const QVector<Stroke>& strokes) {
+    const int n = strokes.size();
+    QVector<StrokeGeom> geoms;
+    geoms.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        geoms.push_back(measureStroke(strokes[i], i));
+    }
+
+    std::vector<int> parent(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) parent[i] = i;
+    auto findRoot = [&](int x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    auto unite = [&](int a, int b) {
+        a = findRoot(a);
+        b = findRoot(b);
+        if (a != b) parent[b] = a;
+    };
+
+    for (int i = 0; i < n; ++i) {
+        for (int j = i + 1; j < n; ++j) {
+            const QRectF& a = geoms[i].box;
+            const QRectF& b = geoms[j].box;
+            const double hOv = std::min(a.right(), b.right()) - std::max(a.left(), b.left());
+            const double vOv = std::min(a.bottom(), b.bottom()) - std::max(a.top(), b.top());
+            const double minW = std::max(0.5, std::min(a.width(), b.width()));
+            const double dy = std::max(0.0, std::max(a.top() - b.bottom(), b.top() - a.bottom()));
+
+            const bool intersectsDirectly = a.adjusted(-1.5, -1.5, 1.5, 1.5).intersects(b);
+            const bool stackedSameSymbol = (hOv >= minW * 0.35 || (hOv >= -1.5 && minW <= 3.5)) && dy <= 10.0;
+            const bool sameEqualBars = isHorizontalBar(geoms[i], 6.0) && isHorizontalBar(geoms[j], 6.0) &&
+                                       hOv >= minW * 0.40 && dy <= 12.0;
+            if (intersectsDirectly || sameEqualBars || (stackedSameSymbol && vOv >= -10.0)) {
+                unite(i, j);
+            }
+        }
+    }
+
+    QHash<int, GlyphUnit> map;
+    for (int i = 0; i < n; ++i) {
+        auto& u = map[findRoot(i)];
+        u.strokes.push_back(strokes[i]);
+        u.box = u.box.isNull() ? geoms[i].box : u.box.united(geoms[i].box);
+    }
+
+    QVector<GlyphUnit> units;
+    units.reserve(map.size());
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        units.push_back(std::move(it.value()));
+    }
+    std::sort(units.begin(), units.end(), [](const GlyphUnit& a, const GlyphUnit& b) {
+        if (std::abs(a.box.center().x() - b.box.center().x()) > 2.5) {
+            return a.box.center().x() < b.box.center().x();
+        }
+        return a.box.top() < b.box.top();
+    });
+    return units;
+}
+
+QString recognizeFlatWithScripts(const QVector<Stroke>& strokes, const HandwritingRecognizer* htr) {
+    if (strokes.isEmpty()) {
+        return {};
+    }
+    const QString fastWhole = tryRecognizeGeometricSymbol(strokes);
+    if (!fastWhole.isEmpty()) {
+        return fastWhole;
+    }
+
+    const QVector<GlyphUnit> units = groupIntoGlyphUnits(strokes);
+    if (units.size() <= 1) {
+        return recognize1DRun(strokes, htr);
+    }
+
+    // Estimate true baseline from lower-72% bottoms (superscripts never lift the baseline upward)
+    QVector<double> nonDotBots;
+    for (const auto& u : units) {
+        if (u.box.height() >= 5.5) {
+            nonDotBots.push_back(u.box.bottom());
+        }
+    }
+    if (nonDotBots.isEmpty()) {
+        return recognize1DRun(strokes, htr);
+    }
+    std::sort(nonDotBots.begin(), nonDotBots.end());
+    const double baseBot = nonDotBots[std::min<int>(nonDotBots.size() - 1, static_cast<int>(nonDotBots.size() * 0.68))];
+
+    QVector<double> baseTops;
+    QVector<double> baseHeights;
+    for (const auto& u : units) {
+        if (u.box.height() >= 5.5 && std::abs(u.box.bottom() - baseBot) <= 6.5) {
+            baseTops.push_back(u.box.top());
+            baseHeights.push_back(u.box.height());
+        }
+    }
+    if (baseHeights.isEmpty()) {
+        return recognize1DRun(strokes, htr);
+    }
+    std::sort(baseTops.begin(), baseTops.end());
+    std::sort(baseHeights.begin(), baseHeights.end());
+    const double baseTop = baseTops[baseTops.size() / 2];
+    const double baseH = baseHeights[baseHeights.size() / 2];
+    const double baseMidY = 0.5 * (baseTop + baseBot);
+
+    enum class Role { Base, Sup, Sub };
+    QVector<Role> roles(units.size(), Role::Base);
+    bool anyScript = false;
+
+    for (int i = 1; i < units.size(); ++i) {
+        const QRectF& ub = units[i].box;
+        const QRectF& prevB = units[i - 1].box;
+        const bool isPunctDot = (ub.width() <= 4.2 && ub.height() <= 4.2);
+        const QString geoOp = (units[i].strokes.size() <= 2) ? tryRecognizeGeometricSymbol(units[i].strokes) : QString();
+        const bool isBinaryOrParen = (geoOp == QStringLiteral("-") || geoOp == QStringLiteral("+") ||
+                                      geoOp == QStringLiteral("=") || geoOp == QStringLiteral("(") ||
+                                      geoOp == QStringLiteral(")"));
+
+        if (roles[i - 1] == Role::Sup) {
+            const bool allowOpInSup = !isBinaryOrParen ||
+                                      ((geoOp == QStringLiteral("+") || geoOp == QStringLiteral("-")) &&
+                                       ub.bottom() <= baseMidY - baseH * 0.14);
+            if (allowOpInSup && ub.bottom() <= baseMidY + 1.0 && ub.height() <= baseH * 1.05) {
+                roles[i] = Role::Sup;
+                continue;
+            }
+        } else if (roles[i - 1] == Role::Sub) {
+            const bool allowOpInSub = !isBinaryOrParen ||
+                                      ((geoOp == QStringLiteral("+") || geoOp == QStringLiteral("-")) &&
+                                       ub.top() >= baseMidY + baseH * 0.12);
+            if (allowOpInSub && ub.top() >= baseMidY - 1.5 && ub.height() <= baseH * 0.90 && !isPunctDot) {
+                roles[i] = Role::Sub;
+                continue;
+            }
+        }
+
+        if (!isPunctDot && !isBinaryOrParen) {
+            // Superscript: sits clearly above baseline midpoint and near/above top shoulder of base
+            if (ub.height() <= baseH * 1.05 &&
+                ub.bottom() <= baseMidY + 1.5 &&
+                ub.top() <= baseTop + baseH * 0.12) {
+                roles[i] = Role::Sup;
+                anyScript = true;
+                continue;
+            }
+            // Subscript: small unit tucked clearly lower than baseline or inside bottom foot of a tall letter (e.g. V_0, E_x)
+            const bool belowBase = (ub.bottom() > baseBot + 1.5 && ub.top() >= baseMidY + 0.5);
+            const bool tuckedFoot = (ub.height() <= prevB.height() * 0.62 && ub.top() >= prevB.bottom() - prevB.height() * 0.38);
+            if ((belowBase || tuckedFoot) && ub.height() >= 4.5 && ub.height() <= baseH * 0.92 &&
+                ub.top() >= baseMidY) {
+                roles[i] = Role::Sub;
+                anyScript = true;
+                continue;
+            }
+        }
+    }
+
+    if (!anyScript) {
+        return recognize1DRun(strokes, htr);
+    }
+
+    // Group contiguous units with same role and stitch cleanly.
+    QString out;
+    int idx = 0;
+    while (idx < units.size()) {
+        const Role r = roles[idx];
+        QVector<Stroke> seg;
+        while (idx < units.size() && roles[idx] == r) {
+            seg += units[idx].strokes;
+            ++idx;
+        }
+        const QString part = recognize1DRun(seg, htr);
+        if (part.isEmpty()) {
+            continue;
+        }
+        if (r == Role::Sup) {
+            out += QStringLiteral("^{") + part + QStringLiteral("}");
+        } else if (r == Role::Sub) {
+            out += QStringLiteral("_{") + part + QStringLiteral("}");
+        } else {
+            if (!out.isEmpty() && !out.endsWith(QLatin1Char(' '))) {
+                out += QLatin1Char(' ');
+            }
+            out += part;
+        }
+    }
+    return MathLayout::normalizeLatex(out);
+}
+
+bool isPartOfEqualsPair(int barIdx, const QVector<StrokeGeom>& geoms) {
+    const QRectF& a = geoms[barIdx].box;
+    for (int j = 0; j < geoms.size(); ++j) {
+        if (j == barIdx || !isHorizontalBar(geoms[j], 6.0)) {
+            continue;
+        }
+        const QRectF& b = geoms[j].box;
+        const double hOv = std::min(a.right(), b.right()) - std::max(a.left(), b.left());
+        const double minW = std::min(a.width(), b.width());
+        const double dy = std::abs(a.center().y() - b.center().y());
+        if (hOv >= minW * 0.45 && dy >= 2.0 && dy <= 11.0) {
+            // Check no strokes sit strictly between a and b horizontally inside their X span
+            const double yTop = std::min(a.bottom(), b.bottom());
+            const double yBot = std::max(a.top(), b.top());
+            bool between = false;
+            for (int k = 0; k < geoms.size(); ++k) {
+                if (k == barIdx || k == j) continue;
+                if (geoms[k].box.center().y() > yTop && geoms[k].box.center().y() < yBot &&
+                    geoms[k].box.center().x() >= std::min(a.left(), b.left()) - 3.0 &&
+                    geoms[k].box.center().x() <= std::max(a.right(), b.right()) + 3.0) {
+                    between = true;
+                    break;
+                }
+            }
+            if (!between) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool looksLikeRadicalStroke(const Stroke& s, const StrokeGeom& g) {
+    if (s.points.size() < 3 || g.box.width() < 14.0 || g.box.height() < 11.0) {
+        return false;
+    }
+    const auto& pts = s.points;
+    if (pts.first().x > g.box.left() + g.box.width() * 0.35 ||
+        pts.first().y < g.box.top() + g.box.height() * 0.22) {
+        return false;
+    }
+    int valleyIdx = -1;
+    double maxY = -1e18;
+    for (int i = 0; i < pts.size(); ++i) {
+        if (pts[i].x <= g.box.left() + g.box.width() * 0.48 && pts[i].y > maxY) {
+            maxY = pts[i].y;
+            valleyIdx = i;
+        }
+    }
+    if (valleyIdx <= 0 || valleyIdx >= pts.size() - 1 || maxY < g.box.bottom() - g.box.height() * 0.25) {
+        return false;
+    }
+    // After valley, rises to top roof and extends rightwards near top
+    int roofStartIdx = -1;
+    for (int i = valleyIdx + 1; i < pts.size(); ++i) {
+        if (pts[i].y <= g.box.top() + g.box.height() * 0.28) {
+            roofStartIdx = i;
+            break;
+        }
+    }
+    if (roofStartIdx < 0) {
+        return false;
+    }
+    const double roofSpanX = g.box.right() - pts[roofStartIdx].x;
+    return roofSpanX >= g.box.width() * 0.40 && pts.last().x >= g.box.right() - g.box.width() * 0.15;
+}
+
+bool looksLikeIntegralStroke(const Stroke& s, const StrokeGeom& g, double medianBodyH) {
+    if (s.points.size() < 4 || g.box.height() < std::max(22.0, medianBodyH * 1.38)) {
+        return false;
+    }
+    if (g.box.height() < g.box.width() * 1.55) {
+        return false;
+    }
+    if (!tryRecognizeSingleSimpleStroke(s).isEmpty()) {
+        return false;
+    }
+    // Tall stroke whose top hooks right relative to its upper chord and bottom hooks left (or vice versa)
+    const double topY = g.box.top();
+    const double botY = g.box.bottom();
+    const double h = g.box.height();
+    double topXSum = 0.0, botXSum = 0.0;
+    int topN = 0, botN = 0;
+    for (const auto& pt : s.points) {
+        if (pt.y <= topY + h * 0.22) { topXSum += pt.x; ++topN; }
+        if (pt.y >= botY - h * 0.22) { botXSum += pt.x; ++botN; }
+    }
+    if (topN == 0 || botN == 0) {
+        return false;
+    }
+    return (topXSum / topN) - (botXSum / botN) >= std::max(2.5, g.box.width() * 0.25);
+}
+
+QString recognizeMathTree(const QVector<Stroke>& strokes, const HandwritingRecognizer* htr, int depth = 0) {
+    if (strokes.isEmpty() || depth > 5) {
+        return {};
+    }
+    if (const QString fast = tryRecognizeGeometricSymbol(strokes); !fast.isEmpty()) {
+        return fast;
+    }
+
+    QVector<StrokeGeom> geoms;
+    geoms.reserve(strokes.size());
+    for (int i = 0; i < strokes.size(); ++i) {
+        geoms.push_back(measureStroke(strokes[i], i));
+    }
+
+    // 1) Horizontal fraction bar splitting (\frac{top}{bottom})
+    int bestBar = -1;
+    double bestBarW = 0.0;
+    for (int i = 0; i < strokes.size(); ++i) {
+        if (!isHorizontalBar(geoms[i], 12.0) || isPartOfEqualsPair(i, geoms)) {
+            continue;
+        }
+        const QRectF& bar = geoms[i].box;
+        const double pad = std::max(6.0, bar.width() * 0.14);
+        const double xL = bar.left() - pad;
+        const double xR = bar.right() + pad;
+        const double yMid = bar.center().y();
+        bool hasTop = false;
+        bool hasBot = false;
+        for (int j = 0; j < strokes.size(); ++j) {
+            if (j == i) continue;
+            const QRectF& sb = geoms[j].box;
+            const double cx = sb.center().x();
+            if (cx < xL || cx > xR) continue;
+            if (sb.bottom() <= yMid + 2.5) hasTop = true;
+            else if (sb.top() >= yMid - 2.5) hasBot = true;
+        }
+        if (hasTop && hasBot && bar.width() > bestBarW) {
+            bestBarW = bar.width();
+            bestBar = i;
+        }
+    }
+    if (bestBar >= 0) {
+        const QRectF& bar = geoms[bestBar].box;
+        const double pad = std::max(6.0, bar.width() * 0.14);
+        const double xL = bar.left() - pad;
+        const double xR = bar.right() + pad;
+        const double yMid = bar.center().y();
+        QVector<Stroke> left, top, bot, right;
+        for (int j = 0; j < strokes.size(); ++j) {
+            if (j == bestBar) continue;
+            const double cx = geoms[j].box.center().x();
+            if (cx < xL) {
+                left.push_back(strokes[j]);
+            } else if (cx > xR) {
+                right.push_back(strokes[j]);
+            } else if (geoms[j].box.bottom() <= yMid + 2.5) {
+                top.push_back(strokes[j]);
+            } else {
+                bot.push_back(strokes[j]);
+            }
+        }
+        const QString lStr = recognizeMathTree(left, htr, depth + 1);
+        const QString tStr = recognizeMathTree(top, htr, depth + 1);
+        const QString bStr = recognizeMathTree(bot, htr, depth + 1);
+        const QString rStr = recognizeMathTree(right, htr, depth + 1);
+        QString combined;
+        if (!lStr.isEmpty()) combined += lStr + QLatin1Char(' ');
+        combined += QStringLiteral("\\frac{%1}{%2}")
+                        .arg(tStr.isEmpty() ? QStringLiteral("\\slot") : tStr)
+                        .arg(bStr.isEmpty() ? QStringLiteral("\\slot") : bStr);
+        if (!rStr.isEmpty()) combined += QLatin1Char(' ') + rStr;
+        return MathLayout::normalizeLatex(combined);
+    }
+
+    // 2) Square root radical (\sqrt{inside})
+    for (int i = 0; i < strokes.size(); ++i) {
+        if (!looksLikeRadicalStroke(strokes[i], geoms[i])) {
+            continue;
+        }
+        const QRectF& rad = geoms[i].box;
+        QVector<Stroke> left, inside, right;
+        for (int j = 0; j < strokes.size(); ++j) {
+            if (j == i) continue;
+            const QRectF& sb = geoms[j].box;
+            if (sb.center().x() < rad.left() - 2.0) {
+                left.push_back(strokes[j]);
+            } else if (sb.center().x() > rad.right() + 5.0) {
+                right.push_back(strokes[j]);
+            } else if (sb.center().x() >= rad.left() + rad.width() * 0.12 &&
+                       sb.top() >= rad.top() - 3.0 &&
+                       sb.bottom() <= rad.bottom() + 6.0) {
+                inside.push_back(strokes[j]);
+            } else if (sb.center().x() < rad.center().x()) {
+                left.push_back(strokes[j]);
+            } else {
+                right.push_back(strokes[j]);
+            }
+        }
+        if (!inside.isEmpty()) {
+            const QString lStr = recognizeMathTree(left, htr, depth + 1);
+            const QString inStr = recognizeMathTree(inside, htr, depth + 1);
+            const QString rStr = recognizeMathTree(right, htr, depth + 1);
+            QString combined;
+            if (!lStr.isEmpty()) combined += lStr + QLatin1Char(' ');
+            combined += QStringLiteral("\\sqrt{%1}").arg(inStr);
+            if (!rStr.isEmpty()) combined += QLatin1Char(' ') + rStr;
+            return MathLayout::normalizeLatex(combined);
+        }
+    }
+
+    // 3) Tall integral (\int_{lower}^{upper} body)
+    QVector<double> bodyHs;
+    for (const auto& g : geoms) {
+        if (g.box.height() >= 6.0) bodyHs.push_back(g.box.height());
+    }
+    std::sort(bodyHs.begin(), bodyHs.end());
+    const double medH = bodyHs.isEmpty() ? 14.0 : bodyHs[bodyHs.size() / 2];
+
+    for (int i = 0; i < strokes.size(); ++i) {
+        if (!looksLikeIntegralStroke(strokes[i], geoms[i], medH)) {
+            continue;
+        }
+        const QRectF& ib = geoms[i].box;
+        double limitMaxX = ib.right() + std::max(14.0, ib.height() * 0.45);
+        for (int j = 0; j < strokes.size(); ++j) {
+            if (j == i) continue;
+            const QRectF& sb = geoms[j].box;
+            // First full body stroke crossing the vertical center of the integral marks the start of the integrand.
+            if (sb.left() > ib.right() + 2.0 &&
+                sb.top() <= ib.center().y() - 1.5 &&
+                sb.bottom() >= ib.center().y() + 1.5) {
+                limitMaxX = std::min(limitMaxX, sb.left());
+            }
+        }
+        QVector<Stroke> left, lower, upper, body;
+        for (int j = 0; j < strokes.size(); ++j) {
+            if (j == i) continue;
+            const QRectF& sb = geoms[j].box;
+            if (sb.center().x() < ib.left() - 2.0) {
+                left.push_back(strokes[j]);
+            } else if (sb.center().x() <= limitMaxX && sb.height() <= ib.height() * 0.48 &&
+                       sb.bottom() <= ib.center().y() - ib.height() * 0.06) {
+                upper.push_back(strokes[j]);
+            } else if (sb.center().x() <= limitMaxX && sb.height() <= ib.height() * 0.48 &&
+                       sb.top() >= ib.center().y() + ib.height() * 0.06) {
+                lower.push_back(strokes[j]);
+            } else {
+                body.push_back(strokes[j]);
+            }
+        }
+        if (!upper.isEmpty() || !lower.isEmpty() || !body.isEmpty()) {
+            const QString lStr = recognizeMathTree(left, htr, depth + 1);
+            QString loStr = recognizeMathTree(lower, htr, depth + 1);
+            QString upStr = recognizeMathTree(upper, htr, depth + 1);
+            const QString bStr = recognizeMathTree(body, htr, depth + 1);
+            // Disambiguate isolated 'o'/'O' in numeric integral limits (e.g. \int_{0}^{5})
+            static const QRegularExpression reDigitsOnly(QStringLiteral("^[+-]?[0-9]+$"));
+            if ((loStr == QStringLiteral("o") || loStr == QStringLiteral("O")) && reDigitsOnly.match(upStr).hasMatch()) {
+                loStr = QStringLiteral("0");
+            } else if ((upStr == QStringLiteral("o") || upStr == QStringLiteral("O")) && reDigitsOnly.match(loStr).hasMatch()) {
+                upStr = QStringLiteral("0");
+            }
+            QString combined;
+            if (!lStr.isEmpty()) combined += lStr + QLatin1Char(' ');
+            combined += QStringLiteral("\\int");
+            if (!loStr.isEmpty()) combined += QStringLiteral("_{%1}").arg(loStr);
+            if (!upStr.isEmpty()) combined += QStringLiteral("^{%1}").arg(upStr);
+            if (!bStr.isEmpty()) combined += QLatin1Char(' ') + bStr;
+            return MathLayout::normalizeLatex(combined);
+        }
+    }
+
+    // 4) 1D baseline + superscripts/subscripts
+    return recognizeFlatWithScripts(strokes, htr);
 }
 
 double estimateMathFontSize(const QString& latex, const QRectF& box) {
     const bool tall2D = latex.contains(QStringLiteral("\\frac")) ||
-                        latex.contains(QStringLiteral("\\dfrac")) ||
                         latex.contains(QStringLiteral("\\sum")) ||
-                        latex.contains(QStringLiteral("\\prod")) ||
-                        latex.contains(QStringLiteral("\\lim")) ||
-                        latex.contains(QStringLiteral("\\begin{")) ||
-                        latex.contains(QStringLiteral("\\int_")) ||
-                        latex.contains(QStringLiteral("\\int^"));
+                        latex.contains(QStringLiteral("\\int"));
     const double divisor = tall2D ? 2.50 : 1.40;
     return std::clamp(box.height() / divisor, 6.5, 34.0);
 }
@@ -251,17 +842,7 @@ double estimateMathFontSize(const QString& latex, const QRectF& box) {
 }  // namespace
 
 struct MathRecognizer::Impl {
-    Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "judanotes-math"};
-    std::unique_ptr<Ort::Session> encoder;
-    std::unique_ptr<Ort::Session> decoder;
-    QString encInName;
-    QString encOutName;
-    QString decInIdsName;
-    QString decInEncName;
-    QString decOutLogitsName;
-    QVector<QString> idToToken;
-    QVector<bool> blockedToken;
-    std::mutex mutex;
+    HandwritingRecognizer internalHtr;
     bool ready = false;
 };
 
@@ -273,100 +854,39 @@ bool MathRecognizer::isReady() const {
 }
 
 bool MathRecognizer::initialize(const QString& modelDir, QString* errorOut) {
-    const QString encPath = modelDir + QStringLiteral("/encoder_model.onnx");
-    const QString decPath = modelDir + QStringLiteral("/decoder_model.onnx");
-    const QString tokPath = modelDir + QStringLiteral("/tokenizer.json");
-
-    QFile tokFile(tokPath);
-    if (!tokFile.open(QIODevice::ReadOnly)) {
-        if (errorOut) *errorOut = QStringLiteral("No se encontró tokenizer matemático: %1").arg(tokPath);
-        return false;
-    }
-    const QJsonObject vocabObj = QJsonDocument::fromJson(tokFile.readAll())
-                                     .object()
-                                     .value(QStringLiteral("model"))
-                                     .toObject()
-                                     .value(QStringLiteral("vocab"))
-                                     .toObject();
-    if (vocabObj.isEmpty()) {
-        if (errorOut) *errorOut = QStringLiteral("Vocabulario matemático vacío en tokenizer.json");
-        return false;
-    }
-
-    int maxId = 0;
-    for (auto it = vocabObj.constBegin(); it != vocabObj.constEnd(); ++it) {
-        maxId = std::max(maxId, it.value().toInt());
-    }
-    m_impl->idToToken.resize(maxId + 1);
-    m_impl->blockedToken.fill(false, maxId + 1);
-    static const QSet<QString> kExoticBlockedTokens = {
-        QStringLiteral("forall"), QStringLiteral("exists"), QStringLiteral("nexists"),
-        QStringLiteral("vee"), QStringLiteral("bigvee"), QStringLiteral("curlyvee"), QStringLiteral("veebar"),
-        QStringLiteral("lor"), QStringLiteral("parallel"), QStringLiteral("Breve"),
-        QStringLiteral("mathcal"), QStringLiteral("mathfrak"),
-        QStringLiteral("zeta"), QStringLiteral("varsigma"), QStringLiteral("varkappa"),
-        QStringLiteral("otimes"), QStringLiteral("bigotimes"), QStringLiteral("oplus"), QStringLiteral("bigoplus"),
-        QStringLiteral("odot"), QStringLiteral("bigodot"),
-        QStringLiteral("fbox"), QStringLiteral("fboxsep"), QStringLiteral("boxed"),
-        QStringLiteral("hspace"), QStringLiteral("vspace"), QStringLiteral("picture"), QStringLiteral("unitlength"),
-        QStringLiteral("vphantom"), QStringLiteral("phantom"), QStringLiteral("makebox"), QStringLiteral("framebox"),
-        QStringLiteral("vdots"), QStringLiteral("ddots"), QStringLiteral("vdotswithin"),
-        QStringLiteral("emptyset"), QStringLiteral("varnothing"), QStringLiteral("aleph"), QStringLiteral("wp"),
-        QStringLiteral("underset"), QStringLiteral("overset"), QStringLiteral("overunderset"), QStringLiteral("substack"),
-        QStringLiteral("xrightarrow"), QStringLiteral("xRightarrow"),
-        QStringLiteral("langle"), QStringLiteral("rangle"), QStringLiteral("quad"), QStringLiteral("qquad"),
-        QStringLiteral("limits"), QStringLiteral("nolimits"),
-    };
-    for (auto it = vocabObj.constBegin(); it != vocabObj.constEnd(); ++it) {
-        const int id = it.value().toInt();
-        if (id >= 0 && id < m_impl->idToToken.size()) {
-            m_impl->idToToken[id] = it.key();
-            if (kExoticBlockedTokens.contains(it.key())) {
-                m_impl->blockedToken[id] = true;
-            }
+    // Load the compact handwriting neural model stored alongside `math/` so MathRecognizer works standalone as well.
+    const QDir parentDir = QFileInfo(modelDir).dir();
+    const QString recPath = parentDir.filePath(QStringLiteral("latin_ppocrv5_rec.onnx"));
+    const QString dictPath = parentDir.filePath(QStringLiteral("latin_ppocrv5_dict.txt"));
+    if (QFileInfo::exists(recPath) && QFileInfo::exists(dictPath)) {
+        if (m_impl->internalHtr.initialize(recPath, dictPath, errorOut)) {
+            m_impl->ready = true;
+            return true;
         }
     }
-
-    try {
-        Ort::SessionOptions opts;
-        opts.SetIntraOpNumThreads(4);
-        opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-
-        m_impl->encoder = std::make_unique<Ort::Session>(m_impl->env, encPath.toUtf8().constData(), opts);
-        m_impl->decoder = std::make_unique<Ort::Session>(m_impl->env, decPath.toUtf8().constData(), opts);
-
-        Ort::AllocatorWithDefaultOptions alloc;
-        m_impl->encInName = QString::fromUtf8(m_impl->encoder->GetInputNameAllocated(0, alloc).get());
-        m_impl->encOutName = QString::fromUtf8(m_impl->encoder->GetOutputNameAllocated(0, alloc).get());
-
-        for (size_t i = 0; i < m_impl->decoder->GetInputCount(); ++i) {
-            const QString n = QString::fromUtf8(m_impl->decoder->GetInputNameAllocated(i, alloc).get());
-            if (n.contains(QStringLiteral("input_ids"))) {
-                m_impl->decInIdsName = n;
-            } else {
-                m_impl->decInEncName = n;
-            }
-        }
-        m_impl->decOutLogitsName = QString::fromUtf8(m_impl->decoder->GetOutputNameAllocated(0, alloc).get());
-        m_impl->ready = true;
-        return true;
-    } catch (const Ort::Exception& e) {
-        m_impl->ready = false;
-        if (errorOut) *errorOut = QString::fromUtf8(e.what());
-        return false;
+    if (errorOut && errorOut->isEmpty()) {
+        *errorOut = QStringLiteral("No se encontró el modelo de escritura para pluma matemática en: %1").arg(parentDir.absolutePath());
     }
+    m_impl->ready = false;
+    return false;
 }
 
 QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& strokes,
-                                                         const HandwritingRecognizer* fallbackHtr) {
+                                                         const HandwritingRecognizer* htr) {
     QVector<RecognizedMath> results;
     if (!isReady() || strokes.isEmpty()) {
         return results;
     }
 
+    const HandwritingRecognizer* activeHtr = (htr && htr->isReady()) ? htr : &m_impl->internalHtr;
+    if (!activeHtr || !activeHtr->isReady()) {
+        return results;
+    }
+
     QVector<Stroke> ink;
     for (const auto& s : strokes) {
-        if (s.layer != 0 && !s.isHighlighter && !s.isShape && !s.points.isEmpty()) {
+        if (s.layer != 0 && !s.isHighlighter && !s.isHighlightRect && !s.isFillWhite &&
+            !s.isShape && !s.points.isEmpty()) {
             ink.push_back(s);
         }
     }
@@ -374,16 +894,7 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         return results;
     }
 
-    const QVector<QVector<int>> clusters = clusterEquationBlocks(ink);
-    std::lock_guard<std::mutex> lock(m_impl->mutex);
-    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-
-    const QByteArray encInBytes = m_impl->encInName.toUtf8();
-    const QByteArray encOutBytes = m_impl->encOutName.toUtf8();
-    const QByteArray decIdsBytes = m_impl->decInIdsName.toUtf8();
-    const QByteArray decEncBytes = m_impl->decInEncName.toUtf8();
-    const QByteArray decOutBytes = m_impl->decOutLogitsName.toUtf8();
-
+    const auto clusters = clusterEquationBlocks(ink);
     for (const QVector<int>& idxs : clusters) {
         QVector<Stroke> blockStrokes;
         QVector<uint64_t> ids;
@@ -395,229 +906,7 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
             box = box.isEmpty() ? sb : box.united(sb);
         }
 
-        // Fast geometric recognition for isolated delimiters and bars (zero ONNX latency/hallucinations).
-        const QString fastLatex = tryRecognizeSimpleMathStroke(blockStrokes);
-        if (!fastLatex.isEmpty()) {
-            RecognizedMath rm;
-            rm.latex = fastLatex;
-            rm.bounds = box;
-            rm.estimatedFontSize = estimateMathFontSize(fastLatex, box);
-            rm.strokeIds = std::move(ids);
-            results.push_back(std::move(rm));
-            continue;
-        }
-
-        const QImage img = rasterizeMathBlock(blockStrokes, box);
-        std::vector<float> pix(3 * kModelInputSize * kModelInputSize);
-        for (int y = 0; y < kModelInputSize; ++y) {
-            const uchar* line = img.constScanLine(y);
-            for (int x = 0; x < kModelInputSize; ++x) {
-                for (int c = 0; c < 3; ++c) {
-                    pix[c * kModelInputSize * kModelInputSize + y * kModelInputSize + x] =
-                        (line[x * 3 + c] / 255.0f - 0.5f) / 0.5f;
-                }
-            }
-        }
-
-        std::array<int64_t, 4> encShape{1, 3, kModelInputSize, kModelInputSize};
-        Ort::Value encIn = Ort::Value::CreateTensor<float>(mem, pix.data(), pix.size(), encShape.data(), 4);
-        const char* eIn[] = {encInBytes.constData()};
-        const char* eOut[] = {encOutBytes.constData()};
-        auto encOuts = m_impl->encoder->Run(Ort::RunOptions{nullptr}, eIn, &encIn, 1, eOut, 1);
-        auto encOutShape = encOuts[0].GetTensorTypeAndShapeInfo().GetShape();
-        const size_t encCount = static_cast<size_t>(encOutShape[0] * encOutShape[1] * encOutShape[2]);
-        float* encData = encOuts[0].GetTensorMutableData<float>();
-
-        std::vector<int64_t> seq;
-        seq.reserve(kMaxDecodeSteps + 1);
-        seq.push_back(kBosId);
-        const char* dIn[] = {decIdsBytes.constData(), decEncBytes.constData()};
-        const char* dOut[] = {decOutBytes.constData()};
-
-        int repeatRun = 0;
-        int64_t prevTok = -1;
-        bool abortedByLoop = false;
-        for (int step = 0; step < kMaxDecodeSteps; ++step) {
-            std::array<int64_t, 2> idsShape{1, static_cast<int64_t>(seq.size())};
-            std::array<Ort::Value, 2> dInputs = {
-                Ort::Value::CreateTensor<int64_t>(mem, seq.data(), seq.size(), idsShape.data(), 2),
-                Ort::Value::CreateTensor<float>(mem, encData, encCount, encOutShape.data(), encOutShape.size()),
-            };
-            auto dOuts = m_impl->decoder->Run(Ort::RunOptions{nullptr}, dIn, dInputs.data(), 2, dOut, 1);
-            auto logitsShape = dOuts[0].GetTensorTypeAndShapeInfo().GetShape();
-            const int64_t T = logitsShape[1];
-            const int64_t V = logitsShape[2];
-            const float* lastLogits = dOuts[0].GetTensorData<float>() + (T - 1) * V;
-            int64_t nextId = kEosId;
-            float bestLogit = -1e30f;
-            const int64_t safeV = std::min<int64_t>(V, m_impl->blockedToken.size());
-            for (int64_t v = 0; v < safeV; ++v) {
-                if (m_impl->blockedToken[v]) {
-                    continue;
-                }
-                if (lastLogits[v] > bestLogit) {
-                    bestLogit = lastLogits[v];
-                    nextId = v;
-                }
-            }
-            if (nextId == kEosId) {
-                break;
-            }
-            seq.push_back(nextId);
-            if (nextId == prevTok) {
-                if (++repeatRun >= 4) {
-                    // Trim hallucinated repeating tail (e.g. \qquad \qquad \qquad)
-                    seq.resize(seq.size() - static_cast<size_t>(repeatRun));
-                    abortedByLoop = true;
-                    break;
-                }
-            } else {
-                repeatRun = 0;
-                prevTok = nextId;
-            }
-            const size_t sz = seq.size();
-            if (sz >= 9 &&
-                seq[sz - 1] == seq[sz - 3] && seq[sz - 3] == seq[sz - 5] &&
-                seq[sz - 2] == seq[sz - 4] && seq[sz - 4] == seq[sz - 6]) {
-                seq.resize(sz - 4);
-                abortedByLoop = true;
-                break;
-            }
-        }
-
-        QString raw;
-        for (size_t k = 1; k < seq.size(); ++k) {
-            const int64_t id = seq[k];
-            if (id <= 4 || id >= m_impl->idToToken.size()) {
-                continue;
-            }
-            raw += m_impl->idToToken[id];
-        }
-        raw.replace(QString::fromUtf8("\xC4\xA0"), QStringLiteral(" "));
-        raw.replace(QString::fromUtf8("\xC4\x8A"), QStringLiteral("\n"));
-
-        QString cleanLatex = MathLayout::normalizeLatex(raw);
-        const bool isEmptyMatrix = (cleanLatex.contains(QStringLiteral("\\begin{matrix}")) ||
-                                    cleanLatex.contains(QStringLiteral("\\begin{array}"))) &&
-                                   (cleanLatex.contains(QStringLiteral("{}")) || cleanLatex.contains(QStringLiteral("\\begin{matrix} &")));
-        const bool isExoticGarbage = cleanLatex.contains(QStringLiteral("\\boxed")) ||
-                                     cleanLatex.contains(QStringLiteral("\\fbox")) ||
-                                     cleanLatex.contains(QStringLiteral("\\vphantom")) ||
-                                     cleanLatex.contains(QStringLiteral("\\unitlength")) ||
-                                     cleanLatex.contains(QStringLiteral("\\begin{picture}")) ||
-                                     cleanLatex.contains(QStringLiteral("\\put(")) ||
-                                     cleanLatex.contains(QStringLiteral("\\line(")) ||
-                                     cleanLatex.contains(QStringLiteral("\\hspace")) ||
-                                     cleanLatex.contains(QStringLiteral("\\vspace")) ||
-                                     cleanLatex.contains(QStringLiteral("\\framebox")) ||
-                                     cleanLatex.contains(QStringLiteral("\\makebox")) ||
-                                     cleanLatex.contains(QStringLiteral("\\zeta")) ||
-                                     cleanLatex.contains(QStringLiteral("\\varsigma")) ||
-                                     cleanLatex.contains(QStringLiteral("\\varkappa")) ||
-                                     cleanLatex.contains(QStringLiteral("\\mathfrak")) ||
-                                     cleanLatex.contains(QStringLiteral("\\mathscr")) ||
-                                     isEmptyMatrix;
-        const bool isGarbageBox = isExoticGarbage;
-        const bool has2DStruct = cleanLatex.contains(QStringLiteral("\\frac")) ||
-                                 cleanLatex.contains(QStringLiteral("\\dfrac")) ||
-                                 cleanLatex.contains(QStringLiteral("\\sqrt")) ||
-                                 cleanLatex.contains(QStringLiteral("\\sum")) ||
-                                 cleanLatex.contains(QStringLiteral("\\int")) ||
-                                 cleanLatex.contains(QStringLiteral("\\prod")) ||
-                                 cleanLatex.contains(QStringLiteral("\\lim")) ||
-                                 cleanLatex.contains(QStringLiteral("\\begin")) ||
-                                 cleanLatex.contains(QStringLiteral("\\cdot")) ||
-                                 cleanLatex.contains(QStringLiteral("\\times")) ||
-                                 cleanLatex.contains(QStringLiteral("\\div")) ||
-                                 cleanLatex.contains(QLatin1Char('^')) ||
-                                 cleanLatex.contains(QLatin1Char('_'));
-        static const QRegularExpression reSuspiciousDigitLookalike(
-            QStringLiteral("(?:\\\\(?:mathcal|beta|otimes|odot|zeta|partial|ell|gamma|sigma|varsigma|rho|theta|phi|chi)|[qgslISBoOzc\\(\\)\\[\\]\\|])"));
-        const bool singleRowHeight = (box.height() <= 60.0);
-        const bool isShortFlatBlock = (blockStrokes.size() <= 3 && !has2DStruct && cleanLatex.size() <= 6);
-        const bool needsDigitRescue = !isGarbageBox && !has2DStruct && singleRowHeight &&
-                                      (isShortFlatBlock || reSuspiciousDigitLookalike.match(cleanLatex).hasMatch());
-
-        if (fallbackHtr && fallbackHtr->isReady() &&
-            (cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4) ||
-             (needsDigitRescue && (blockStrokes.size() <= 4 || box.height() <= 48.0)))) {
-            const auto lines = fallbackHtr->recognizeStrokes(blockStrokes);
-            QString htNorm;
-            float htConf = 0.0f;
-            if (lines.size() == 1) {
-                htNorm = lines.first().text.trimmed();
-                htConf = lines.first().confidence;
-            }
-            if (cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4)) {
-                if (!htNorm.isEmpty() && htConf >= 0.42f) {
-                    cleanLatex = MathLayout::normalizeLatex(htNorm);
-                } else if (isGarbageBox) {
-                    cleanLatex.clear();
-                }
-            } else if (needsDigitRescue && !htNorm.isEmpty() && htConf >= 0.78f) {
-                static const QRegularExpression rePureArithDigits(QStringLiteral("^[0-9+\\-*/=.,()\\s]+$"));
-                bool hasDigit = false;
-                for (QChar ch : htNorm) {
-                    if (ch.isDigit()) {
-                        hasDigit = true;
-                        break;
-                    }
-                }
-                if (hasDigit && rePureArithDigits.match(htNorm).hasMatch()) {
-                    // Preserve clean spacing around binary operators when rescuing multi-token arithmetic like "-4-9".
-                    QString spaced;
-                    spaced.reserve(htNorm.size() * 2);
-                    for (int k = 0; k < htNorm.size(); ++k) {
-                        const QChar ch = htNorm.at(k);
-                        if (ch == QLatin1Char('+') || ch == QLatin1Char('=') || ch == QLatin1Char('-')) {
-                            QChar prevNonWs;
-                            for (int p = spaced.size() - 1; p >= 0; --p) {
-                                if (!spaced.at(p).isSpace()) {
-                                    prevNonWs = spaced.at(p);
-                                    break;
-                                }
-                            }
-                            const bool unary = (ch == QLatin1Char('-')) &&
-                                               (prevNonWs.isNull() || prevNonWs == QLatin1Char('(') ||
-                                                prevNonWs == QLatin1Char('=') || prevNonWs == QLatin1Char('+') ||
-                                                prevNonWs == QLatin1Char('-'));
-                            if (unary) {
-                                spaced += ch;
-                            } else {
-                                if (!spaced.isEmpty() && !spaced.endsWith(QLatin1Char(' '))) spaced += QLatin1Char(' ');
-                                spaced += ch;
-                                spaced += QLatin1Char(' ');
-                            }
-                        } else {
-                            spaced += ch;
-                        }
-                    }
-                    cleanLatex = MathLayout::normalizeLatex(spaced);
-                }
-            }
-        } else if (isGarbageBox) {
-            cleanLatex.clear();
-        }
-
-        // Fallback for an isolated straight vertical '1' stroke when both neural models failed/returned vertical bar.
-        if ((cleanLatex.isEmpty() || cleanLatex == QStringLiteral("|") || cleanLatex == QStringLiteral("I") ||
-             cleanLatex == QStringLiteral("l")) &&
-            blockStrokes.size() == 1 && blockStrokes[0].points.size() >= 2) {
-            const auto& pts = blockStrokes[0].points;
-            double sx0 = pts[0].x, sx1 = sx0, sy0 = pts[0].y, sy1 = sy0;
-            for (const auto& p : pts) {
-                sx0 = std::min(sx0, p.x);
-                sx1 = std::max(sx1, p.x);
-                sy0 = std::min(sy0, p.y);
-                sy1 = std::max(sy1, p.y);
-            }
-            const double nW = sx1 - sx0;
-            const double nH = sy1 - sy0;
-            if (nH >= 10.0 && nW <= std::max(4.0, nH * 0.26) &&
-                std::abs(pts.last().y - pts.first().y) >= nH * 0.78) {
-                cleanLatex = QStringLiteral("1");
-            }
-        }
+        const QString cleanLatex = recognizeMathTree(blockStrokes, activeHtr, 0);
         if (!cleanLatex.isEmpty()) {
             RecognizedMath rm;
             rm.latex = cleanLatex;

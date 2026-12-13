@@ -3872,27 +3872,6 @@ void CanvasWidget::commitPendingMath() {
                     pgIdx < 0 || pgIdx >= self->m_notebook->pages.size()) {
                     return;
                 }
-                if (maths.isEmpty() && self->m_recognizer && self->m_recognizer->isReady()) {
-                    QVector<Stroke> liveSubset;
-                    for (const auto& s : self->m_notebook->pages[pgIdx].strokes) {
-                        if (pendingSet.contains(s.id)) {
-                            liveSubset.push_back(s);
-                        }
-                    }
-                    const auto lines = self->m_recognizer->recognizeStrokes(liveSubset);
-                    for (const auto& rl : lines) {
-                        RecognizedMath rm;
-                        rm.latex = MathLayout::normalizeLatex(rl.text);
-                        rm.bounds = rl.bounds;
-                        rm.estimatedFontSize = (self->m_preferredFontSize > 0.0)
-                                                   ? std::clamp(self->m_preferredFontSize, 6.5, 64.0)
-                                                   : std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
-                        rm.strokeIds = rl.strokeIds;
-                        if (!rm.latex.isEmpty()) {
-                            maths.push_back(std::move(rm));
-                        }
-                    }
-                }
                 if (maths.isEmpty()) {
                     return;
                 }
@@ -3938,21 +3917,6 @@ void CanvasWidget::convertHandwritingToMath() {
     }
 
     QVector<RecognizedMath> maths = m_mathRecognizer->recognizeStrokes(targetStrokes, m_recognizer);
-    if (maths.isEmpty() && m_recognizer && m_recognizer->isReady()) {
-        const auto lines = m_recognizer->recognizeStrokes(targetStrokes);
-        for (const auto& rl : lines) {
-            RecognizedMath rm;
-            rm.latex = MathLayout::normalizeLatex(rl.text);
-            rm.bounds = rl.bounds;
-            rm.estimatedFontSize = (m_preferredFontSize > 0.0)
-                                       ? std::clamp(m_preferredFontSize, 6.5, 64.0)
-                                       : std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
-            rm.strokeIds = rl.strokeIds;
-            if (!rm.latex.isEmpty()) {
-                maths.push_back(std::move(rm));
-            }
-        }
-    }
     if (maths.isEmpty()) {
         emit statusMessage(QStringLiteral("No se detectó una expresión matemática."));
         return;

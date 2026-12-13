@@ -17,8 +17,11 @@ struct RecognizedMath {
     QVector<uint64_t> strokeIds;
 };
 
-/// Offline handwritten mathematical expression recognition (HMER) engine backed
-/// by Pix2Text-MFR-1.5 ONNX Runtime encoder/decoder models. Thread-safe.
+/**
+ * Clean 2D structural + neural handwriting math recognizer tailored for university
+ * Mathematics (1-4) and Physics (1-3): numbers, variables, brackets, operations,
+ * powers/subscripts, fractions, roots, integrals, summations, derivatives, and vectors.
+ */
 class MathRecognizer {
 public:
     MathRecognizer();
@@ -27,9 +30,8 @@ public:
     bool initialize(const QString& modelDir, QString* errorOut = nullptr);
     bool isReady() const;
 
-    /// Clusters raw math strokes into equations and recognizes each block to LaTeX.
     QVector<RecognizedMath> recognizeStrokes(const QVector<Stroke>& strokes,
-                                             const HandwritingRecognizer* fallbackHtr = nullptr);
+                                             const HandwritingRecognizer* htr = nullptr);
 
 private:
     struct Impl;

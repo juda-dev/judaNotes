@@ -1703,6 +1703,203 @@ static void testFitPageToFitWidthPreservesPosition() {
     std::cout << "[PASS] testFitPageToFitWidthPreservesPosition\n";
 }
 
+static void testMathPenSizePresetsParenthesesAndExponents() {
+    // 1) Normalize LaTeX: strip BPE spacing and '~' noise while preserving operators and slots.
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("2 a - 4 b")) == QStringLiteral("2a - 4b"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("( 4 ) + 6 ~ j")) == QStringLiteral("(4) + 6j"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("X + |")) == QStringLiteral("X + |"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("\\int_{0}^{5} x^{2} dx")) == QStringLiteral("\\int_{0}^{5} x^{2} dx"));
+
+    // 2) Geometric fast-path & HTR fallback on isolated parentheses, minus, and tiny exponent.
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    HandwritingRecognizer htr;
+    initTestRecognizer(htr);
+
+    auto makeStroke = [](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        s.color = QColor(18, 22, 32);
+        s.baseWidth = 1.6;
+        for (const auto& pt : pts) {
+            s.points.push_back({pt.x(), pt.y(), 0.6f});
+        }
+        return s;
+    };
+
+    Stroke lparen = makeStroke({{58, 80}, {50, 92}, {48, 108}, {50, 124}, {58, 136}});
+    Stroke rparen = makeStroke({{84, 80}, {92, 92}, {94, 108}, {92, 124}, {84, 136}});
+    Stroke minusStroke = makeStroke({{120, 108}, {148, 108}});
+
+    QElapsedTimer timer;
+    timer.start();
+    const auto lpRes = mathRec.recognizeStrokes({lparen}, &htr);
+    const auto rpRes = mathRec.recognizeStrokes({rparen}, &htr);
+    const auto mnRes = mathRec.recognizeStrokes({minusStroke}, &htr);
+    REQUIRE(timer.elapsed() < 150);
+    REQUIRE(lpRes.size() == 1 && lpRes[0].latex == QStringLiteral("("));
+    REQUIRE(rpRes.size() == 1 && rpRes[0].latex == QStringLiteral(")"));
+    REQUIRE(mnRes.size() == 1 && mnRes[0].latex == QStringLiteral("-"));
+
+    // Tiny '2' stroke as written for a missing exponent.
+    QVector<Stroke> tiny2 = {
+        makeStroke({{200, 92}, {205, 88}, {210, 91}, {208, 97}, {200, 104}, {211, 104}})
+    };
+    const auto exp2Res = mathRec.recognizeStrokes(tiny2, &htr);
+    REQUIRE(exp2Res.size() == 1);
+    REQUIRE(exp2Res[0].latex == QStringLiteral("2"));
+
+    // 3) CanvasWidget respects selected Tam: Normal (15 pt) and Titulo (24 pt) regardless of stroke size.
+    Notebook nb;
+    nb.title = QStringLiteral("MathSizeTest");
+    nb.pages.push_back(Page{});
+
+    // Draw huge strokes for '4' (around 50pt tall!)
+    nb.pages[0].strokes.push_back(makeStroke({{120, 90}, {120, 120}, {148, 120}}));
+    nb.pages[0].strokes.push_back(makeStroke({{144, 90}, {144, 142}}));
+
+    CanvasWidget canvas;
+    canvas.setMathRecognizer(&mathRec);
+    canvas.setRecognizer(&htr);
+    canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    canvas.setPreferredFontSize(15.0);  // Normal (15 pt)
+    canvas.setNotebook(&nb);
+    canvas.convertHandwritingToMath();
+
+    REQUIRE(nb.pages[0].strokes.isEmpty());
+    REQUIRE(nb.pages[0].maths.size() == 1);
+    REQUIRE(std::abs(nb.pages[0].maths[0].fontSize - 15.0) < 0.01);
+
+    // Draw another equation on page 0 under Titulo (24 pt) and verify preset size switches to 24.0 pt.
+    canvas.setPreferredFontSize(24.0);
+    nb.pages[0].strokes.push_back(makeStroke({{260, 108}, {282, 108}}));  // '-'
+    canvas.convertHandwritingToMath();
+    REQUIRE(nb.pages[0].maths.size() == 2);
+    REQUIRE(std::abs(nb.pages[0].maths[1].fontSize - 24.0) < 0.01);
+
+    // 4) Contextual edits: adding '(' and ')' around '4' inside "4 + 6j", exponents ^{2}, subscripts _{0}, and suffix.
+    Notebook editNb;
+    Page epg;
+    MathItem m46;
+    m46.id = nextItemId();
+    m46.pos = QPointF(120.0, 150.0);
+    m46.latex = QStringLiteral("4 + 6j");
+    m46.fontFamily = QStringLiteral("Coming Soon");
+    m46.fontSize = 18.0;
+    epg.maths.push_back(m46);
+    editNb.pages.push_back(epg);
+
+    QRectF fourBox;
+    for (const auto& t : MathLayout::hitTargets(editNb.pages[0].maths[0])) {
+        if (editNb.pages[0].maths[0].latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("4")) {
+            fourBox = t.rect;
+            break;
+        }
+    }
+    REQUIRE(!fourBox.isNull());
+
+    // Place left '(' stroke just left of '4' and right ')' stroke just right of '4' inside "4 + 6j".
+    CanvasWidget editCanvas;
+    editCanvas.setMathRecognizer(&mathRec);
+    editCanvas.setRecognizer(&htr);
+    editCanvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    editCanvas.setPreferredFontSize(18.0);
+    editCanvas.setNotebook(&editNb);
+
+    const double lx = fourBox.left() - 8.0;
+    const double rx = fourBox.right() + 5.0;
+    const double yt = fourBox.top() - 2.0;
+    const double yb = fourBox.bottom() + 2.0;
+    const double ym = 0.5 * (yt + yb);
+    editNb.pages[0].strokes.push_back(makeStroke({{lx + 4.0, yt}, {lx, ym}, {lx + 4.0, yb}}));
+    editNb.pages[0].strokes.push_back(makeStroke({{rx, yt}, {rx + 4.0, ym}, {rx, yb}}));
+    editCanvas.convertHandwritingToMath();
+
+    REQUIRE(editNb.pages[0].maths.size() == 1);
+    REQUIRE(editNb.pages[0].maths[0].latex == QStringLiteral("(4) + 6j"));
+
+    // Now draw missing exponent '2' at the upper-right shoulder of ')' via full CanvasWidget pipeline -> "(4)^{2} + 6j".
+    QRectF rpBox;
+    for (const auto& t : MathLayout::hitTargets(editNb.pages[0].maths[0])) {
+        if (editNb.pages[0].maths[0].latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral(")")) {
+            rpBox = t.rect;
+            break;
+        }
+    }
+    REQUIRE(!rpBox.isNull());
+    const double ex = rpBox.right() + 0.5;
+    const double ey = rpBox.top() - 3.5;
+    editNb.pages[0].strokes.push_back(makeStroke({{ex, ey + 2.5}, {ex + 3.5, ey}, {ex + 7.0, ey + 2.0},
+                                                  {ex + 5.5, ey + 5.5}, {ex, ey + 9.5}, {ex + 7.5, ey + 9.5}}));
+    editCanvas.convertHandwritingToMath();
+    REQUIRE(editNb.pages[0].maths.size() == 1);
+    REQUIRE(editNb.pages[0].maths[0].latex == QStringLiteral("(4)^{2} + 6j"));
+
+    // Also test direct contextual helpers: paired wrap on fraction, superscript ^{2}, subscript _{0}, suffix "+ 6j".
+    MathItem fracItem;
+    fracItem.id = nextItemId();
+    fracItem.pos = QPointF(100.0, 200.0);
+    fracItem.latex = QStringLiteral("\\frac{a}{b}");
+    fracItem.fontFamily = QStringLiteral("Coming Soon");
+    fracItem.fontSize = 18.0;
+    const QRectF fb = MathLayout::bounds(fracItem);
+    double shiftX = 0.0;
+    REQUIRE(MathLayout::applyContextualEdit(fracItem, fb.adjusted(-8, -4, 8, 4), QStringLiteral("()"), shiftX));
+    REQUIRE(fracItem.latex == QStringLiteral("\\left(\\frac{a}{b}\\right)"));
+
+    MathItem poly;
+    poly.id = nextItemId();
+    poly.pos = QPointF(120.0, 300.0);
+    poly.latex = QStringLiteral("x + 1");
+    poly.fontFamily = QStringLiteral("Coming Soon");
+    poly.fontSize = 18.0;
+    QRectF xBox;
+    for (const auto& t : MathLayout::hitTargets(poly)) {
+        if (poly.latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("x")) {
+            xBox = t.rect;
+            break;
+        }
+    }
+    REQUIRE(!xBox.isNull());
+    const QRectF expPos(xBox.right() + 1.0, xBox.top() - 5.0, 8.0, 9.0);
+    REQUIRE(MathLayout::applyContextualEdit(poly, expPos, QStringLiteral("2"), shiftX));
+    REQUIRE(poly.latex == QStringLiteral("x^{2} + 1"));
+
+    MathItem subItem;
+    subItem.id = nextItemId();
+    subItem.pos = QPointF(120.0, 360.0);
+    subItem.latex = QStringLiteral("V + I");
+    subItem.fontFamily = QStringLiteral("Coming Soon");
+    subItem.fontSize = 18.0;
+    QRectF vBox;
+    for (const auto& t : MathLayout::hitTargets(subItem)) {
+        if (subItem.latex.mid(t.srcStart, t.srcEnd - t.srcStart) == QStringLiteral("V")) {
+            vBox = t.rect;
+            break;
+        }
+    }
+    REQUIRE(!vBox.isNull());
+    const QRectF subPos(vBox.right() + 1.0, vBox.bottom() - 4.0, 7.0, 8.0);
+    REQUIRE(MathLayout::applyContextualEdit(subItem, subPos, QStringLiteral("0"), shiftX));
+    REQUIRE(subItem.latex == QStringLiteral("V_{0} + I"));
+
+    MathItem contItem;
+    contItem.id = nextItemId();
+    contItem.pos = QPointF(120.0, 420.0);
+    contItem.latex = QStringLiteral("(4)");
+    contItem.fontFamily = QStringLiteral("Coming Soon");
+    contItem.fontSize = 18.0;
+    const QRectF cb = MathLayout::bounds(contItem);
+    const QRectF rhsBox(cb.right() + 6.0, cb.top() + 1.0, 40.0, cb.height() - 2.0);
+    REQUIRE(MathLayout::applyContextualEdit(contItem, rhsBox, QStringLiteral("+ 6j"), shiftX));
+    REQUIRE(contItem.latex == QStringLiteral("(4) + 6j"));
+
+    std::cout << "[PASS] testMathPenSizePresetsParenthesesAndExponents\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1721,5 +1918,6 @@ int main(int argc, char* argv[]) {
     testSelectionHighlightsTablesAndRulers();
     testSpanishNtildeFontAndHandwriting();
     testFitPageToFitWidthPreservesPosition();
+    testMathPenSizePresetsParenthesesAndExponents();
     return 0;
 }

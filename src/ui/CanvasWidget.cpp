@@ -469,7 +469,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     connect(&m_writingConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingWriting);
 
     m_mathConvertTimer.setSingleShot(true);
-    m_mathConvertTimer.setInterval(1300);
+    m_mathConvertTimer.setInterval(1050);
     connect(&m_mathConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingMath);
 }
 
@@ -3648,7 +3648,87 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
     QSet<uint64_t> consumedIds;
     int converted = 0;
 
-    for (const auto& rm : maths) {
+    QVector<RecognizedMath> orderedMaths = maths;
+    std::sort(orderedMaths.begin(), orderedMaths.end(), [](const RecognizedMath& a, const RecognizedMath& b) {
+        if (std::abs(a.bounds.left() - b.bounds.left()) > 4.0) {
+            return a.bounds.left() < b.bounds.left();
+        }
+        return a.bounds.top() < b.bounds.top();
+    });
+
+    auto resolveMathFontSize = [&](const RecognizedMath& rm) -> double {
+        if (m_preferredFontSize > 0.0) {
+            return std::clamp(m_preferredFontSize, 6.5, 64.0);
+        }
+        const double rawSz = std::clamp(rm.estimatedFontSize, 8.0, 48.0);
+        int bestIdx = -1;
+        double bestDist = 1e9;
+        for (int i = 0; i < pg.maths.size(); ++i) {
+            const QRectF b = MathLayout::bounds(pg.maths[i]);
+            const double hGap = std::max(0.0, std::max(rm.bounds.left() - b.right(), b.left() - rm.bounds.right()));
+            const double vDist = std::abs(rm.bounds.center().y() - b.center().y());
+            if (hGap <= 160.0 && vDist <= 68.0 && (hGap + vDist) < bestDist) {
+                bestDist = hGap + vDist;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx >= 0) {
+            const double refSz = pg.maths[bestIdx].fontSize;
+            if (std::abs(rawSz - refSz) / std::max(1.0, refSz) <= 0.30) {
+                return refSz;
+            }
+        }
+        static constexpr double kTiers[] = {10.0, 12.0, 15.0, 19.0, 24.0, 30.0};
+        static constexpr double kCuts[] = {11.0, 13.5, 17.0, 21.5, 27.0};
+        for (int t = 0; t < 5; ++t) {
+            if (rawSz < kCuts[t]) {
+                return kTiers[t];
+            }
+        }
+        return kTiers[5];
+    };
+
+    auto tryContextualMathEdit = [&](const RecognizedMath& rm) -> bool {
+        if (pg.maths.isEmpty()) {
+            return false;
+        }
+        struct Candidate {
+            int idx = -1;
+            double score = 1e18;
+        };
+        QVector<Candidate> candidates;
+        for (int i = 0; i < pg.maths.size(); ++i) {
+            const QRectF itemBox = MathLayout::bounds(pg.maths[i]);
+            const QRectF probe = itemBox.adjusted(-44.0, -34.0, 56.0, 34.0);
+            if (!probe.intersects(rm.bounds)) {
+                continue;
+            }
+            const double dx = std::max({0.0, itemBox.left() - rm.bounds.right(), rm.bounds.left() - itemBox.right()});
+            const double dy = std::max({0.0, itemBox.top() - rm.bounds.bottom(), rm.bounds.top() - itemBox.bottom()});
+            double dist = std::hypot(dx, dy);
+            if (itemBox.intersects(rm.bounds)) {
+                dist -= 10.0;
+            }
+            candidates.push_back({i, dist});
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+            return a.score < b.score;
+        });
+        for (const auto& c : candidates) {
+            MathItem updated = pg.maths[c.idx];
+            double shiftX = 0.0;
+            if (MathLayout::applyContextualEdit(updated, rm.bounds, rm.latex, shiftX)) {
+                updated.pos.setX(std::clamp(updated.pos.x() + shiftX, 12.0, std::max(12.0, pg.width - 24.0)));
+                const QRectF ub = MathLayout::bounds(updated);
+                updated.pos.setY(std::clamp(updated.pos.y(), 12.0, std::max(12.0, pg.height - ub.height() - 12.0)));
+                pg.maths[c.idx] = std::move(updated);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (const auto& rm : orderedMaths) {
         if (rm.latex.isEmpty()) {
             continue;
         }
@@ -3665,19 +3745,32 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             continue;
         }
 
-        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0)) {
+        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0) && !tryContextualMathEdit(rm)) {
             MathItem mi;
             mi.id = nextItemId();
             mi.latex = rm.latex;
             mi.color = inkColor;
-            mi.fontSize = rm.estimatedFontSize;
+            mi.fontSize = resolveMathFontSize(rm);
             mi.fontFamily = m_textFontFamily;
             mi.pos = QPointF(std::max(12.0, rm.bounds.left()), std::max(12.0, rm.bounds.top()));
 
-            // Center vertically relative to the handwritten equation box if rendered height differs slightly.
+            // Center vertically relative to the handwritten equation box, and align gently with same-row equations.
             const QRectF b = MathLayout::bounds(mi);
             const double dy = rm.bounds.center().y() - b.center().y();
-            mi.pos.setY(std::clamp(mi.pos.y() + dy * 0.55, 12.0, std::max(12.0, pg.height - b.height() - 12.0)));
+            mi.pos.setY(std::clamp(mi.pos.y() + dy * 0.85, 12.0, std::max(12.0, pg.height - b.height() - 12.0)));
+
+            const QRectF placedBox = MathLayout::bounds(mi);
+            for (const auto& ex : pg.maths) {
+                if (std::abs(ex.fontSize - mi.fontSize) > 2.5) {
+                    continue;
+                }
+                const QRectF exBox = MathLayout::bounds(ex);
+                const double rowDy = exBox.center().y() - placedBox.center().y();
+                if (std::abs(rowDy) <= 9.0) {
+                    mi.pos.setY(std::clamp(mi.pos.y() + rowDy, 12.0, std::max(12.0, pg.height - placedBox.height() - 12.0)));
+                    break;
+                }
+            }
 
             pg.maths.push_back(std::move(mi));
         }
@@ -3722,12 +3815,13 @@ void CanvasWidget::commitPendingMath() {
     const uint64_t gen = m_mathGeneration.load();
     QPointer<CanvasWidget> self(this);
     MathRecognizer* recognizer = m_mathRecognizer;
+    const HandwritingRecognizer* htrFallback = m_recognizer;
 
-    std::thread([self, recognizer, subset = std::move(subset), pendingSet, pgIdx, gen]() mutable {
+    std::thread([self, recognizer, htrFallback, subset = std::move(subset), pendingSet, pgIdx, gen]() mutable {
         if (!recognizer) {
             return;
         }
-        QVector<RecognizedMath> maths = recognizer->recognizeStrokes(subset);
+        QVector<RecognizedMath> maths = recognizer->recognizeStrokes(subset, htrFallback);
         QMetaObject::invokeMethod(
             qApp,
             [self, maths = std::move(maths), pendingSet, pgIdx, gen]() mutable {
@@ -3747,7 +3841,9 @@ void CanvasWidget::commitPendingMath() {
                         RecognizedMath rm;
                         rm.latex = MathLayout::normalizeLatex(rl.text);
                         rm.bounds = rl.bounds;
-                        rm.estimatedFontSize = std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
+                        rm.estimatedFontSize = (self->m_preferredFontSize > 0.0)
+                                                   ? std::clamp(self->m_preferredFontSize, 6.5, 64.0)
+                                                   : std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
                         rm.strokeIds = rl.strokeIds;
                         if (!rm.latex.isEmpty()) {
                             maths.push_back(std::move(rm));
@@ -3798,14 +3894,16 @@ void CanvasWidget::convertHandwritingToMath() {
         return;
     }
 
-    QVector<RecognizedMath> maths = m_mathRecognizer->recognizeStrokes(targetStrokes);
+    QVector<RecognizedMath> maths = m_mathRecognizer->recognizeStrokes(targetStrokes, m_recognizer);
     if (maths.isEmpty() && m_recognizer && m_recognizer->isReady()) {
         const auto lines = m_recognizer->recognizeStrokes(targetStrokes);
         for (const auto& rl : lines) {
             RecognizedMath rm;
             rm.latex = MathLayout::normalizeLatex(rl.text);
             rm.bounds = rl.bounds;
-            rm.estimatedFontSize = std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
+            rm.estimatedFontSize = (m_preferredFontSize > 0.0)
+                                       ? std::clamp(m_preferredFontSize, 6.5, 64.0)
+                                       : std::clamp(rl.estimatedCapHeight / 0.72, 6.5, 30.0);
             rm.strokeIds = rl.strokeIds;
             if (!rm.latex.isEmpty()) {
                 maths.push_back(std::move(rm));
@@ -3843,7 +3941,7 @@ void CanvasWidget::insertMathLatex(const QString& latex) {
     mi.id = nextItemId();
     mi.latex = norm;
     mi.color = m_color;
-    mi.fontSize = 20.0;
+    mi.fontSize = (m_preferredFontSize > 0.0) ? std::clamp(m_preferredFontSize, 6.5, 64.0) : 15.0;
     mi.fontFamily = m_textFontFamily;
     mi.pos = QPointF(std::clamp(center.x() - 45.0, 24.0, pg.width - 140.0),
                      std::clamp(center.y() - 18.0, 24.0, pg.height - 60.0));

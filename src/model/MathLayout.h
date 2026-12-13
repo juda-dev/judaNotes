@@ -47,6 +47,11 @@ public:
     /// Inserts or replaces LaTeX (`replacementLatex`) into an existing `\slot` (or empty limit / close edge) near `targetBounds`.
     static bool fillSlotNear(MathItem& item, const QRectF& targetBounds, const QString& replacementLatex);
 
+    /// Contextually applies post-write math appendages (wrapping/inserting parentheses or brackets,
+    /// attaching missing exponents `^{...}` / subscripts `_{...}`, or merging adjacent prefix/suffix
+    /// terms) onto `item`. Sets `shiftXOut` when left-side insertions widen `item` leftward.
+    static bool applyContextualEdit(MathItem& item, const QRectF& strokeBounds, const QString& rawNewLatex, double& shiftXOut);
+
     /// Estimates a clean plain-text search snippet from a LaTeX expression.
     static QString toSearchableText(const QString& latex);
 };

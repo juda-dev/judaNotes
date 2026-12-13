@@ -2449,6 +2449,8 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
                            nullptr);
     REQUIRE(dlg.selectedTemplateId() == QStringLiteral("raiz_cuadrada"));
     REQUIRE(std::abs(dlg.selectedFontSize() - 24.0) < 0.1);
+    auto* btnInk = dlg.findChild<QToolButton*>(QStringLiteral("btnToggleInk"));
+    REQUIRE(btnInk != nullptr && btnInk->isChecked());
 
     dlg.setFieldValues({QStringLiteral("x^2 + theta")});
     REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\sqrt{x^2 + \\theta}")));

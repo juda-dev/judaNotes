@@ -1347,10 +1347,11 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     auto* lblFieldsTitle = new QLabel(QStringLiteral("Campos (vacío = cuadro [ ] editable en hoja)"), grpFields);
     lblFieldsTitle->setStyleSheet(secTitleStyle);
     m_btnToggleInk = new QToolButton(grpFields);
+    m_btnToggleInk->setObjectName(QStringLiteral("btnToggleInk"));
     m_btnToggleInk->setText(QStringLiteral("✍ Lápiz"));
     m_btnToggleInk->setToolTip(QStringLiteral("Mostrar u ocultar bloc para escribir a mano en el campo activo"));
     m_btnToggleInk->setCheckable(true);
-    m_btnToggleInk->setChecked(false);
+    m_btnToggleInk->setChecked(true);
     m_btnToggleInk->setFocusPolicy(Qt::NoFocus);
     fieldsHeader->addWidget(lblFieldsTitle, 1);
     fieldsHeader->addWidget(m_btnToggleInk);
@@ -1395,7 +1396,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     inkSideCol->addStretch(1);
     inkOuterLay->addLayout(inkSideCol, 0);
 
-    m_grpInk->setVisible(false);
+    m_grpInk->setVisible(true);
     leftCol->addWidget(m_grpInk, 0);
 
     connect(m_btnToggleInk, &QToolButton::toggled, this, [this](bool visible) {

@@ -109,6 +109,7 @@ public:
     /// Converts selected math strokes (or current page ink) into formatted 2D math in the chosen font.
     void convertHandwritingToMath();
     void insertMathLatex(const QString& latex, double fontSizePt = -1.0);
+    void insertPastedText(const QString& text);
 
     /// Beautifies & aligns strokes without converting them into a font.
     void beautifySelectionOrPage(const BeautifyOptions& opts = {});
@@ -246,7 +247,7 @@ private:
     QString m_textFontFamily = QStringLiteral("Coming Soon");
     double m_preferredFontSize = 15.0;  // <= 0 enables proportional auto-sizing; > 0 enforces chosen preset
     double m_zoom = 1.05;
-    ZoomMode m_zoomMode = ZoomMode::FitPage;
+    ZoomMode m_zoomMode = ZoomMode::FitWidth;
     QSize m_lastViewportSize;
     bool m_suppressScrollSync = false;
     ViewportAnchor m_preFitAnchor;
@@ -304,6 +305,7 @@ private:
     QVector<TextItem> m_clipboardTexts;
     QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
+    bool m_internalClipboardActive = false;
 
     bool m_showRulers = true;
     bool m_guidesVisible = true;

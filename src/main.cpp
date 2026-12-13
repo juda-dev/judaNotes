@@ -64,6 +64,6 @@ int main(int argc, char* argv[]) {
     }
 
     judanotes::MainWindow win(initialFile);
-    win.show();
+    win.showMaximized();
     return app.exec();
 }

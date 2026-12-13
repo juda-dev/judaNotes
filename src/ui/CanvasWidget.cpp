@@ -471,6 +471,12 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     m_mathConvertTimer.setSingleShot(true);
     m_mathConvertTimer.setInterval(1300);
     connect(&m_mathConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingMath);
+
+    if (const auto* cb = QApplication::clipboard()) {
+        connect(cb, &QClipboard::dataChanged, this, [this]() {
+            m_internalClipboardActive = false;
+        });
+    }
 }
 
 CanvasWidget::~CanvasWidget() = default;
@@ -4199,21 +4205,64 @@ void CanvasWidget::copySelection() {
     }
     if (!m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
         !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() || !m_clipboardImages.isEmpty()) {
+        m_internalClipboardActive = true;
         emit statusMessage(QStringLiteral("Selección copiada."));
     }
 }
 
+void CanvasWidget::insertPastedText(const QString& text) {
+    const QString cleaned = text.trimmed();
+    if (cleaned.isEmpty() || !m_notebook || m_notebook->pages.isEmpty()) {
+        return;
+    }
+    const int pgIdx = visibleCenterPage();
+    Page& pg = m_notebook->pages[pgIdx];
+    Page before = pg;
+
+    const double fs = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
+    const QRect vis = visibleRegion().boundingRect();
+    const QPointF center = widgetToPage(pgIdx, QPointF(pageRectWidget(pgIdx).center().x(), vis.center().y()));
+
+    TextItem item;
+    item.id = nextItemId();
+    item.text = cleaned;
+    item.color = m_color;
+    item.fontSize = std::clamp(fs, 6.0, 72.0);
+    item.fontFamily = m_textFontFamily;
+    item.pos = QPointF(std::clamp(center.x() - 120.0, 24.0, std::max(24.0, pg.width - 140.0)),
+                       std::clamp(center.y() - 14.0, 24.0, std::max(24.0, pg.height - 48.0)));
+    pg.texts.push_back(item);
+
+    clearSelection(false);
+    m_selectedTextIds = {item.id};
+    m_selectionPage = pgIdx;
+    pushPageSnapshot(pgIdx, QStringLiteral("Pegar texto"), before);
+    setTool(ToolKind::Lasso);
+    emit toolChangedExternally(ToolKind::Lasso);
+    emit selectionChanged(true);
+    emit statusMessage(QStringLiteral("Texto pegado. Arrastra para ubicarlo."));
+}
+
 void CanvasWidget::pasteClipboard() {
-    if (m_clipboardStrokes.isEmpty() && m_clipboardWordHighlights.isEmpty() &&
-        m_clipboardTexts.isEmpty() && m_clipboardMaths.isEmpty() && m_clipboardImages.isEmpty()) {
+    const bool hasInternal = !m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
+                             !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
+                             !m_clipboardImages.isEmpty();
+    if (!m_internalClipboardActive || !hasInternal) {
         if (const auto* cb = QApplication::clipboard()) {
             const QImage clipImg = cb->image();
             if (!clipImg.isNull()) {
                 insertImage(clipImg);
                 return;
             }
+            const QString clipText = cb->text();
+            if (!clipText.trimmed().isEmpty()) {
+                insertPastedText(clipText);
+                return;
+            }
         }
-        return;
+        if (!hasInternal) {
+            return;
+        }
     }
     if (!m_notebook || m_notebook->pages.isEmpty()) {
         return;

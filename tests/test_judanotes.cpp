@@ -9,9 +9,11 @@
 #include "ui/MathTemplateDialog.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeyEvent>
@@ -25,7 +27,9 @@
 #include <QRawFont>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
@@ -2881,8 +2885,113 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     std::cout << "[PASS] testMainWindowToolbarNoOverflowAndAnchoredColorMenu\n";
 }
 
+static void testStartupFitWidthAndHuionExpressActions() {
+    QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    const QVariant prevLastFile = settings.value(QStringLiteral("lastFile"));
+
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString nbPath = tmpDir.filePath(QStringLiteral("huion_express_test.jdnote"));
+    Notebook nb;
+    nb.title = QStringLiteral("HuionExpress");
+    nb.pages.push_back(Page{});
+    REQUIRE(NotebookIO::saveNotebook(nbPath, nb));
+
+    {
+        MainWindow win(nbPath);
+        win.showMaximized();
+        QApplication::processEvents();
+        QEventLoop waitLoop;
+        QTimer::singleShot(60, &waitLoop, &QEventLoop::quit);
+        waitLoop.exec();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* scrollArea = win.findChild<QScrollArea*>();
+        REQUIRE(canvas != nullptr && scrollArea != nullptr);
+        REQUIRE(canvas->zoomMode() == CanvasWidget::ZoomMode::FitWidth);
+        REQUIRE(scrollArea->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+
+        bool fitWidthChecked = false;
+        bool fitPageChecked = false;
+        for (QToolButton* btn : win.findChildren<QToolButton*>()) {
+            if (btn->text() == QStringLiteral("Ancho")) {
+                fitWidthChecked = btn->isChecked();
+            } else if (btn->text() == QStringLiteral("Encajar hoja")) {
+                fitPageChecked = btn->isChecked();
+            }
+        }
+        REQUIRE(fitWidthChecked);
+        REQUIRE(!fitPageChecked);
+
+        // Verify all 6 Huion H640P Express actions exist with non-conflicting F13..F18 shortcuts
+        auto* actTitle = win.findChild<QAction*>(QStringLiteral("actSizeTitle"));
+        auto* actNormal = win.findChild<QAction*>(QStringLiteral("actSizeNormal"));
+        auto* actMini = win.findChild<QAction*>(QStringLiteral("actSizeMini"));
+        auto* actPaste = win.findChild<QAction*>(QStringLiteral("actPaste"));
+        auto* actCycleColor = win.findChild<QAction*>(QStringLiteral("actCycleColor"));
+        auto* actBlack = win.findChild<QAction*>(QStringLiteral("actBlackColor"));
+        REQUIRE(actTitle && actNormal && actMini && actPaste && actCycleColor && actBlack);
+        REQUIRE(actTitle->shortcuts().contains(QKeySequence(Qt::Key_Tools)));
+        REQUIRE(actNormal->shortcuts().contains(QKeySequence(Qt::Key_Launch5)));
+        REQUIRE(actMini->shortcuts().contains(QKeySequence(Qt::Key_Launch6)));
+        REQUIRE(actPaste->shortcuts().contains(QKeySequence::Paste));
+        REQUIRE(actCycleColor->shortcuts().contains(QKeySequence(Qt::Key_Launch8)));
+        REQUIRE(actBlack->shortcuts().contains(QKeySequence(Qt::Key_Launch9)));
+
+        // 1..3: Font size presets (Título 24pt, Normal 15pt, Mini 10pt)
+        actTitle->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 24.0) < 0.01);
+        actMini->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 10.0) < 0.01);
+        actNormal->trigger();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
+
+        // 5 & 6: Color cycling through palette and instant Negro tinta reset (#121620)
+        REQUIRE(canvas->color() == QColor(18, 22, 32));
+        actCycleColor->trigger();
+        REQUIRE(canvas->color() == QColor(29, 78, 216));  // Azul bolígrafo
+        actCycleColor->trigger();
+        REQUIRE(canvas->color() == QColor(220, 38, 38));  // Rojo tinta
+        actBlack->trigger();
+        REQUIRE(canvas->color() == QColor(18, 22, 32));   // Negro tinta
+
+        // Cycle full ring (10 colors) wraps cleanly back to Negro tinta
+        for (int i = 0; i < 10; ++i) {
+            actCycleColor->trigger();
+        }
+        REQUIRE(canvas->color() == QColor(18, 22, 32));
+
+        // 4: Paste action pastes external copied text and image into page
+        if (auto* cb = QApplication::clipboard()) {
+            cb->setText(QStringLiteral("Nota pegada desde portapapeles"));
+            actPaste->trigger();
+            REQUIRE(canvas->notebook() != nullptr);
+            REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
+            REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Nota pegada desde portapapeles"));
+
+            QImage img(48, 32, QImage::Format_ARGB32);
+            img.fill(Qt::darkGreen);
+            cb->setImage(img);
+            actPaste->trigger();
+            REQUIRE(canvas->notebook()->pages[0].images.size() == 1);
+        }
+    }
+
+    if (prevLastFile.isValid()) {
+        settings.setValue(QStringLiteral("lastFile"), prevLastFile);
+    } else {
+        settings.remove(QStringLiteral("lastFile"));
+    }
+
+    std::cout << "[PASS] testStartupFitWidthAndHuionExpressActions\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
+    const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    const QVariant origLastFile = origSettings.value(QStringLiteral("lastFile"));
+
     testCornerPreservationAndSmoothing();
     testBaselineLevelingAndGridAlign();
     testPlanesPatchesAndHighlightRect();
@@ -2906,5 +3015,13 @@ int main(int argc, char* argv[]) {
     testMathTemplateCatalogDialogAndSizePresets();
     testMathProcessTuplesAndNoHallucinations();
     testMainWindowToolbarNoOverflowAndAnchoredColorMenu();
+    testStartupFitWidthAndHuionExpressActions();
+
+    QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    if (origLastFile.isValid()) {
+        restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);
+    } else {
+        restoreSettings.remove(QStringLiteral("lastFile"));
+    }
     return 0;
 }

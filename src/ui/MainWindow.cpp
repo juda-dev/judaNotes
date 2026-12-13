@@ -6,6 +6,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColorDialog>
@@ -33,6 +34,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
@@ -107,6 +109,8 @@ void MainWindow::setupUi() {
     m_scrollArea = new QScrollArea(this);
     m_scrollArea->setWidgetResizable(false);
     m_scrollArea->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background: #2c3038; border: none; }"));
     m_scrollArea->viewport()->installEventFilter(this);
 
@@ -177,7 +181,7 @@ void MainWindow::setupUi() {
     m_btnFitPage = new QToolButton(zoomWidget);
     m_btnFitPage->setText(QStringLiteral("Encajar hoja"));
     m_btnFitPage->setCheckable(true);
-    m_btnFitPage->setChecked(true);
+    m_btnFitPage->setChecked(false);
     m_btnFitPage->setToolTip(QStringLiteral("Ajusta la hoja al máximo sin barras de scroll"));
     connect(m_btnFitPage, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, m_scrollArea->viewport()->size());
@@ -186,6 +190,7 @@ void MainWindow::setupUi() {
     m_btnFitWidth = new QToolButton(zoomWidget);
     m_btnFitWidth->setText(QStringLiteral("Ancho"));
     m_btnFitWidth->setCheckable(true);
+    m_btnFitWidth->setChecked(true);
     m_btnFitWidth->setToolTip(QStringLiteral("Ajusta al ancho máximo disponible sin scroll horizontal"));
     connect(m_btnFitWidth, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
@@ -278,8 +283,40 @@ void MainWindow::setupMenuAndToolbars() {
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Seleccionar todo"), QKeySequence::SelectAll, m_canvas, &CanvasWidget::selectAllOnCurrentPage);
     editMenu->addAction(QStringLiteral("Copiar selección"), QKeySequence::Copy, m_canvas, &CanvasWidget::copySelection);
-    editMenu->addAction(QStringLiteral("Pegar (selección o imagen)"), QKeySequence::Paste, m_canvas, &CanvasWidget::pasteClipboard);
+    auto* actPaste = editMenu->addAction(QStringLiteral("Pegar (selección, imagen o texto)"), this, &MainWindow::onPasteAction);
+    actPaste->setObjectName(QStringLiteral("actPaste"));
+    actPaste->setShortcuts({QKeySequence::Paste, QKeySequence(Qt::Key_Paste), QKeySequence(Qt::Key_F16), QKeySequence(Qt::Key_Launch7)});
     editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
+
+    editMenu->addSeparator();
+    auto* huionMenu = editMenu->addMenu(QStringLiteral("Botones Huion H640P / Accesos rápidos"));
+    auto* actSizeTitle = huionMenu->addAction(QStringLiteral("Tamaño Título (24 pt) [Botón 1]"), this, [this]() {
+        selectFontSizePreset(24.0);
+    });
+    actSizeTitle->setObjectName(QStringLiteral("actSizeTitle"));
+    actSizeTitle->setShortcuts({QKeySequence(Qt::Key_F13), QKeySequence(Qt::Key_Tools), QKeySequence(QStringLiteral("Ctrl+1"))});
+
+    auto* actSizeNormal = huionMenu->addAction(QStringLiteral("Tamaño Normal (15 pt) [Botón 2]"), this, [this]() {
+        selectFontSizePreset(15.0);
+    });
+    actSizeNormal->setObjectName(QStringLiteral("actSizeNormal"));
+    actSizeNormal->setShortcuts({QKeySequence(Qt::Key_F14), QKeySequence(Qt::Key_Launch5), QKeySequence(QStringLiteral("Ctrl+2"))});
+
+    auto* actSizeMini = huionMenu->addAction(QStringLiteral("Tamaño Mini (10 pt) [Botón 3]"), this, [this]() {
+        selectFontSizePreset(10.0);
+    });
+    actSizeMini->setObjectName(QStringLiteral("actSizeMini"));
+    actSizeMini->setShortcuts({QKeySequence(Qt::Key_F15), QKeySequence(Qt::Key_Launch6), QKeySequence(QStringLiteral("Ctrl+3"))});
+
+    huionMenu->addAction(actPaste);
+
+    auto* actCycleColor = huionMenu->addAction(QStringLiteral("Siguiente color de la paleta [Botón 5]"), this, &MainWindow::cycleNextColor);
+    actCycleColor->setObjectName(QStringLiteral("actCycleColor"));
+    actCycleColor->setShortcuts({QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))});
+
+    auto* actBlackColor = huionMenu->addAction(QStringLiteral("Color Negro tinta [Botón 6]"), this, &MainWindow::selectBlackColor);
+    actBlackColor->setObjectName(QStringLiteral("actBlackColor"));
+    actBlackColor->setShortcuts({QKeySequence(Qt::Key_F18), QKeySequence(Qt::Key_Launch9), QKeySequence(QStringLiteral("Ctrl+0"))});
 
     auto* viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
     if (m_actToggleSidebar) {
@@ -680,7 +717,7 @@ void MainWindow::setupMenuAndToolbars() {
         {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
         {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
     };
-    const QList<QPair<QString, QColor>> fullPalette = {
+    m_paletteColors = {
         {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
         {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
         {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
@@ -692,6 +729,7 @@ void MainWindow::setupMenuAndToolbars() {
         {QStringLiteral("Celeste resaltador"), QColor(56, 232, 255)},
         {QStringLiteral("Verde tinta"), QColor(22, 163, 74)},
     };
+    m_paletteColorIndex = 0;
 
     // Anchored Color + Thickness dropdown right under the button (never jumps to bottom-left via toolbar overflow!)
     m_btnActiveColor = new QToolButton(this);
@@ -713,8 +751,8 @@ void MainWindow::setupMenuAndToolbars() {
 
     auto* swatchGrid = new QGridLayout();
     swatchGrid->setSpacing(6);
-    for (int i = 0; i < fullPalette.size(); ++i) {
-        const auto& entry = fullPalette[i];
+    for (int i = 0; i < m_paletteColors.size(); ++i) {
+        const auto& entry = m_paletteColors[i];
         auto* sw = new QToolButton(popHost);
         sw->setFixedSize(26, 26);
         sw->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
@@ -824,6 +862,12 @@ void MainWindow::setupMenuAndToolbars() {
 }
 
 void MainWindow::applySelectedColor(const QColor& c) {
+    for (int i = 0; i < m_paletteColors.size(); ++i) {
+        if (m_paletteColors[i].second == c) {
+            m_paletteColorIndex = i;
+            break;
+        }
+    }
     m_canvas->setColor(c);
     m_canvas->recolorSelection(c);
     if (m_btnActiveColor) {
@@ -833,6 +877,54 @@ void MainWindow::applySelectedColor(const QColor& c) {
                            "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; "
                            "right: 4px; width: 9px; background: rgba(15, 23, 42, 0.55); border-radius: 3px; }")
                 .arg(c.name()));
+    }
+}
+
+void MainWindow::selectFontSizePreset(double pointSize) {
+    if (m_cmbFontSize) {
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (std::abs(m_cmbFontSize->itemData(i).toDouble() - pointSize) < 0.25) {
+                m_cmbFontSize->setCurrentIndex(i);
+                statusBar()->showMessage(QStringLiteral("Tamaño: %1").arg(m_cmbFontSize->itemText(i)), 2500);
+                return;
+            }
+        }
+    }
+    if (m_canvas) {
+        m_canvas->setPreferredFontSize(pointSize);
+        if (pointSize > 0.0) {
+            m_canvas->resizeSelectionFontSize(pointSize);
+        }
+    }
+}
+
+void MainWindow::cycleNextColor() {
+    if (m_paletteColors.isEmpty()) {
+        return;
+    }
+    m_paletteColorIndex = (m_paletteColorIndex + 1) % m_paletteColors.size();
+    const auto& entry = m_paletteColors[m_paletteColorIndex];
+    applySelectedColor(entry.second);
+    statusBar()->showMessage(QStringLiteral("Color: %1").arg(entry.first), 2500);
+}
+
+void MainWindow::selectBlackColor() {
+    applySelectedColor(QColor(18, 22, 32));
+    statusBar()->showMessage(QStringLiteral("Color: Negro tinta"), 2500);
+}
+
+void MainWindow::onPasteAction() {
+    QWidget* fw = QApplication::focusWidget();
+    if (auto* te = qobject_cast<QTextEdit*>(fw)) {
+        te->paste();
+        return;
+    }
+    if (auto* le = qobject_cast<QLineEdit*>(fw)) {
+        le->paste();
+        return;
+    }
+    if (m_canvas) {
+        m_canvas->pasteClipboard();
     }
 }
 

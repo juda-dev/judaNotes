@@ -5,7 +5,9 @@
 #include "model/NoteTypes.h"
 
 #include <QMainWindow>
+#include <QPair>
 #include <QTimer>
+#include <QVector>
 
 class QAction;
 class QActionGroup;
@@ -69,6 +71,10 @@ private:
     void syncPageInspector();
     void updateWindowTitle();
     void applySelectedColor(const QColor& c);
+    void selectFontSizePreset(double pointSize);
+    void cycleNextColor();
+    void selectBlackColor();
+    void onPasteAction();
     void syncToolButton(ToolKind kind);
     void openMathTemplateDialog(const QString& templateId);
 
@@ -107,6 +113,9 @@ private:
     QComboBox* m_cmbZoom = nullptr;
     QToolButton* m_btnFitPage = nullptr;
     QToolButton* m_btnFitWidth = nullptr;
+
+    QVector<QPair<QString, QColor>> m_paletteColors;
+    int m_paletteColorIndex = 0;
 
     QTimer m_autosaveTimer;
     QTimer m_thumbRefreshTimer;

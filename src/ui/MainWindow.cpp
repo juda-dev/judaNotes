@@ -711,24 +711,36 @@ void MainWindow::setupMenuAndToolbars() {
 
     tbTools->addSeparator();
 
+    struct StudyColorSpec {
+        QString name;
+        QColor color;
+        QString roleHint;
+        bool isHighlighter;
+    };
+    const QVector<StudyColorSpec> studyPalette = {
+        // Fila 1: Tintas académicas (escritura, fórmulas, ejes y anotaciones)
+        {QStringLiteral("Negro tinta"), QColor(18, 22, 32), QStringLiteral("Texto normal, definiciones, tablas y fórmulas base"), false},
+        {QStringLiteral("Azul cobalto"), QColor(37, 84, 168), QStringLiteral("Subtítulos en tinta, variables, teoremas y ejes"), false},
+        {QStringLiteral("Rojo carmesí"), QColor(200, 62, 77), QStringLiteral("Alertas, signos clave, errores comunes y resultados"), false},
+        {QStringLiteral("Verde bosque"), QColor(36, 117, 88), QStringLiteral("Ejemplos resueltos, comprobaciones y gráficas"), false},
+        {QStringLiteral("Ciruela estudio"), QColor(110, 76, 158), QStringLiteral("Dudas, preguntas de examen y notas al margen"), false},
+        // Fila 2: Resaltadores estilo Zebra Mildliner (títulos y apuntes sin saturar)
+        {QStringLiteral("Amarillo miel (Mildliner)"), QColor(245, 210, 89), QStringLiteral("Ideas clave, definiciones y fórmulas principales"), true},
+        {QStringLiteral("Durazno cálido (Mildliner)"), QColor(245, 164, 106), QStringLiteral("Títulos principales y encabezados de tema"), true},
+        {QStringLiteral("Azul serenidad (Mildliner)"), QColor(120, 183, 232), QStringLiteral("Subtítulos, conceptos base y categorías"), true},
+        {QStringLiteral("Verde menta (Mildliner)"), QColor(111, 199, 158), QStringLiteral("Encabezados de tablas, pasos y procesos"), true},
+        {QStringLiteral("Rosa palo (Mildliner)"), QColor(232, 146, 178), QStringLiteral("Recordatorios de examen, excepciones y contrastes"), true},
+    };
     const QList<QPair<QString, QColor>> quickInkColors = {
-        {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
-        {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
-        {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
-        {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
+        {studyPalette[0].name + QStringLiteral(" — ") + studyPalette[0].roleHint, studyPalette[0].color},
+        {studyPalette[1].name + QStringLiteral(" — ") + studyPalette[1].roleHint, studyPalette[1].color},
+        {studyPalette[2].name + QStringLiteral(" — ") + studyPalette[2].roleHint, studyPalette[2].color},
+        {studyPalette[5].name + QStringLiteral(" — ") + studyPalette[5].roleHint, studyPalette[5].color},
     };
-    m_paletteColors = {
-        {QStringLiteral("Negro tinta"), QColor(18, 22, 32)},
-        {QStringLiteral("Azul bolígrafo"), QColor(29, 78, 216)},
-        {QStringLiteral("Rojo tinta"), QColor(220, 38, 38)},
-        {QStringLiteral("Naranja"), QColor(255, 158, 44)},
-        {QStringLiteral("Morado"), QColor(192, 132, 252)},
-        {QStringLiteral("Amarillo resaltador"), QColor(255, 240, 51)},
-        {QStringLiteral("Verde resaltador"), QColor(118, 255, 74)},
-        {QStringLiteral("Rosa resaltador"), QColor(255, 110, 199)},
-        {QStringLiteral("Celeste resaltador"), QColor(56, 232, 255)},
-        {QStringLiteral("Verde tinta"), QColor(22, 163, 74)},
-    };
+    m_paletteColors.clear();
+    for (const auto& sp : studyPalette) {
+        m_paletteColors.push_back({sp.name, sp.color});
+    }
     m_paletteColorIndex = 0;
 
     // Anchored Color + Thickness dropdown right under the button (never jumps to bottom-left via toolbar overflow!)
@@ -736,7 +748,7 @@ void MainWindow::setupMenuAndToolbars() {
     m_btnActiveColor->setObjectName(QStringLiteral("btnActiveColor"));
     m_btnActiveColor->setFixedSize(40, 24);
     m_btnActiveColor->setPopupMode(QToolButton::InstantPopup);
-    m_btnActiveColor->setToolTip(QStringLiteral("Color activo y paleta completa (+ grosor) aquí mismo"));
+    m_btnActiveColor->setToolTip(QStringLiteral("Color activo y paleta estudio Mildliner (+ grosor) aquí mismo"));
 
     auto* mColorMenu = new QMenu(m_btnActiveColor);
     mColorMenu->setStyleSheet(QStringLiteral("QMenu { background: #1e2430; border: 1px solid #3e4758; padding: 6px; }"));
@@ -745,28 +757,34 @@ void MainWindow::setupMenuAndToolbars() {
     popLay->setContentsMargins(6, 6, 6, 6);
     popLay->setSpacing(6);
 
-    auto* lblPal = new QLabel(QStringLiteral("Colores (tintas y resaltadores)"), popHost);
-    lblPal->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: bold;"));
-    popLay->addWidget(lblPal);
+    auto addPaletteSection = [&](const QString& heading, bool wantHighlighter) {
+        auto* lblSec = new QLabel(heading, popHost);
+        lblSec->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: bold;"));
+        popLay->addWidget(lblSec);
 
-    auto* swatchGrid = new QGridLayout();
-    swatchGrid->setSpacing(6);
-    for (int i = 0; i < m_paletteColors.size(); ++i) {
-        const auto& entry = m_paletteColors[i];
-        auto* sw = new QToolButton(popHost);
-        sw->setFixedSize(26, 26);
-        sw->setToolTip(entry.first + QStringLiteral(" (aplica también a lo seleccionado)"));
-        sw->setStyleSheet(
-            QStringLiteral("QToolButton { background: %1; border: 1.5px solid #64748b; border-radius: 13px; }"
-                           "QToolButton:hover { border: 2px solid #f8fafc; }")
-                .arg(entry.second.name()));
-        connect(sw, &QToolButton::clicked, this, [this, c = entry.second, mColorMenu]() {
-            applySelectedColor(c);
-            mColorMenu->close();
-        });
-        swatchGrid->addWidget(sw, i / 5, i % 5);
-    }
-    popLay->addLayout(swatchGrid);
+        auto* row = new QHBoxLayout();
+        row->setSpacing(6);
+        for (const auto& sp : studyPalette) {
+            if (sp.isHighlighter != wantHighlighter) {
+                continue;
+            }
+            auto* sw = new QToolButton(popHost);
+            sw->setFixedSize(26, 26);
+            sw->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
+            sw->setStyleSheet(
+                QStringLiteral("QToolButton { background: %1; border: 1.5px solid #64748b; border-radius: 13px; }"
+                               "QToolButton:hover { border: 2px solid #f8fafc; }")
+                    .arg(sp.color.name()));
+            connect(sw, &QToolButton::clicked, this, [this, c = sp.color, mColorMenu]() {
+                applySelectedColor(c);
+                mColorMenu->close();
+            });
+            row->addWidget(sw);
+        }
+        popLay->addLayout(row);
+    };
+    addPaletteSection(QStringLiteral("Tintas · Escritura, fórmulas y planos"), false);
+    addPaletteSection(QStringLiteral("Resaltadores Mildliner · Títulos y apuntes"), true);
 
     auto* btnCustomPop = new QPushButton(QStringLiteral("+ Elegir otro color..."), popHost);
     btnCustomPop->setStyleSheet(

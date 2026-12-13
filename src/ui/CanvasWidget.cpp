@@ -1276,7 +1276,7 @@ void CanvasWidget::renderStroke(QPainter& p, const Stroke& s) const {
 
     QColor c = s.color;
     if (s.isHighlighter) {
-        c.setAlpha(95);
+        c.setAlpha(122);
     }
     QPen pen(c, s.baseWidth, s.isDashed ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
 
@@ -1398,7 +1398,7 @@ QRectF CanvasWidget::textItemBounds(const TextItem& t, double pageWidth) const {
 QColor CanvasWidget::effectiveHighlightColor() const {
     const double lum = 0.299 * m_color.red() + 0.587 * m_color.green() + 0.114 * m_color.blue();
     if (lum < 75.0) {
-        return QColor(253, 224, 71);
+        return QColor(245, 210, 89);
     }
     return m_color;
 }

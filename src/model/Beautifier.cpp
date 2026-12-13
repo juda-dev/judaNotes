@@ -731,16 +731,46 @@ QRectF Beautifier::wordHighlightBounds(const WordHighlight& wh) {
 }
 
 void Beautifier::renderWordHighlight(QPainter& p, const WordHighlight& wh) {
-    const QPainterPath path = buildWordHighlightContour(wh);
-    if (path.isEmpty()) {
+    const QPainterPath base = buildWordHighlightContour(wh);
+    if (base.isEmpty()) {
         return;
     }
+    const double strokeW = std::max(3.0, wh.thickness);
+    const QString haloKey = wh.text + QLatin1Char('|') + wh.fontFamily + QLatin1Char('|') +
+                            QString::number(qRound(wh.fontSize * 100.0)) + QLatin1Char('|') +
+                            QString::number(qRound(strokeW * 20.0));
+    static std::mutex haloMu;
+    static QHash<QString, QPainterPath> haloCache;
+    QPainterPath relHalo;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(haloMu);
+        auto it = haloCache.constFind(haloKey);
+        if (it != haloCache.constEnd()) {
+            relHalo = it.value();
+            found = true;
+        }
+    }
+    if (!found) {
+        const QPainterPath localBase = base.translated(-wh.pos);
+        QPainterPathStroker stroker;
+        stroker.setWidth(strokeW);
+        stroker.setCapStyle(Qt::RoundCap);
+        stroker.setJoinStyle(Qt::RoundJoin);
+        relHalo = stroker.createStroke(localBase).united(localBase);
+        relHalo.setFillRule(Qt::WindingFill);
+        std::lock_guard<std::mutex> lock(haloMu);
+        if (haloCache.size() > 512) {
+            haloCache.clear();
+        }
+        haloCache.insert(haloKey, relHalo);
+    }
+
     QColor hc = wh.color;
-    hc.setAlpha(115);
+    hc.setAlpha(138);
     p.save();
-    p.setPen(QPen(hc, std::max(3.0, wh.thickness), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.setBrush(hc);
-    p.drawPath(path);
+    p.setPen(Qt::NoPen);
+    p.fillPath(relHalo.translated(wh.pos), hc);
     p.restore();
 }
 

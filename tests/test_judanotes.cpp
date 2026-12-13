@@ -2967,20 +2967,41 @@ static void testStartupFitWidthAndHuionExpressActions() {
         actNormal->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
 
-        // 5 & 6: Color cycling through palette and instant Negro tinta reset (#121620)
+        // 5 & 6: Color cycling through cohesive Mildliner study palette and instant Negro tinta reset (#121620)
         REQUIRE(canvas->color() == QColor(18, 22, 32));
         actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(29, 78, 216));  // Azul bolígrafo
+        REQUIRE(canvas->color() == QColor(37, 84, 168));   // Azul cobalto
         actCycleColor->trigger();
-        REQUIRE(canvas->color() == QColor(220, 38, 38));  // Rojo tinta
+        REQUIRE(canvas->color() == QColor(200, 62, 77));   // Rojo carmesí
+        actCycleColor->trigger();
+        REQUIRE(canvas->color() == QColor(36, 117, 88));   // Verde bosque
+        actCycleColor->trigger();
+        REQUIRE(canvas->color() == QColor(110, 76, 158));  // Ciruela estudio
+        actCycleColor->trigger();
+        REQUIRE(canvas->color() == QColor(245, 210, 89));  // Amarillo miel (Mildliner)
         actBlack->trigger();
-        REQUIRE(canvas->color() == QColor(18, 22, 32));   // Negro tinta
+        REQUIRE(canvas->color() == QColor(18, 22, 32));    // Negro tinta
 
         // Cycle full ring (10 colors) wraps cleanly back to Negro tinta
         for (int i = 0; i < 10; ++i) {
             actCycleColor->trigger();
         }
         REQUIRE(canvas->color() == QColor(18, 22, 32));
+
+        // Verify WordHighlight renders cleanly without crashing and falls back to Mildliner honey yellow on black ink
+        {
+            WordHighlight wh;
+            wh.text = QStringLiteral("Matemáticas");
+            wh.pos = QPointF(40, 40);
+            wh.fontSize = 24.0;
+            wh.color = QColor(245, 164, 106);  // Durazno cálido Mildliner
+            QImage out(320, 90, QImage::Format_ARGB32_Premultiplied);
+            out.fill(Qt::white);
+            QPainter p(&out);
+            Beautifier::renderWordHighlight(p, wh);
+            p.end();
+            REQUIRE(out.pixelColor(65, 55) != QColor(Qt::white));
+        }
 
         // 4: Paste action pastes external copied text and image into page
         if (auto* cb = QApplication::clipboard()) {

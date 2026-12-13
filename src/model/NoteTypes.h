@@ -96,7 +96,7 @@ struct WordHighlight {
     QString text;
     QString fontFamily = QStringLiteral("Coming Soon");
     double fontSize = 14.0;
-    QColor color = QColor(253, 224, 71);
+    QColor color = QColor(245, 210, 89);  // Amarillo miel Mildliner
     double thickness = 9.0; // Contour outline glow thickness around letter glyphs
 };
 

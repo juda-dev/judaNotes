@@ -56,6 +56,27 @@ bool isVerticalBar(const StrokeGeom& g, double minHeight = 10.0) {
            g.endDist >= g.box.height() * 0.85;
 }
 
+bool isPureVerticalNormBar(const Stroke& s, const StrokeGeom& g) {
+    if (s.points.size() < 2 || g.box.height() < 10.0) {
+        return false;
+    }
+    if (g.box.width() > std::max(3.2, g.box.height() * 0.18)) {
+        return false;
+    }
+    if (g.endDist < g.box.height() * 0.92 || g.pathLen > g.endDist * 1.10) {
+        return false;
+    }
+    return std::abs(s.points.last().y - s.points.first().y) >= g.box.height() * 0.88;
+}
+
+bool isLoneOperatorLatex(const QString& s) {
+    const QString t = s.trimmed();
+    return t.isEmpty() || t == QStringLiteral("+") || t == QStringLiteral("-") ||
+           t == QStringLiteral("=") || t == QStringLiteral("*") || t == QStringLiteral("/") ||
+           t == QStringLiteral(",") || t == QStringLiteral("\\cdot") ||
+           t == QStringLiteral("\\times") || t == QStringLiteral("\\div");
+}
+
 QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
     if (stroke.points.size() < 2) {
         return {};
@@ -355,12 +376,27 @@ QString recognize1DRun(const QVector<Stroke>& run, const HandwritingRecognizer* 
         raw = htr->recognizeSingleLine(run, &conf);
     }
     QString res = unicodeMathToLatex(raw);
+    // Any unmatched '|' returned by HTR inside a 1D chunk (paired |...| / ||...|| were already parsed structurally)
+    // is a straight handwritten '1' (e.g. "| + |" -> "1 + 1", "12|" -> "121").
+    static const QRegularExpression reStrayPipeOne(QStringLiteral("(^|[0-9+\\-*/=\\(\\[\\s])\\|(?=$|[0-9+\\-*/=\\)\\]\\s])"));
+    for (int pass = 0; pass < 2; ++pass) {
+        res.replace(reStrayPipeOne, QStringLiteral("\\11"));
+    }
     if ((res.isEmpty() || res == QStringLiteral("|") || res == QStringLiteral("I") || res == QStringLiteral("l")) &&
         run.size() == 1) {
         const StrokeGeom g = measureStroke(run[0], 0);
         if (g.box.height() >= 10.0 && g.box.width() <= std::max(4.0, g.box.height() * 0.28) &&
             g.endDist >= g.box.height() * 0.78) {
             return QStringLiteral("1");
+        }
+    }
+    if (run.size() == 2 &&
+        (res.isEmpty() || res == QStringLiteral("II") || res == QStringLiteral("ll") ||
+         res == QStringLiteral("1l") || res == QStringLiteral("l1") || res == QStringLiteral("||"))) {
+        const StrokeGeom g0 = measureStroke(run[0], 0);
+        const StrokeGeom g1 = measureStroke(run[1], 1);
+        if (isPureVerticalNormBar(run[0], g0) && isPureVerticalNormBar(run[1], g1)) {
+            return QStringLiteral("11");
         }
     }
     return res;
@@ -405,7 +441,7 @@ QVector<GlyphUnit> groupIntoGlyphUnits(const QVector<Stroke>& strokes) {
 
             const bool intersectsDirectly = a.adjusted(-1.5, -1.5, 1.5, 1.5).intersects(b);
             const bool stackedSameSymbol = (hOv >= minW * 0.35 || (hOv >= -1.5 && minW <= 3.5)) && dy <= 10.0;
-            const bool sameEqualBars = isHorizontalBar(geoms[i], 6.0) && isHorizontalBar(geoms[j], 6.0) &&
+            const bool sameEqualBars = isHorizontalBar(geoms[i], 4.5) && isHorizontalBar(geoms[j], 4.5) &&
                                        hOv >= minW * 0.40 && dy <= 12.0;
             if (intersectsDirectly || sameEqualBars || (stackedSameSymbol && vOv >= -10.0)) {
                 unite(i, j);
@@ -824,6 +860,199 @@ QString recognizeMathTree(const QVector<Stroke>& strokes, const HandwritingRecog
             if (!upStr.isEmpty()) combined += QStringLiteral("^{%1}").arg(upStr);
             if (!bStr.isEmpty()) combined += QLatin1Char(' ') + bStr;
             return MathLayout::normalizeLatex(combined);
+        }
+    }
+
+    // 3.5) Paired vector magnitude ||...|| and absolute value |...| delimiters (strictly guarded against digit '1')
+    QVector<int> vBars;
+    for (int i = 0; i < strokes.size(); ++i) {
+        if (isPureVerticalNormBar(strokes[i], geoms[i])) {
+            vBars.push_back(i);
+        }
+    }
+    if (vBars.size() >= 2) {
+        std::sort(vBars.begin(), vBars.end(), [&](int a, int b) {
+            return geoms[a].box.center().x() < geoms[b].box.center().x();
+        });
+
+        auto checkSideOverlap = [&](int idxA, int idxB) {
+            const QRectF& a = geoms[idxA].box;
+            const QRectF& b = geoms[idxB].box;
+            const double maxH = std::max(a.height(), b.height());
+            const double minH = std::min(a.height(), b.height());
+            return minH >= maxH * 0.72 &&
+                   std::abs(a.top() - b.top()) <= maxH * 0.28 &&
+                   std::abs(a.bottom() - b.bottom()) <= maxH * 0.28;
+        };
+
+        // Helper to run recursive parse across [left | delim(inner) | right] with optional trailing superscript on delim
+        auto buildDelimitedResult = [&](double outerL, double outerR, const QRectF& rightBarBox,
+                                        const QString& openDelim, const QString& closeDelim,
+                                        const QVector<Stroke>& innerStrokes, const QString& innerStr) -> QString {
+            Q_UNUSED(innerStrokes);
+            QVector<Stroke> left, right;
+            for (int j = 0; j < strokes.size(); ++j) {
+                const double cx = geoms[j].box.center().x();
+                if (cx < outerL) {
+                    left.push_back(strokes[j]);
+                } else if (cx > outerR) {
+                    right.push_back(strokes[j]);
+                }
+            }
+            // Check if all trailing right strokes form a compact superscript (e.g. ||b||^{2})
+            QVector<Stroke> rightSup, rightRest;
+            bool inRightSup = !right.isEmpty();
+            for (const auto& rs : right) {
+                const QRectF sb = measureStroke(rs, 0).box;
+                if (inRightSup && sb.height() <= rightBarBox.height() * 0.72 &&
+                    sb.bottom() <= rightBarBox.center().y() + 2.0 &&
+                    sb.top() <= rightBarBox.top() + rightBarBox.height() * 0.24 &&
+                    sb.left() <= rightBarBox.right() + std::max(16.0, rightBarBox.height() * 0.75)) {
+                    rightSup.push_back(rs);
+                } else {
+                    inRightSup = false;
+                    rightRest.push_back(rs);
+                }
+            }
+            const QString lStr = recognizeMathTree(left, htr, depth + 1);
+            const QString rSupStr = rightSup.isEmpty() ? QString() : recognizeMathTree(rightSup, htr, depth + 1);
+            const QString rStr = rightRest.isEmpty() ? QString() : recognizeMathTree(rightRest, htr, depth + 1);
+
+            QString combined;
+            if (!lStr.isEmpty()) combined += lStr + QLatin1Char(' ');
+            combined += openDelim + QLatin1Char(' ') + innerStr + QLatin1Char(' ') + closeDelim;
+            if (!rSupStr.isEmpty()) combined += QStringLiteral("^{%1}").arg(rSupStr);
+            if (!rStr.isEmpty()) combined += QLatin1Char(' ') + rStr;
+            return MathLayout::normalizeLatex(combined);
+        };
+
+        // 3.5a) Double-bar vector norm \left\| ... \right\|
+        if (vBars.size() >= 4) {
+            struct BarPair {
+                int i0 = -1;
+                int i1 = -1;
+                QRectF box;
+                double gap = 0.0;
+            };
+            QVector<BarPair> pairs;
+            for (int k = 0; k + 1 < vBars.size(); ++k) {
+                const int b0 = vBars[k];
+                const int b1 = vBars[k + 1];
+                if (!checkSideOverlap(b0, b1)) continue;
+                const QRectF& r0 = geoms[b0].box;
+                const QRectF& r1 = geoms[b1].box;
+                const double maxH = std::max(r0.height(), r1.height());
+                const double gap = r1.left() - r0.right();
+                if (gap < 0.2 || gap > std::max(9.0, maxH * 0.45)) continue;
+                bool blocked = false;
+                for (int j = 0; j < strokes.size(); ++j) {
+                    if (j == b0 || j == b1) continue;
+                    const QRectF& sb = geoms[j].box;
+                    if (sb.center().x() > r0.right() && sb.center().x() < r1.left() &&
+                        sb.bottom() >= std::min(r0.top(), r1.top()) - 2.0 &&
+                        sb.top() <= std::max(r0.bottom(), r1.bottom()) + 2.0) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) {
+                    pairs.push_back({b0, b1, r0.united(r1), gap});
+                }
+            }
+            for (int li = 0; li < pairs.size(); ++li) {
+                for (int ri = pairs.size() - 1; ri > li; --ri) {
+                    const auto& lp = pairs[li];
+                    const auto& rp = pairs[ri];
+                    if (lp.i1 >= rp.i0 || rp.box.left() <= lp.box.right() + 2.0) continue;
+                    const double maxH = std::max(lp.box.height(), rp.box.height());
+                    const double minH = std::min(lp.box.height(), rp.box.height());
+                    if (minH < maxH * 0.72 || std::abs(lp.box.center().y() - rp.box.center().y()) > maxH * 0.30) {
+                        continue;
+                    }
+                    const double bandTop = std::min(lp.box.top(), rp.box.top()) - 4.0;
+                    const double bandBot = std::max(lp.box.bottom(), rp.box.bottom()) + 4.0;
+                    QVector<Stroke> inner;
+                    QRectF innerBox;
+                    for (int j = 0; j < strokes.size(); ++j) {
+                        if (j == lp.i0 || j == lp.i1 || j == rp.i0 || j == rp.i1) continue;
+                        const QRectF& sb = geoms[j].box;
+                        if (sb.center().x() > lp.box.right() && sb.center().x() < rp.box.left() &&
+                            sb.bottom() >= bandTop && sb.top() <= bandBot) {
+                            inner.push_back(strokes[j]);
+                            innerBox = innerBox.isNull() ? sb : innerBox.united(sb);
+                        }
+                    }
+                    if (inner.isEmpty() || minH < innerBox.height() * 0.85 ||
+                        std::max(lp.box.top(), rp.box.top()) > innerBox.top() + 4.0 ||
+                        std::min(lp.box.bottom(), rp.box.bottom()) < innerBox.bottom() - 4.0) {
+                        continue;
+                    }
+                    const QString innerStr = recognizeMathTree(inner, htr, depth + 1);
+                    if (isLoneOperatorLatex(innerStr)) {
+                        continue;
+                    }
+                    // Disambiguate pure-number digit sequences like "11611" or "11011" vs genuine norm delimiters "||6||"
+                    static const QRegularExpression reUnsignedDigits(QStringLiteral("^([0-9.]+|[oO])$"));
+                    if (reUnsignedDigits.match(innerStr).hasMatch()) {
+                        const double innerGapL = innerBox.left() - lp.box.right();
+                        const double innerGapR = rp.box.left() - innerBox.right();
+                        const double maxPairGap = std::max(lp.gap, rp.gap);
+                        const bool barsDominateHeight = (minH >= innerBox.height() * 1.18);
+                        const bool pairsTighterThanInner = (maxPairGap <= std::min(innerGapL, innerGapR) * 0.62);
+                        if (!barsDominateHeight && !pairsTighterThanInner) {
+                            continue;
+                        }
+                    }
+                    return buildDelimitedResult(lp.box.left() - 0.5, rp.box.right() + 0.5, rp.box,
+                                                QStringLiteral("\\left\\|"), QStringLiteral("\\right\\|"),
+                                                inner, innerStr);
+                }
+            }
+        }
+
+        // 3.5b) Single-bar absolute value \left| ... \right|
+        for (int li = 0; li < vBars.size(); ++li) {
+            for (int ri = vBars.size() - 1; ri > li; --ri) {
+                const int bL = vBars[li];
+                const int bR = vBars[ri];
+                if (!checkSideOverlap(bL, bR)) continue;
+                const QRectF& rL = geoms[bL].box;
+                const QRectF& rR = geoms[bR].box;
+                if (rR.left() <= rL.right() + 2.0) continue;
+                const double minH = std::min(rL.height(), rR.height());
+                const double bandTop = std::min(rL.top(), rR.top()) - 3.5;
+                const double bandBot = std::max(rL.bottom(), rR.bottom()) + 3.5;
+                QVector<Stroke> inner;
+                QRectF innerBox;
+                for (int j = 0; j < strokes.size(); ++j) {
+                    if (j == bL || j == bR) continue;
+                    const QRectF& sb = geoms[j].box;
+                    if (sb.center().x() > rL.right() && sb.center().x() < rR.left() &&
+                        sb.bottom() >= bandTop && sb.top() <= bandBot) {
+                        inner.push_back(strokes[j]);
+                        innerBox = innerBox.isNull() ? sb : innerBox.united(sb);
+                    }
+                }
+                if (inner.isEmpty() ||
+                    std::max(rL.top(), rR.top()) > innerBox.top() + 3.0 ||
+                    std::min(rL.bottom(), rR.bottom()) < innerBox.bottom() - 3.0) {
+                    continue;
+                }
+                const QString innerStr = recognizeMathTree(inner, htr, depth + 1);
+                if (isLoneOperatorLatex(innerStr)) {
+                    continue;
+                }
+                // Protect numbers like 121, 101, 161: require bars taller than enclosed digits when inner is plain unsigned digits or 'O'/'o'
+                static const QRegularExpression reUnsignedNum(QStringLiteral("^([0-9.,]+|[oO])$"));
+                if (reUnsignedNum.match(innerStr).hasMatch()) {
+                    if (minH < innerBox.height() * 1.22 || std::max(rL.top(), rR.top()) > innerBox.top() - 2.0) {
+                        continue;
+                    }
+                }
+                return buildDelimitedResult(rL.left() - 0.5, rR.right() + 0.5, rR,
+                                            QStringLiteral("\\left|"), QStringLiteral("\\right|"),
+                                            inner, innerStr);
+            }
         }
     }
 

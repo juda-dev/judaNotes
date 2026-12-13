@@ -2199,6 +2199,153 @@ static void testMathRewrittenEngineMath4Physics3() {
     std::cout << "[PASS] testMathRewrittenEngineMath4Physics3 (" << elapsedMs << "ms for 16 formulas)\n";
 }
 
+static void testMathVectorMagnitudeAndDigitOneSafety() {
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    auto addStroke = [](QVector<Stroke>& dst, std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        for (const auto& p : pts) s.points.push_back({p.x(), p.y(), 0.6f});
+        dst.push_back(std::move(s));
+    };
+    auto addGlyph = [&](QVector<Stroke>& dst, QChar ch, double x, double y, double h, bool bareOne = false) -> double {
+        double adv = 0.72 * h;
+        switch (ch.unicode()) {
+            case '|':
+                addStroke(dst, {{x + 0.12 * h, y}, {x + 0.12 * h, y + h}});
+                adv = 0.28 * h;
+                break;
+            case '1':
+                if (bareOne) {
+                    addStroke(dst, {{x + 0.20 * h, y}, {x + 0.20 * h, y + h}});
+                } else {
+                    addStroke(dst, {{x + 0.10 * h, y + 0.28 * h}, {x + 0.32 * h, y}, {x + 0.32 * h, y + h}});
+                }
+                adv = 0.55 * h;
+                break;
+            case '0':
+                addStroke(dst, {{x + 0.26 * h, y}, {x + 0.05 * h, y + 0.25 * h}, {x + 0.05 * h, y + 0.75 * h},
+                                  {x + 0.26 * h, y + h}, {x + 0.48 * h, y + 0.75 * h}, {x + 0.48 * h, y + 0.25 * h}, {x + 0.26 * h, y}});
+                break;
+            case '2':
+                addStroke(dst, {{x + 0.05 * h, y + 0.20 * h}, {x + 0.25 * h, y}, {x + 0.48 * h, y + 0.18 * h},
+                                  {x + 0.42 * h, y + 0.45 * h}, {x + 0.05 * h, y + h}, {x + 0.50 * h, y + h}});
+                break;
+            case '5':
+                addStroke(dst, {{x + 0.48 * h, y}, {x + 0.10 * h, y}, {x + 0.08 * h, y + 0.45 * h},
+                                  {x + 0.42 * h, y + 0.48 * h}, {x + 0.48 * h, y + 0.78 * h}, {x + 0.28 * h, y + h}, {x + 0.06 * h, y + 0.90 * h}});
+                break;
+            case '6':
+                addStroke(dst, {{x + 0.45 * h, y + 0.08 * h}, {x + 0.18 * h, y + 0.05 * h}, {x + 0.06 * h, y + 0.50 * h},
+                                  {x + 0.12 * h, y + 0.95 * h}, {x + 0.42 * h, y + 0.95 * h}, {x + 0.48 * h, y + 0.65 * h},
+                                  {x + 0.26 * h, y + 0.52 * h}, {x + 0.08 * h, y + 0.68 * h}});
+                break;
+            case 'a':
+                addStroke(dst, {{x + 0.42 * h, y + 0.40 * h}, {x + 0.16 * h, y + 0.38 * h}, {x + 0.06 * h, y + 0.65 * h},
+                                  {x + 0.16 * h, y + 0.98 * h}, {x + 0.40 * h, y + 0.92 * h}, {x + 0.44 * h, y + 0.42 * h},
+                                  {x + 0.46 * h, y + h}});
+                break;
+            case 'b':
+                addStroke(dst, {{x + 0.10 * h, y}, {x + 0.10 * h, y + h}, {x + 0.38 * h, y + 0.95 * h},
+                                  {x + 0.46 * h, y + 0.65 * h}, {x + 0.34 * h, y + 0.42 * h}, {x + 0.10 * h, y + 0.52 * h}});
+                break;
+            case '.':
+                addStroke(dst, {{x + 0.20 * h, y + 0.50 * h}, {x + 0.24 * h, y + 0.50 * h},
+                                  {x + 0.24 * h, y + 0.54 * h}, {x + 0.20 * h, y + 0.54 * h}});
+                adv = 0.42 * h;
+                break;
+            case '+':
+                addStroke(dst, {{x + 0.26 * h, y + 0.22 * h}, {x + 0.26 * h, y + 0.78 * h}});
+                addStroke(dst, {{x + 0.04 * h, y + 0.50 * h}, {x + 0.48 * h, y + 0.50 * h}});
+                break;
+            case '-':
+                addStroke(dst, {{x + 0.04 * h, y + 0.50 * h}, {x + 0.48 * h, y + 0.50 * h}});
+                break;
+            case '=':
+                addStroke(dst, {{x + 0.04 * h, y + 0.36 * h}, {x + 0.48 * h, y + 0.36 * h}});
+                addStroke(dst, {{x + 0.04 * h, y + 0.64 * h}, {x + 0.48 * h, y + 0.64 * h}});
+                break;
+            case ' ':
+                adv = 0.45 * h;
+                break;
+            default:
+                break;
+        }
+        return x + adv;
+    };
+    auto buildSeq = [&](const QString& seq, double h, bool bareOne = false) {
+        QVector<Stroke> out;
+        double x = 50.0;
+        for (QChar c : seq) {
+            x = addGlyph(out, c, x, 100.0, h, bareOne);
+        }
+        return out;
+    };
+
+    // 1) Vector magnitude ||b||, b . b = ||b||, ||a + b||, and ||b||^2
+    {
+        const auto resNormB = mathRec.recognizeStrokes(buildSeq(QStringLiteral("||b||"), 18.0));
+        REQUIRE(resNormB.size() == 1);
+        REQUIRE(resNormB[0].latex == QStringLiteral("\\left\\| b \\right\\|"));
+
+        // Verify MathLayout renders \left\| b \right\| cleanly without fallback warnings
+        MathItem mi;
+        mi.id = nextItemId();
+        mi.latex = resNormB[0].latex;
+        mi.fontFamily = QStringLiteral("Coming Soon");
+        mi.fontSize = 15.0;
+        REQUIRE(MathLayout::bounds(mi).width() > 14.0);
+
+        const auto resEqNorm = mathRec.recognizeStrokes(buildSeq(QStringLiteral("b . b = ||b||"), 16.0));
+        REQUIRE(resEqNorm.size() == 1);
+        REQUIRE(resEqNorm[0].latex == QStringLiteral("b \\cdot b = \\left\\| b \\right\\|"));
+
+        const auto resSumNorm = mathRec.recognizeStrokes(buildSeq(QStringLiteral("||a + b||"), 18.0));
+        REQUIRE(resSumNorm.size() == 1);
+        REQUIRE(resSumNorm[0].latex == QStringLiteral("\\left\\| a + b \\right\\|"));
+
+        QVector<Stroke> normSq;
+        double x = 50.0;
+        for (QChar c : QStringLiteral("||b||")) x = addGlyph(normSq, c, x, 100.0, 18.0);
+        addGlyph(normSq, QLatin1Char('2'), x + 2.0, 94.0, 9.0);
+        const auto resNormSq = mathRec.recognizeStrokes(normSq);
+        REQUIRE(resNormSq.size() == 1);
+        REQUIRE(resNormSq[0].latex == QStringLiteral("\\left\\| b \\right\\|^{2}"));
+    }
+
+    // 2) Single-bar absolute value |b| and |-5|
+    {
+        const auto resAbsB = mathRec.recognizeStrokes(buildSeq(QStringLiteral("|b|"), 18.0));
+        REQUIRE(resAbsB.size() == 1);
+        REQUIRE(resAbsB[0].latex == QStringLiteral("\\left| b \\right|"));
+
+        const auto resAbsNeg5 = mathRec.recognizeStrokes(buildSeq(QStringLiteral("|-5|"), 18.0));
+        REQUIRE(resAbsNeg5.size() == 1);
+        REQUIRE(resAbsNeg5[0].latex == QStringLiteral("\\left| -5 \\right|"));
+    }
+
+    // 3) Critical safety guard: real numbers containing digit '1' must NEVER be misclassified as |...| or ||...||
+    for (const QString& numExpr : {
+             QStringLiteral("1"),
+             QStringLiteral("11"),
+             QStringLiteral("1 + 1"),
+             QStringLiteral("121"),
+             QStringLiteral("101"),
+             QStringLiteral("11611"),
+         }) {
+        // Test BOTH hooked '1' AND bare straight-line '1' strokes!
+        const auto resHook = mathRec.recognizeStrokes(buildSeq(numExpr, 16.0, false));
+        const auto resBare = mathRec.recognizeStrokes(buildSeq(numExpr, 16.0, true));
+        REQUIRE(resHook.size() == 1 && resHook[0].latex == numExpr);
+        REQUIRE(resBare.size() == 1 && resBare[0].latex == numExpr);
+    }
+
+    std::cout << "[PASS] testMathVectorMagnitudeAndDigitOneSafety\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -2220,5 +2367,6 @@ int main(int argc, char* argv[]) {
     testMathPenSizePresetsParenthesesAndExponents();
     testMathDigits189AndTableBarrierIsolation();
     testMathRewrittenEngineMath4Physics3();
+    testMathVectorMagnitudeAndDigitOneSafety();
     return 0;
 }

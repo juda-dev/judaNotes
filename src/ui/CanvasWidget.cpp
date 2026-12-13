@@ -3688,7 +3688,36 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
         return kTiers[5];
     };
 
-    auto tryContextualMathEdit = [&](const RecognizedMath& rm) -> bool {
+    auto hasInkBarrierBetween = [&](const QRectF& boxA, const QRectF& boxB, const QVector<uint64_t>& excludeIds) -> bool {
+        if (boxA.intersects(boxB)) {
+            return false;
+        }
+        const QLineF spanLine(boxA.center(), boxB.center());
+        const QRectF corridor = boxA.united(boxB).adjusted(-2.0, -2.0, 2.0, 2.0);
+        for (const auto& s : pg.strokes) {
+            if (s.isHighlighter || s.isHighlightRect || s.isFillWhite || s.layer == 0 ||
+                s.points.size() < 2 || excludeIds.contains(s.id)) {
+                continue;
+            }
+            const QRectF sb = s.boundingBox();
+            if (!s.isShape && std::max(sb.width(), sb.height()) < 18.0) {
+                continue;
+            }
+            if (!sb.intersects(corridor)) {
+                continue;
+            }
+            for (int k = 1; k < s.points.size(); ++k) {
+                const QLineF seg(s.points[k - 1].x, s.points[k - 1].y, s.points[k].x, s.points[k].y);
+                QPointF hit;
+                if (spanLine.intersects(seg, &hit) == QLineF::BoundedIntersection) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    auto tryContextualMathEdit = [&](const RecognizedMath& rm, const QColor& inkColor) -> bool {
         if (pg.maths.isEmpty()) {
             return false;
         }
@@ -3699,8 +3728,19 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
         QVector<Candidate> candidates;
         for (int i = 0; i < pg.maths.size(); ++i) {
             const QRectF itemBox = MathLayout::bounds(pg.maths[i]);
-            const QRectF probe = itemBox.adjusted(-44.0, -34.0, 56.0, 34.0);
+            const double hPad = std::max(14.0, pg.maths[i].fontSize * 1.15);
+            const double vPad = std::max(12.0, pg.maths[i].fontSize * 1.10);
+            const QRectF probe = itemBox.adjusted(-hPad, -vPad, hPad, vPad);
             if (!probe.intersects(rm.bounds)) {
+                continue;
+            }
+            if (hasInkBarrierBetween(itemBox, rm.bounds, rm.strokeIds)) {
+                continue;
+            }
+            // Do not horizontally fuse separate colored expressions that do not touch/overlap.
+            if (inkColor != pg.maths[i].color &&
+                !itemBox.adjusted(-3.0, -3.0, 3.0, 3.0).intersects(rm.bounds) &&
+                rm.latex.size() >= 3 && rm.latex != QStringLiteral("()")) {
                 continue;
             }
             const double dx = std::max({0.0, itemBox.left() - rm.bounds.right(), rm.bounds.left() - itemBox.right()});
@@ -3745,7 +3785,7 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             continue;
         }
 
-        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0) && !tryContextualMathEdit(rm)) {
+        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0) && !tryContextualMathEdit(rm, inkColor)) {
             MathItem mi;
             mi.id = nextItemId();
             mi.latex = rm.latex;

@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRegularExpression>
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
@@ -47,35 +48,53 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
         return QStringLiteral("-");
     }
 
-    // Smooth tall opening/closing parenthesis: '(' or ')'
-    if (netH >= 9.0 && netH >= netW * 1.55 && pts.size() >= 3 &&
-        endDist >= netH * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= netH * 0.65) {
-        const QPointF topPt = (firstPt.y() < lastPt.y()) ? firstPt : lastPt;
-        const QPointF botPt = (firstPt.y() < lastPt.y()) ? lastPt : firstPt;
-        const double dySpan = std::max(1.0, botPt.y() - topPt.y());
-
-        double minMidDev = 0.0;
-        double maxMidDev = 0.0;
-        double minAnyDev = 0.0;
-        double maxAnyDev = 0.0;
-        for (const auto& pt : pts) {
-            const double t = (pt.y - topPt.y()) / dySpan;
-            const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
-            const double dev = pt.x - chordX;
-            minAnyDev = std::min(minAnyDev, dev);
-            maxAnyDev = std::max(maxAnyDev, dev);
-            if (t >= 0.20 && t <= 0.80) {
-                minMidDev = std::min(minMidDev, dev);
-                maxMidDev = std::max(maxMidDev, dev);
+    // Smooth tall opening/closing parenthesis: '(' or ')' (strict bilateral C-arc & monotonic Y so '1' and '9' never match)
+    if (netH >= 10.0 && netW >= std::max(2.6, netH * 0.14) && netH >= netW * 1.45 && pts.size() >= 3 &&
+        endDist >= netH * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= netH * 0.70) {
+        const bool goingDown = (lastPt.y() >= firstPt.y());
+        bool monotonicY = true;
+        for (int i = 1; i < pts.size(); ++i) {
+            const double dyStep = pts[i].y - pts[i - 1].y;
+            if (goingDown ? (dyStep < -2.2) : (dyStep > 2.2)) {
+                monotonicY = false;
+                break;
             }
         }
-        const double bowThresh = std::max(1.6, netW * 0.28);
-        const double oppositeTol = std::max(1.5, netW * 0.22);
-        if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol) {
-            return QStringLiteral("(");
-        }
-        if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol) {
-            return QStringLiteral(")");
+        if (monotonicY) {
+            const QPointF topPt = (firstPt.y() < lastPt.y()) ? firstPt : lastPt;
+            const QPointF botPt = (firstPt.y() < lastPt.y()) ? lastPt : firstPt;
+            const double dySpan = std::max(1.0, botPt.y() - topPt.y());
+
+            double minMidDev = 0.0;
+            double maxMidDev = 0.0;
+            double minAnyDev = 0.0;
+            double maxAnyDev = 0.0;
+            double minMidX = 1e18;
+            double maxMidX = -1e18;
+            for (const auto& pt : pts) {
+                const double t = (pt.y - topPt.y()) / dySpan;
+                const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
+                const double dev = pt.x - chordX;
+                minAnyDev = std::min(minAnyDev, dev);
+                maxAnyDev = std::max(maxAnyDev, dev);
+                if (t >= 0.22 && t <= 0.78) {
+                    minMidDev = std::min(minMidDev, dev);
+                    maxMidDev = std::max(maxMidDev, dev);
+                    minMidX = std::min(minMidX, pt.x);
+                    maxMidX = std::max(maxMidX, pt.x);
+                }
+            }
+            const double bowThresh = std::max(2.0, netW * 0.34);
+            const double oppositeTol = std::max(1.2, netW * 0.18);
+            const double endBendMin = std::max(1.8, netW * 0.35);
+            if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol &&
+                (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin) {
+                return QStringLiteral("(");
+            }
+            if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol &&
+                (maxMidX - topPt.x()) >= endBendMin && (maxMidX - botPt.x()) >= endBendMin) {
+                return QStringLiteral(")");
+            }
         }
     }
     return {};
@@ -141,9 +160,10 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
 
             // Same equation if: overlapping/adjacent horizontally on same band, OR
             // vertically stacked within the same column (e.g. fraction num/den, integral limits, superscripts).
-            const bool closeSameRow = (vOverlap >= -10.0) && (dx <= 34.0);
+            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.15, 16.0, 30.0);
+            const bool closeSameRow = (vOverlap >= -10.0) && (dx <= rowGap);
             const bool stackedSameCol = (hOverlap >= -8.0) && (dy <= 26.0);
-            if (closeSameRow || stackedSameCol || (dx <= 16.0 && dy <= 16.0)) {
+            if (closeSameRow || stackedSameCol || (dx <= 14.0 && dy <= 14.0)) {
                 unite(i, j);
             }
         }
@@ -441,15 +461,113 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         const bool isGarbageBox = cleanLatex.contains(QStringLiteral("\\boxed")) ||
                                   cleanLatex.contains(QStringLiteral("\\fbox")) ||
                                   cleanLatex.contains(QStringLiteral("\\vphantom")) ||
-                                  cleanLatex.contains(QStringLiteral("\\unitlength"));
-        if ((cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4)) &&
-            fallbackHtr && fallbackHtr->isReady() && blockStrokes.size() <= 4) {
+                                  cleanLatex.contains(QStringLiteral("\\unitlength")) ||
+                                  cleanLatex.contains(QStringLiteral("\\begin{picture}")) ||
+                                  cleanLatex.contains(QStringLiteral("\\put(")) ||
+                                  cleanLatex.contains(QStringLiteral("\\line(")) ||
+                                  cleanLatex.contains(QStringLiteral("\\hspace")) ||
+                                  cleanLatex.contains(QStringLiteral("\\vspace")) ||
+                                  cleanLatex.contains(QStringLiteral("\\framebox")) ||
+                                  cleanLatex.contains(QStringLiteral("\\makebox"));
+        const bool has2DStruct = cleanLatex.contains(QStringLiteral("\\frac")) ||
+                                 cleanLatex.contains(QStringLiteral("\\dfrac")) ||
+                                 cleanLatex.contains(QStringLiteral("\\sqrt")) ||
+                                 cleanLatex.contains(QStringLiteral("\\sum")) ||
+                                 cleanLatex.contains(QStringLiteral("\\int")) ||
+                                 cleanLatex.contains(QStringLiteral("\\prod")) ||
+                                 cleanLatex.contains(QStringLiteral("\\lim")) ||
+                                 cleanLatex.contains(QStringLiteral("\\begin")) ||
+                                 cleanLatex.contains(QStringLiteral("\\cdot")) ||
+                                 cleanLatex.contains(QStringLiteral("\\times")) ||
+                                 cleanLatex.contains(QStringLiteral("\\div")) ||
+                                 cleanLatex.contains(QLatin1Char('^')) ||
+                                 cleanLatex.contains(QLatin1Char('_'));
+        static const QRegularExpression reSuspiciousDigitLookalike(
+            QStringLiteral("(?:\\\\(?:mathcal|beta|otimes|odot|zeta|partial|ell|gamma|sigma|varsigma|rho|theta|phi|chi)|[qgslISBoOzc\\(\\)\\[\\]\\|])"));
+        const bool singleRowHeight = (box.height() <= 60.0);
+        const bool isShortFlatBlock = (blockStrokes.size() <= 3 && !has2DStruct && cleanLatex.size() <= 6);
+        const bool needsDigitRescue = !isGarbageBox && !has2DStruct && singleRowHeight &&
+                                      (isShortFlatBlock || reSuspiciousDigitLookalike.match(cleanLatex).hasMatch());
+
+        if (fallbackHtr && fallbackHtr->isReady() &&
+            (cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4) ||
+             (needsDigitRescue && (blockStrokes.size() <= 4 || box.height() <= 48.0)))) {
             const auto lines = fallbackHtr->recognizeStrokes(blockStrokes);
-            if (!lines.isEmpty()) {
-                cleanLatex = MathLayout::normalizeLatex(lines.first().text);
+            QString htNorm;
+            float htConf = 0.0f;
+            if (lines.size() == 1) {
+                htNorm = lines.first().text.trimmed();
+                htConf = lines.first().confidence;
+            }
+            if (cleanLatex.isEmpty() || isGarbageBox || (abortedByLoop && cleanLatex.size() <= 4)) {
+                if (!htNorm.isEmpty() && htConf >= 0.42f) {
+                    cleanLatex = MathLayout::normalizeLatex(htNorm);
+                } else if (isGarbageBox) {
+                    cleanLatex.clear();
+                }
+            } else if (needsDigitRescue && !htNorm.isEmpty() && htConf >= 0.78f) {
+                static const QRegularExpression rePureArithDigits(QStringLiteral("^[0-9+\\-*/=.,()\\s]+$"));
+                bool hasDigit = false;
+                for (QChar ch : htNorm) {
+                    if (ch.isDigit()) {
+                        hasDigit = true;
+                        break;
+                    }
+                }
+                if (hasDigit && rePureArithDigits.match(htNorm).hasMatch()) {
+                    // Preserve clean spacing around binary operators when rescuing multi-token arithmetic like "-4-9".
+                    QString spaced;
+                    spaced.reserve(htNorm.size() * 2);
+                    for (int k = 0; k < htNorm.size(); ++k) {
+                        const QChar ch = htNorm.at(k);
+                        if (ch == QLatin1Char('+') || ch == QLatin1Char('=') || ch == QLatin1Char('-')) {
+                            QChar prevNonWs;
+                            for (int p = spaced.size() - 1; p >= 0; --p) {
+                                if (!spaced.at(p).isSpace()) {
+                                    prevNonWs = spaced.at(p);
+                                    break;
+                                }
+                            }
+                            const bool unary = (ch == QLatin1Char('-')) &&
+                                               (prevNonWs.isNull() || prevNonWs == QLatin1Char('(') ||
+                                                prevNonWs == QLatin1Char('=') || prevNonWs == QLatin1Char('+') ||
+                                                prevNonWs == QLatin1Char('-'));
+                            if (unary) {
+                                spaced += ch;
+                            } else {
+                                if (!spaced.isEmpty() && !spaced.endsWith(QLatin1Char(' '))) spaced += QLatin1Char(' ');
+                                spaced += ch;
+                                spaced += QLatin1Char(' ');
+                            }
+                        } else {
+                            spaced += ch;
+                        }
+                    }
+                    cleanLatex = MathLayout::normalizeLatex(spaced);
+                }
             }
         } else if (isGarbageBox) {
             cleanLatex.clear();
+        }
+
+        // Fallback for an isolated straight vertical '1' stroke when both neural models failed/returned vertical bar.
+        if ((cleanLatex.isEmpty() || cleanLatex == QStringLiteral("|") || cleanLatex == QStringLiteral("I") ||
+             cleanLatex == QStringLiteral("l")) &&
+            blockStrokes.size() == 1 && blockStrokes[0].points.size() >= 2) {
+            const auto& pts = blockStrokes[0].points;
+            double sx0 = pts[0].x, sx1 = sx0, sy0 = pts[0].y, sy1 = sy0;
+            for (const auto& p : pts) {
+                sx0 = std::min(sx0, p.x);
+                sx1 = std::max(sx1, p.x);
+                sy0 = std::min(sy0, p.y);
+                sy1 = std::max(sy1, p.y);
+            }
+            const double nW = sx1 - sx0;
+            const double nH = sy1 - sy0;
+            if (nH >= 10.0 && nW <= std::max(4.0, nH * 0.26) &&
+                std::abs(pts.last().y - pts.first().y) >= nH * 0.78) {
+                cleanLatex = QStringLiteral("1");
+            }
         }
         if (!cleanLatex.isEmpty()) {
             RecognizedMath rm;

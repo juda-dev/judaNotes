@@ -1945,7 +1945,9 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
         return false;
     }
     const QRectF itemBox = bounds(item);
-    if (!strokeBounds.intersects(itemBox.adjusted(-42.0, -28.0, 42.0, 28.0))) {
+    const double outerH = std::max(14.0, item.fontSize * 1.15);
+    const double outerV = std::max(12.0, item.fontSize * 1.10);
+    if (!strokeBounds.intersects(itemBox.adjusted(-outerH, -outerV, outerH, outerV))) {
         return false;
     }
 
@@ -2120,8 +2122,12 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
         }
     }
     const bool suitableForScript = !scriptBody.isEmpty() && !scriptBody.contains(QLatin1Char('=')) &&
+                                   scriptBody != QStringLiteral("\\cdot") &&
+                                   scriptBody != QStringLiteral("\\times") &&
                                    !(scriptBody.size() == 1 && (scriptBody == QStringLiteral("+") ||
                                                                 scriptBody == QStringLiteral("-") ||
+                                                                scriptBody == QStringLiteral(".") ||
+                                                                scriptBody == QStringLiteral(",") ||
                                                                 scriptBody == QStringLiteral("(") ||
                                                                 scriptBody == QStringLiteral(")")));
     if (suitableForScript) {
@@ -2142,7 +2148,7 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
                 continue;
             }
             const double gapX = strokeBounds.left() - t.rect.right();
-            if (gapX < -6.0 || gapX > std::max(18.0, item.fontSize * 1.15) ||
+            if (gapX < -6.0 || gapX > std::max(10.0, item.fontSize * 0.78) ||
                 strokeBounds.center().x() < t.rect.center().x()) {
                 continue;
             }
@@ -2181,16 +2187,38 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
     }
 
     // 4) Inline horizontal continuation (append right or prepend left on the same equation baseline).
-    if (sameVertBand && std::abs(strokeBounds.center().y() - itemBox.center().y()) <= std::max(12.0, item.fontSize * 0.72)) {
+    if (sameVertBand && std::abs(strokeBounds.center().y() - itemBox.center().y()) <= std::max(7.0, item.fontSize * 0.55)) {
         const double gapRight = strokeBounds.left() - itemBox.right();
         const double gapLeft = itemBox.left() - strokeBounds.right();
-        const double rightThresh = std::max(22.0, item.fontSize * 1.35);
-        const double leftThresh = std::max(18.0, item.fontSize * 1.10);
-        if (gapRight >= -8.0 && gapRight <= rightThresh) {
+        const double rightThresh = std::max(9.0, item.fontSize * 0.85);
+        const double leftThresh = std::max(8.0, item.fontSize * 0.72);
+        auto startsWithBinaryOp = [](const QString& expr) {
+            return expr.startsWith(QLatin1Char('+')) || expr.startsWith(QLatin1Char('-')) ||
+                   expr.startsWith(QLatin1Char('=')) || expr.startsWith(QLatin1Char(',')) ||
+                   expr.startsWith(QLatin1Char('*')) || expr.startsWith(QLatin1Char('/')) ||
+                   expr.startsWith(QStringLiteral("\\cdot")) || expr.startsWith(QStringLiteral("\\times")) ||
+                   expr.startsWith(QStringLiteral("\\div")) || expr.startsWith(QStringLiteral("\\pm"));
+        };
+        auto endsWithBinaryOp = [](const QString& expr) {
+            return expr.endsWith(QLatin1Char('+')) || expr.endsWith(QLatin1Char('-')) ||
+                   expr.endsWith(QLatin1Char('=')) || expr.endsWith(QLatin1Char(',')) ||
+                   expr.endsWith(QLatin1Char('*')) || expr.endsWith(QLatin1Char('/')) ||
+                   expr.endsWith(QStringLiteral("\\cdot")) || expr.endsWith(QStringLiteral("\\times")) ||
+                   expr.endsWith(QStringLiteral("\\div")) || expr.endsWith(QStringLiteral("\\pm"));
+        };
+        const bool repStartsOp = startsWithBinaryOp(rep);
+        const bool normEndsOp = endsWithBinaryOp(norm);
+        const bool allowRight = normEndsOp || repStartsOp ||
+                                (!norm.contains(QLatin1Char('=')) && !rep.contains(QLatin1Char('=')) &&
+                                 gapRight <= std::max(7.5, item.fontSize * 0.65));
+        const bool allowLeft = (!norm.contains(QLatin1Char('=')) && !rep.contains(QLatin1Char('='))) ||
+                               endsWithBinaryOp(rep);
+
+        if (allowRight && gapRight >= -6.0 && gapRight <= rightThresh) {
             item.latex = normalizeLatex(norm + QLatin1Char(' ') + rep);
             return true;
         }
-        if (gapLeft >= -8.0 && gapLeft <= leftThresh) {
+        if (allowLeft && gapLeft >= -6.0 && gapLeft <= leftThresh) {
             const double oldW = itemBox.width();
             item.latex = normalizeLatex(rep + QLatin1Char(' ') + norm);
             const double newW = bounds(item).width();

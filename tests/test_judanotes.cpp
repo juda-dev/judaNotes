@@ -1900,6 +1900,112 @@ static void testMathPenSizePresetsParenthesesAndExponents() {
     std::cout << "[PASS] testMathPenSizePresetsParenthesesAndExponents\n";
 }
 
+static void testMathDigits189AndTableBarrierIsolation() {
+    MathRecognizer mathRec;
+    QString err;
+    REQUIRE(mathRec.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math"), &err));
+    REQUIRE(mathRec.isReady());
+
+    HandwritingRecognizer htr;
+    initTestRecognizer(htr);
+
+    auto mk = [](std::initializer_list<QPointF> pts) {
+        Stroke s;
+        s.id = nextItemId();
+        s.color = QColor(18, 22, 32);
+        s.baseWidth = 1.6;
+        for (const auto& pt : pts) {
+            s.points.push_back({pt.x(), pt.y(), 0.6f});
+        }
+        return s;
+    };
+
+    // 1) Handwritten '1' styles must recognize as '1' (never hijacked as '(' or ')' or \fbox/\picture).
+    const auto r1Hook = mathRec.recognizeStrokes({mk({{102, 106}, {107, 100}, {108, 111}, {108, 122}})}, &htr);
+    const auto r1Bare = mathRec.recognizeStrokes({mk({{108, 100}, {108, 122}})}, &htr);
+    const auto r1Serif = mathRec.recognizeStrokes(
+        {mk({{102, 106}, {108, 100}, {108, 122}}), mk({{103, 122}, {113, 122}})}, &htr);
+    REQUIRE(r1Hook.size() == 1 && r1Hook[0].latex == QStringLiteral("1"));
+    REQUIRE(r1Bare.size() == 1 && r1Bare[0].latex == QStringLiteral("1"));
+    REQUIRE(r1Serif.size() == 1 && r1Serif[0].latex == QStringLiteral("1"));
+
+    // 2) Handwritten '8' (single figure-8 and two-loop '8') -> '8' (never \otimes / s\beta).
+    const auto r8Single = mathRec.recognizeStrokes(
+        {mk({{108, 100}, {102, 103}, {102, 108}, {114, 113}, {114, 119}, {108, 122}, {102, 119}, {102, 113}, {114, 108}, {114, 103}, {108, 100}})},
+        &htr);
+    const auto r8Two = mathRec.recognizeStrokes(
+        {mk({{108, 100}, {103, 104}, {108, 110}, {113, 104}, {108, 100}}),
+         mk({{108, 110}, {102, 116}, {108, 122}, {114, 116}, {108, 110}})},
+        &htr);
+    REQUIRE(r8Single.size() == 1 && r8Single[0].latex == QStringLiteral("8"));
+    REQUIRE(r8Two.size() == 1 && r8Two[0].latex == QStringLiteral("8"));
+
+    // 3) Handwritten '9' (straight stem & curved tail) and "-4 - 9" -> '9' (never '(' or \mathcal{g} / q).
+    const auto r9Stem = mathRec.recognizeStrokes(
+        {mk({{112, 105}, {108, 100}, {102, 103}, {102, 109}, {108, 111}, {112, 106}, {112, 122}})}, &htr);
+    const auto r9Curved = mathRec.recognizeStrokes(
+        {mk({{112, 104}, {107, 100}, {102, 104}, {102, 109}, {107, 111}, {112, 106}, {111, 116}, {107, 122}, {103, 120}})},
+        &htr);
+    REQUIRE(r9Stem.size() == 1 && r9Stem[0].latex == QStringLiteral("9"));
+    REQUIRE(r9Curved.size() == 1 && r9Curved[0].latex == QStringLiteral("9"));
+
+    // 4) Table-cell / proximity isolation: red "a · b" inside neighboring table cell must NOT merge with "b = 2i - 3j".
+    Notebook nb;
+    nb.title = QStringLiteral("TableBarrierTest");
+    Page pg;
+
+    MathItem leftEq;
+    leftEq.id = nextItemId();
+    leftEq.pos = QPointF(24.0, 90.0);
+    leftEq.latex = QStringLiteral("b = 2i - 3j");
+    leftEq.fontFamily = QStringLiteral("Coming Soon");
+    leftEq.fontSize = 10.0;  // Mini (10 pt) as in screenshot
+    leftEq.color = QColor(18, 22, 32);
+    pg.maths.push_back(leftEq);
+
+    const QRectF leftBox = MathLayout::bounds(leftEq);
+    // Vertical table border line placed just right of leftEq
+    Stroke wall = mk({{leftBox.right() + 6.0, 65.0}, {leftBox.right() + 6.0, 145.0}});
+    wall.isShape = true;
+    pg.strokes.push_back(wall);
+
+    // Draw red "a · b" in the next column (~14 pt to the right of leftBox across the wall)
+    const double ox = leftBox.right() + 14.0;
+    const double oy = leftBox.top() - 2.0;
+    auto mkRed = [&](std::initializer_list<QPointF> pts) {
+        Stroke s = mk(pts);
+        s.color = QColor(220, 38, 38);
+        return s;
+    };
+    pg.strokes.push_back(mkRed({{ox + 8, oy + 6}, {ox + 2, oy + 6}, {ox, oy + 12}, {ox + 4, oy + 16}, {ox + 8, oy + 12}, {ox + 9, oy + 6}, {ox + 10, oy + 16}}));
+    pg.strokes.push_back(mkRed({{ox + 18, oy + 10}, {ox + 19.5, oy + 10}, {ox + 19.5, oy + 11.5}, {ox + 18, oy + 11.5}}));
+    pg.strokes.push_back(mkRed({{ox + 28, oy}, {ox + 28, oy + 16}, {ox + 35, oy + 14}, {ox + 35, oy + 8}, {ox + 28, oy + 9}}));
+    nb.pages.push_back(pg);
+
+    CanvasWidget canvas;
+    canvas.setMathRecognizer(&mathRec);
+    canvas.setRecognizer(&htr);
+    canvas.setTextFontFamily(QStringLiteral("Coming Soon"));
+    canvas.setPreferredFontSize(10.0);
+    canvas.setNotebook(&nb);
+    canvas.convertHandwritingToMath();
+
+    REQUIRE(nb.pages[0].maths.size() == 2);
+    REQUIRE(nb.pages[0].maths[0].latex == QStringLiteral("b = 2i - 3j"));
+    REQUIRE(nb.pages[0].maths[1].latex.contains(QStringLiteral("a")));
+    REQUIRE(nb.pages[0].maths[1].latex.contains(QStringLiteral("\\cdot")));
+    REQUIRE(nb.pages[0].maths[1].latex.contains(QStringLiteral("b")));
+
+    // 5) Even WITHOUT a barrier wall, separate expression "a \cdot b" ~14 pt away from "b = 2i - 3j" (10 pt) must stay separate!
+    double shiftX = 0.0;
+    REQUIRE(!MathLayout::applyContextualEdit(nb.pages[0].maths[0],
+                                             QRectF(leftBox.right() + 14.0, leftBox.top(), 32.0, leftBox.height()),
+                                             QStringLiteral("a \\cdot b"),
+                                             shiftX));
+
+    std::cout << "[PASS] testMathDigits189AndTableBarrierIsolation\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     testCornerPreservationAndSmoothing();
@@ -1919,5 +2025,6 @@ int main(int argc, char* argv[]) {
     testSpanishNtildeFontAndHandwriting();
     testFitPageToFitWidthPreservesPosition();
     testMathPenSizePresetsParenthesesAndExponents();
+    testMathDigits189AndTableBarrierIsolation();
     return 0;
 }

@@ -1696,9 +1696,14 @@ QString MathLayout::normalizeLatex(const QString& rawLatex) {
     s.replace(reOpenBraceSpace, QStringLiteral("{"));
     s.replace(reSpaceCloseBrace, QStringLiteral("}"));
 
-    // Strip redundant font wrappers that conflict with user's selected font
-    static const QRegularExpression reRmWrap(QStringLiteral("\\\\(?:mathrm|mathbf|mathit)\\{([^{}]+)\\}"));
+    // Strip redundant font/text wrappers emitted by MFR while preserving standard blackboard sets (R, N, Z, Q, C)
+    static const QRegularExpression reBfWrap(QStringLiteral("\\{\\s*\\\\bf\\s+([^{}]+)\\}"));
+    static const QRegularExpression reBbNonSetWrap(QStringLiteral("\\\\mathbb\\{([^{}RNZQC])\\}"));
+    static const QRegularExpression reRmWrap(
+        QStringLiteral("\\\\(?:mathrm|mathbf|mathit|text|textrm|textit|operatorname)\\{([^{}]+)\\}"));
     for (int pass = 0; pass < 3; ++pass) {
+        s.replace(reBfWrap, QStringLiteral("\\1"));
+        s.replace(reBbNonSetWrap, QStringLiteral("\\1"));
         s.replace(reRmWrap, QStringLiteral("\\1"));
     }
 
@@ -1723,6 +1728,23 @@ QString MathLayout::normalizeLatex(const QString& rawLatex) {
     s.replace(reOpenDelimSpace, QStringLiteral("\\1"));
     s.replace(reCloseDelimSpace, QStringLiteral("\\1"));
     s.replace(reCoeffLetter, QStringLiteral("\\1\\2"));
+
+    // Clean unary minus after start / ( / [ / { / = / , ("a = - 2i" -> "a = -2i", "(- 4i)" -> "(-4i)")
+    static const QRegularExpression reUnaryEqSpace(QStringLiteral("([=,])\\s*-\\s+([0-9a-zA-Z\\\\\\(\\[])"));
+    s.replace(reUnaryEqSpace, QStringLiteral("\\1 -\\2"));
+    static const QRegularExpression reUnaryBracketSpace(QStringLiteral("([\\(\\[\\{])\\s*-\\s+([0-9a-zA-Z\\\\\\(\\[])"));
+    s.replace(reUnaryBracketSpace, QStringLiteral("\\1-\\2"));
+    static const QRegularExpression reSpaceAfterLeadingMinus(QStringLiteral("^\\s*-\\s+([0-9a-zA-Z\\\\\\(\\[])"));
+    s.replace(reSpaceAfterLeadingMinus, QStringLiteral("-\\1"));
+
+    // Clean inline slash spacing ("d y / d x" -> "dy/dx") and spaces between isolated single letters ("q v B" -> "qvB")
+    static const QRegularExpression reSlashSpace(QStringLiteral("\\s*/\\s*"));
+    s.replace(reSlashSpace, QStringLiteral("/"));
+    static const QRegularExpression reSingleLetterJoin(
+        QStringLiteral("(?<![\\\\a-zA-Z])([a-zA-Z])\\s+(?=[a-zA-Z](?![a-zA-Z]))"));
+    for (int pass = 0; pass < 3; ++pass) {
+        s.replace(reSingleLetterJoin, QStringLiteral("\\1"));
+    }
 
     // Canonicalize \underset{A}{\overset{B}{\sum}} -> \sum_{A}^{B}
     static const QRegularExpression reUnderOver(

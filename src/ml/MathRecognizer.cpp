@@ -48,6 +48,11 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
         return QStringLiteral("-");
     }
 
+    // Isolated straight vertical stroke -> digit '1' (only when genuinely straight, never curved '(' or ')')
+    if (netH >= 10.0 && netW <= 2.4 && endDist >= netH * 0.92) {
+        return QStringLiteral("1");
+    }
+
     // Smooth tall opening/closing parenthesis: '(' or ')' (strict bilateral C-arc & monotonic Y so '1' and '9' never match)
     if (netH >= 10.0 && netW >= std::max(2.6, netH * 0.14) && netH >= netW * 1.45 && pts.size() >= 3 &&
         endDist >= netH * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= netH * 0.70) {
@@ -160,7 +165,7 @@ QVector<QVector<int>> clusterEquationBlocks(const QVector<Stroke>& strokes) {
 
             // Same equation if: overlapping/adjacent horizontally on same band, OR
             // vertically stacked within the same column (e.g. fraction num/den, integral limits, superscripts).
-            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.15, 16.0, 30.0);
+            const double rowGap = std::clamp(std::max(a.height(), b.height()) * 1.30, 18.0, 32.0);
             const bool closeSameRow = (vOverlap >= -10.0) && (dx <= rowGap);
             const bool stackedSameCol = (hOverlap >= -8.0) && (dy <= 26.0);
             if (closeSameRow || stackedSameCol || (dx <= 14.0 && dy <= 14.0)) {
@@ -192,10 +197,10 @@ QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box
         return img;
     }
 
-    const double usable = kModelInputSize - 44.0;
+    const double usable = kModelInputSize - 40.0;
     const bool isSmallCompact = (box.width() < 75.0 && box.height() < 75.0);
     const double maxTargetSpan = isSmallCompact ? (usable * 0.56) : usable;
-    const double maxScale = isSmallCompact ? 4.8 : 2.2;
+    const double maxScale = isSmallCompact ? 4.8 : 3.8;
     const double scale = std::min({maxScale,
                                    maxTargetSpan / std::max(8.0, box.width()),
                                    maxTargetSpan / std::max(8.0, box.height())});
@@ -206,7 +211,7 @@ QImage rasterizeMathBlock(const QVector<Stroke>& blockStrokes, const QRectF& box
 
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const double strokePx = std::clamp(2.4 + 0.35 * scale, 2.4, 4.6);
+    const double strokePx = std::clamp(2.3 + 0.32 * scale, 2.4, 4.4);
     QPen pen(Qt::black, strokePx, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
 
@@ -255,6 +260,7 @@ struct MathRecognizer::Impl {
     QString decInEncName;
     QString decOutLogitsName;
     QVector<QString> idToToken;
+    QVector<bool> blockedToken;
     std::mutex mutex;
     bool ready = false;
 };
@@ -292,10 +298,32 @@ bool MathRecognizer::initialize(const QString& modelDir, QString* errorOut) {
         maxId = std::max(maxId, it.value().toInt());
     }
     m_impl->idToToken.resize(maxId + 1);
+    m_impl->blockedToken.fill(false, maxId + 1);
+    static const QSet<QString> kExoticBlockedTokens = {
+        QStringLiteral("forall"), QStringLiteral("exists"), QStringLiteral("nexists"),
+        QStringLiteral("vee"), QStringLiteral("bigvee"), QStringLiteral("curlyvee"), QStringLiteral("veebar"),
+        QStringLiteral("lor"), QStringLiteral("parallel"), QStringLiteral("Breve"),
+        QStringLiteral("mathcal"), QStringLiteral("mathfrak"),
+        QStringLiteral("zeta"), QStringLiteral("varsigma"), QStringLiteral("varkappa"),
+        QStringLiteral("otimes"), QStringLiteral("bigotimes"), QStringLiteral("oplus"), QStringLiteral("bigoplus"),
+        QStringLiteral("odot"), QStringLiteral("bigodot"),
+        QStringLiteral("fbox"), QStringLiteral("fboxsep"), QStringLiteral("boxed"),
+        QStringLiteral("hspace"), QStringLiteral("vspace"), QStringLiteral("picture"), QStringLiteral("unitlength"),
+        QStringLiteral("vphantom"), QStringLiteral("phantom"), QStringLiteral("makebox"), QStringLiteral("framebox"),
+        QStringLiteral("vdots"), QStringLiteral("ddots"), QStringLiteral("vdotswithin"),
+        QStringLiteral("emptyset"), QStringLiteral("varnothing"), QStringLiteral("aleph"), QStringLiteral("wp"),
+        QStringLiteral("underset"), QStringLiteral("overset"), QStringLiteral("overunderset"), QStringLiteral("substack"),
+        QStringLiteral("xrightarrow"), QStringLiteral("xRightarrow"),
+        QStringLiteral("langle"), QStringLiteral("rangle"), QStringLiteral("quad"), QStringLiteral("qquad"),
+        QStringLiteral("limits"), QStringLiteral("nolimits"),
+    };
     for (auto it = vocabObj.constBegin(); it != vocabObj.constEnd(); ++it) {
         const int id = it.value().toInt();
         if (id >= 0 && id < m_impl->idToToken.size()) {
             m_impl->idToToken[id] = it.key();
+            if (kExoticBlockedTokens.contains(it.key())) {
+                m_impl->blockedToken[id] = true;
+            }
         }
     }
 
@@ -420,7 +448,18 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
             const int64_t T = logitsShape[1];
             const int64_t V = logitsShape[2];
             const float* lastLogits = dOuts[0].GetTensorData<float>() + (T - 1) * V;
-            const int64_t nextId = std::max_element(lastLogits, lastLogits + V) - lastLogits;
+            int64_t nextId = kEosId;
+            float bestLogit = -1e30f;
+            const int64_t safeV = std::min<int64_t>(V, m_impl->blockedToken.size());
+            for (int64_t v = 0; v < safeV; ++v) {
+                if (m_impl->blockedToken[v]) {
+                    continue;
+                }
+                if (lastLogits[v] > bestLogit) {
+                    bestLogit = lastLogits[v];
+                    nextId = v;
+                }
+            }
             if (nextId == kEosId) {
                 break;
             }
@@ -458,17 +497,27 @@ QVector<RecognizedMath> MathRecognizer::recognizeStrokes(const QVector<Stroke>& 
         raw.replace(QString::fromUtf8("\xC4\x8A"), QStringLiteral("\n"));
 
         QString cleanLatex = MathLayout::normalizeLatex(raw);
-        const bool isGarbageBox = cleanLatex.contains(QStringLiteral("\\boxed")) ||
-                                  cleanLatex.contains(QStringLiteral("\\fbox")) ||
-                                  cleanLatex.contains(QStringLiteral("\\vphantom")) ||
-                                  cleanLatex.contains(QStringLiteral("\\unitlength")) ||
-                                  cleanLatex.contains(QStringLiteral("\\begin{picture}")) ||
-                                  cleanLatex.contains(QStringLiteral("\\put(")) ||
-                                  cleanLatex.contains(QStringLiteral("\\line(")) ||
-                                  cleanLatex.contains(QStringLiteral("\\hspace")) ||
-                                  cleanLatex.contains(QStringLiteral("\\vspace")) ||
-                                  cleanLatex.contains(QStringLiteral("\\framebox")) ||
-                                  cleanLatex.contains(QStringLiteral("\\makebox"));
+        const bool isEmptyMatrix = (cleanLatex.contains(QStringLiteral("\\begin{matrix}")) ||
+                                    cleanLatex.contains(QStringLiteral("\\begin{array}"))) &&
+                                   (cleanLatex.contains(QStringLiteral("{}")) || cleanLatex.contains(QStringLiteral("\\begin{matrix} &")));
+        const bool isExoticGarbage = cleanLatex.contains(QStringLiteral("\\boxed")) ||
+                                     cleanLatex.contains(QStringLiteral("\\fbox")) ||
+                                     cleanLatex.contains(QStringLiteral("\\vphantom")) ||
+                                     cleanLatex.contains(QStringLiteral("\\unitlength")) ||
+                                     cleanLatex.contains(QStringLiteral("\\begin{picture}")) ||
+                                     cleanLatex.contains(QStringLiteral("\\put(")) ||
+                                     cleanLatex.contains(QStringLiteral("\\line(")) ||
+                                     cleanLatex.contains(QStringLiteral("\\hspace")) ||
+                                     cleanLatex.contains(QStringLiteral("\\vspace")) ||
+                                     cleanLatex.contains(QStringLiteral("\\framebox")) ||
+                                     cleanLatex.contains(QStringLiteral("\\makebox")) ||
+                                     cleanLatex.contains(QStringLiteral("\\zeta")) ||
+                                     cleanLatex.contains(QStringLiteral("\\varsigma")) ||
+                                     cleanLatex.contains(QStringLiteral("\\varkappa")) ||
+                                     cleanLatex.contains(QStringLiteral("\\mathfrak")) ||
+                                     cleanLatex.contains(QStringLiteral("\\mathscr")) ||
+                                     isEmptyMatrix;
+        const bool isGarbageBox = isExoticGarbage;
         const bool has2DStruct = cleanLatex.contains(QStringLiteral("\\frac")) ||
                                  cleanLatex.contains(QStringLiteral("\\dfrac")) ||
                                  cleanLatex.contains(QStringLiteral("\\sqrt")) ||

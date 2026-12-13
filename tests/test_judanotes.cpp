@@ -2003,6 +2003,11 @@ static void testMathDigits189AndTableBarrierIsolation() {
                                              QStringLiteral("a \\cdot b"),
                                              shiftX));
 
+    // 6) Clean Math 4 / Physics 3 normalization (derivatives, unary minus, redundant font wrappers preserving \mathbb{R})
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("d y / d x = 2x + 3")) == QStringLiteral("dy/dx = 2x + 3"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("a = - 2i + 3j")) == QStringLiteral("a = -2i + 3j"));
+    REQUIRE(MathLayout::normalizeLatex(QStringLiteral("\\mathrm{{\\bf q}} \\mathbb{B} \\mathbb{R}")) == QStringLiteral("qB \\mathbb{R}"));
+
     std::cout << "[PASS] testMathDigits189AndTableBarrierIsolation\n";
 }
 

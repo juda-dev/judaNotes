@@ -469,7 +469,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     connect(&m_writingConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingWriting);
 
     m_mathConvertTimer.setSingleShot(true);
-    m_mathConvertTimer.setInterval(1050);
+    m_mathConvertTimer.setInterval(1300);
     connect(&m_mathConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingMath);
 }
 
@@ -3728,8 +3728,8 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
         QVector<Candidate> candidates;
         for (int i = 0; i < pg.maths.size(); ++i) {
             const QRectF itemBox = MathLayout::bounds(pg.maths[i]);
-            const double hPad = std::max(14.0, pg.maths[i].fontSize * 1.15);
-            const double vPad = std::max(12.0, pg.maths[i].fontSize * 1.10);
+            const double hPad = std::max(12.0, pg.maths[i].fontSize * 1.05);
+            const double vPad = std::max(10.0, pg.maths[i].fontSize * 0.95);
             const QRectF probe = itemBox.adjusted(-hPad, -vPad, hPad, vPad);
             if (!probe.intersects(rm.bounds)) {
                 continue;
@@ -3737,10 +3737,13 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             if (hasInkBarrierBetween(itemBox, rm.bounds, rm.strokeIds)) {
                 continue;
             }
-            // Do not horizontally fuse separate colored expressions that do not touch/overlap.
-            if (inkColor != pg.maths[i].color &&
-                !itemBox.adjusted(-3.0, -3.0, 3.0, 3.0).intersects(rm.bounds) &&
-                rm.latex.size() >= 3 && rm.latex != QStringLiteral("()")) {
+            const bool touchesItem = itemBox.adjusted(-3.0, -3.0, 3.0, 3.0).intersects(rm.bounds);
+            const bool isSmallAppendage = (rm.latex.size() <= 4 || rm.latex == QStringLiteral("()"));
+            // Keep separate multi-token formulas independent; only contextualize overlapping edits or compact appendages.
+            if (!touchesItem && !isSmallAppendage) {
+                continue;
+            }
+            if (inkColor != pg.maths[i].color && !touchesItem && rm.latex.size() >= 3 && rm.latex != QStringLiteral("()")) {
                 continue;
             }
             const double dx = std::max({0.0, itemBox.left() - rm.bounds.right(), rm.bounds.left() - itemBox.right()});
@@ -3785,7 +3788,7 @@ int CanvasWidget::applyRecognizedMathsToPage(int pageIdx, const QVector<Recogniz
             continue;
         }
 
-        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 28.0) && !tryContextualMathEdit(rm, inkColor)) {
+        if (!tryFillMathSlot(pg, rm.bounds, rm.latex, 16.0) && !tryContextualMathEdit(rm, inkColor)) {
             MathItem mi;
             mi.id = nextItemId();
             mi.latex = rm.latex;

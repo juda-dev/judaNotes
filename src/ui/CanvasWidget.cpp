@@ -3964,6 +3964,27 @@ void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
     emit selectionChanged(true);
 }
 
+QPixmap CanvasWidget::grabVisibleSheetFragment() {
+    if (!m_notebook || m_notebook->pages.isEmpty() || m_layouts.isEmpty()) {
+        return {};
+    }
+    const int pgIdx = visibleCenterPage();
+    QRect vis = visibleRegion().boundingRect();
+    if (vis.isEmpty()) {
+        vis = rect();
+    }
+    if (m_showRulers) {
+        const int r = static_cast<int>(std::ceil(kRulerSizePx)) + 2;
+        vis.adjust(r, r, 0, 0);
+    }
+    const QRect pageR = pageRectWidget(pgIdx).toAlignedRect().adjusted(3, 3, -3, -3);
+    const QRect target = vis.intersected(pageR);
+    if (target.width() < 24 || target.height() < 24) {
+        return {};
+    }
+    return grab(target);
+}
+
 void CanvasWidget::beautifySelectionOrPage(const BeautifyOptions& opts) {
     if (!m_notebook || m_notebook->pages.isEmpty()) {
         return;

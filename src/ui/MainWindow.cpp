@@ -1303,12 +1303,25 @@ void MainWindow::openMathTemplateDialog(const QString& templateId) {
         initialSize = 15.0;
     }
 
+    // Ensure the formula dropdown popup is closed before capturing the visible sheet fragment.
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
     MathTemplateDialog dlg(templateId,
                            m_canvas->textFontFamily(),
                            m_canvas->color(),
                            initialSize,
                            &m_recognizer,
                            this);
+    dlg.setSheetSnapshot(sheetSnapshot);
+
+    const QRect winGeo = geometry();
+    const int targetW = std::clamp(winGeo.width() - 40, 740, 1020);
+    const int targetH = std::clamp(winGeo.height() - 70, 500, sheetSnapshot.isNull() ? 520 : 660);
+    dlg.resize(targetW, targetH);
+    dlg.move(winGeo.center().x() - targetW / 2,
+             std::max(winGeo.top() + 36, winGeo.bottom() - targetH - 18));
+
     if (dlg.exec() != QDialog::Accepted) {
         return;
     }

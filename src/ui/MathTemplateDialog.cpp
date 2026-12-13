@@ -18,9 +18,11 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QSplitter>
 #include <QTabletEvent>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -910,18 +912,207 @@ private:
     bool m_tabletDown = false;
 };
 
+// ─── Sheet Reference Snapshot Viewer ────────────────────────────────────────
+
+class SheetReferenceWidget : public QWidget {
+public:
+    explicit SheetReferenceWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumHeight(130);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setCursor(Qt::OpenHandCursor);
+        setToolTip(QStringLiteral("Arrastra para desplazarte por el fragmento de tu hoja · Rueda del ratón para hacer zoom · Doble clic para restablecer"));
+    }
+
+    void setSnapshot(const QPixmap& snapshot) {
+        m_snapshot = snapshot;
+        m_userZoom = 1.0;
+        m_panOffset = QPointF(0.0, 0.0);
+        m_inkCropRect = QRect();
+
+        if (!m_snapshot.isNull()) {
+            const QImage img = m_snapshot.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            const int w = img.width();
+            const int h = img.height();
+            int minX = w;
+            int minY = h;
+            int maxX = -1;
+            int maxY = -1;
+            const int margin = 2;
+            for (int y = margin; y < h - margin; y += 2) {
+                const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                for (int x = margin; x < w - margin; x += 2) {
+                    const QRgb px = row[x];
+                    const int r = qRed(px);
+                    const int g = qGreen(px);
+                    const int b = qBlue(px);
+                    const int cmin = std::min({r, g, b});
+                    const int cmax = std::max({r, g, b});
+                    // Detect pen ink, colored markers, shapes, highlights, and images while ignoring paper/light grid lines.
+                    if (cmin < 200 || (cmax - cmin) > 34) {
+                        minX = std::min(minX, x);
+                        minY = std::min(minY, y);
+                        maxX = std::max(maxX, x);
+                        maxY = std::max(maxY, y);
+                    }
+                }
+            }
+            if (maxX - minX >= 24 && maxY - minY >= 20) {
+                const double dpr = std::max(1.0, m_snapshot.devicePixelRatio());
+                const int padX = static_cast<int>(std::round(26.0 * dpr));
+                const int padY = static_cast<int>(std::round(18.0 * dpr));
+                m_inkCropRect = QRect(QPoint(std::max(0, minX - padX), std::max(0, minY - padY)),
+                                      QPoint(std::min(w - 1, maxX + padX), std::min(h - 1, maxY + padY)));
+            } else {
+                m_inkCropRect = QRect(QPoint(0, 0), QSize(w, h));
+            }
+        }
+        update();
+    }
+
+    bool hasSnapshot() const { return !m_snapshot.isNull(); }
+    QRect inkCropRect() const { return m_inkCropRect; }
+
+    void setAutoCropInk(bool enabled) {
+        if (m_autoCropInk != enabled) {
+            m_autoCropInk = enabled;
+            m_userZoom = 1.0;
+            m_panOffset = QPointF(0.0, 0.0);
+            update();
+        }
+    }
+    bool autoCropInk() const { return m_autoCropInk; }
+
+    void adjustZoom(double factor) {
+        m_userZoom = std::clamp(m_userZoom * factor, 0.75, 4.0);
+        update();
+    }
+
+    void resetView() {
+        m_userZoom = 1.0;
+        m_panOffset = QPointF(0.0, 0.0);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+        const QRectF frame = rect().adjusted(2, 2, -2, -2);
+        p.setBrush(Qt::white);
+        p.setPen(QPen(QColor(72, 85, 108), 1.3));
+        p.drawRoundedRect(frame, 6.0, 6.0);
+
+        if (m_snapshot.isNull()) {
+            p.setPen(QColor(130, 140, 156));
+            p.drawText(frame, Qt::AlignCenter, QStringLiteral("Sin captura previa de hoja."));
+            return;
+        }
+
+        const QRect fullImgRect(QPoint(0, 0), m_snapshot.size());
+        const QRectF srcRect = (m_autoCropInk && m_inkCropRect.isValid() && !m_inkCropRect.isEmpty())
+                                   ? QRectF(m_inkCropRect)
+                                   : QRectF(fullImgRect);
+        const QRectF clipArea = frame.adjusted(3, 3, -3, -3);
+        const double fitScale = std::min(clipArea.width() / std::max(1.0, srcRect.width()),
+                                         clipArea.height() / std::max(1.0, srcRect.height()));
+        const double scale = fitScale * m_userZoom;
+        const double drawW = srcRect.width() * scale;
+        const double drawH = srcRect.height() * scale;
+
+        const QPointF center = clipArea.center() + m_panOffset;
+        const QRectF dstRect(center.x() - drawW * 0.5, center.y() - drawH * 0.5, drawW, drawH);
+
+        p.save();
+        p.setClipRect(clipArea);
+        p.drawPixmap(dstRect, m_snapshot, srcRect);
+        p.restore();
+    }
+
+    void mousePressEvent(QMouseEvent* ev) override {
+        if (ev->button() == Qt::LeftButton && !m_snapshot.isNull()) {
+            m_panning = true;
+            m_lastPos = ev->position();
+            setCursor(Qt::ClosedHandCursor);
+            ev->accept();
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* ev) override {
+        if (m_panning) {
+            m_panOffset += (ev->position() - m_lastPos);
+            m_lastPos = ev->position();
+            update();
+            ev->accept();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* ev) override {
+        if (ev->button() == Qt::LeftButton && m_panning) {
+            m_panning = false;
+            setCursor(Qt::OpenHandCursor);
+            ev->accept();
+        }
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent* ev) override {
+        if (ev->button() == Qt::LeftButton) {
+            resetView();
+            ev->accept();
+        }
+    }
+
+    void wheelEvent(QWheelEvent* ev) override {
+        if (m_snapshot.isNull()) {
+            return;
+        }
+        const int dy = ev->angleDelta().y();
+        if (dy != 0) {
+            adjustZoom(dy > 0 ? 1.15 : (1.0 / 1.15));
+            ev->accept();
+        }
+    }
+
+private:
+    QPixmap m_snapshot;
+    QRect m_inkCropRect;
+    bool m_autoCropInk = true;
+    double m_userZoom = 1.0;
+    QPointF m_panOffset;
+    bool m_panning = false;
+    QPointF m_lastPos;
+};
+
 // ─── Large Live Preview Sheet Widget ────────────────────────────────────────
 
 class MathPreviewWidget : public QWidget {
 public:
     explicit MathPreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumSize(320, 220);
+        setMinimumSize(300, 170);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
     void setPreviewItem(const MathItem& item) {
         m_item = item;
         update();
+    }
+
+    double computeScaleForCurrentSize() const {
+        if (m_item.latex.trimmed().isEmpty()) {
+            return 1.0;
+        }
+        MathItem local = m_item;
+        local.pos = QPointF(0.0, 0.0);
+        const QRectF b = MathLayout::bounds(local);
+        const double w = std::max(280.0, double(width()));
+        const double h = std::max(165.0, double(height()));
+        const double availW = std::max(40.0, w - 30.0);
+        const double availH = std::max(40.0, h - 24.0);
+        const double fitScale = std::min(availW / std::max(8.0, b.width()),
+                                         availH / std::max(8.0, b.height()));
+        // Auto-zoom formulas UP so small sheet sizes (10–15 pt) still fill the preview crisply!
+        return std::clamp(fitScale * 0.86, 0.35, 4.6);
     }
 
     double lastScaleUsed() const { return m_lastScaleUsed; }
@@ -937,17 +1128,8 @@ protected:
         p.setPen(QPen(QColor(72, 85, 108), 1.4));
         p.drawRoundedRect(frame, 8.0, 8.0);
 
-        // Subtle notebook guide lines behind preview to give size context
         p.save();
         p.setClipRect(frame.adjusted(2, 2, -2, -2));
-        p.setPen(QPen(QColor(238, 242, 248), 1.0));
-        const double gridStep = 24.0;
-        for (double y = frame.top() + gridStep; y < frame.bottom(); y += gridStep) {
-            p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y));
-        }
-        for (double x = frame.left() + gridStep; x < frame.right(); x += gridStep) {
-            p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()));
-        }
 
         if (m_item.latex.trimmed().isEmpty()) {
             p.restore();
@@ -957,15 +1139,22 @@ protected:
         MathItem local = m_item;
         local.pos = QPointF(0.0, 0.0);
         const QRectF b = MathLayout::bounds(local);
-        const double availW = std::max(40.0, frame.width() - 36.0);
-        const double availH = std::max(40.0, frame.height() - 36.0);
-        double scale = 1.0;
-        if (b.width() > availW || b.height() > availH) {
-            scale = std::min(availW / std::max(1.0, b.width()),
-                             availH / std::max(1.0, b.height()));
-            scale = std::clamp(scale, 0.35, 1.0);
-        }
+        const double availW = std::max(40.0, frame.width() - 30.0);
+        const double availH = std::max(40.0, frame.height() - 24.0);
+        const double fitScale = std::min(availW / std::max(8.0, b.width()),
+                                         availH / std::max(8.0, b.height()));
+        const double scale = std::clamp(fitScale * 0.86, 0.35, 4.6);
         m_lastScaleUsed = scale;
+
+        // Subtle proportional notebook grid lines matching the magnified preview
+        p.setPen(QPen(QColor(238, 242, 248), 1.0));
+        const double gridStep = 24.0 * std::clamp(scale * 0.55, 1.0, 2.2);
+        for (double y = frame.top() + gridStep; y < frame.bottom(); y += gridStep) {
+            p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y));
+        }
+        for (double x = frame.left() + gridStep; x < frame.right(); x += gridStep) {
+            p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()));
+        }
 
         p.translate(frame.center());
         p.scale(scale, scale);
@@ -993,16 +1182,16 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
       m_fontSizePt(initialFontSizePt > 0.0 ? std::clamp(initialFontSizePt, 8.0, 48.0) : 15.0),
       m_recognizer(recognizer) {
     setWindowTitle(QStringLiteral("Constructor de Fórmulas — JuDa Notes"));
-    resize(880, 660);
-    setMinimumSize(720, 540);
+    resize(940, 620);
+    setMinimumSize(720, 480);
 
     auto* rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(14, 14, 14, 14);
-    rootLayout->setSpacing(10);
+    rootLayout->setContentsMargins(12, 10, 12, 10);
+    rootLayout->setSpacing(8);
 
-    // ── Header: Template selector + Font size selector ──
+    // ── Header: Template selector + Font size selector + Sheet toggle ──
     auto* topBar = new QHBoxLayout();
-    topBar->setSpacing(10);
+    topBar->setSpacing(8);
 
     auto* lblTpl = new QLabel(QStringLiteral("Fórmula:"), this);
     QFont boldFont = lblTpl->font();
@@ -1011,7 +1200,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     topBar->addWidget(lblTpl);
 
     m_cmbTemplate = new QComboBox(this);
-    m_cmbTemplate->setMinimumWidth(340);
+    m_cmbTemplate->setMinimumWidth(300);
     const auto& allTemplates = MathFormulaCatalog::templates();
     int initialIdx = 0;
     for (int i = 0; i < allTemplates.size(); ++i) {
@@ -1049,35 +1238,94 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     m_cmbFontSize->setCurrentIndex(bestSizeIdx);
     m_fontSizePt = sizePresets[bestSizeIdx].second;
     topBar->addWidget(m_cmbFontSize);
+
+    m_btnToggleSheet = new QToolButton(this);
+    m_btnToggleSheet->setText(QStringLiteral("👁 Hoja"));
+    m_btnToggleSheet->setCheckable(true);
+    m_btnToggleSheet->setChecked(false);
+    m_btnToggleSheet->setVisible(false);
+    m_btnToggleSheet->setToolTip(QStringLiteral("Mostrar u ocultar el fragmento de tu hoja (modo Ancho) para consultar valores"));
+    topBar->addWidget(m_btnToggleSheet);
     rootLayout->addLayout(topBar);
 
     m_lblDescription = new QLabel(this);
     m_lblDescription->setWordWrap(true);
-    m_lblDescription->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 12px;"));
+    m_lblDescription->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
     rootLayout->addWidget(m_lblDescription);
 
-    // ── Main Split: Left (Fields + Symbols + InkPad) | Right (Large Live Preview) ──
-    auto* mainSplit = new QHBoxLayout();
-    mainSplit->setSpacing(14);
+    // ── Vertical Splitter: Top (Sheet Reference Snapshot) | Bottom (Fields + Large Live Preview) ──
+    auto* vSplitter = new QSplitter(Qt::Vertical, this);
+    vSplitter->setChildrenCollapsible(false);
+
+    m_grpSheet = new QGroupBox(QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"), vSplitter);
+    auto* sheetLay = new QVBoxLayout(m_grpSheet);
+    sheetLay->setContentsMargins(8, 8, 8, 6);
+    sheetLay->setSpacing(4);
+
+    auto* sheetCtrlBar = new QHBoxLayout();
+    sheetCtrlBar->setSpacing(6);
+    auto* btnSheetCrop = new QToolButton(m_grpSheet);
+    btnSheetCrop->setText(QStringLiteral("Enfocar apuntes"));
+    btnSheetCrop->setCheckable(true);
+    btnSheetCrop->setChecked(true);
+    btnSheetCrop->setFocusPolicy(Qt::NoFocus);
+    auto* btnSheetZoomOut = new QToolButton(m_grpSheet);
+    btnSheetZoomOut->setText(QStringLiteral("−"));
+    btnSheetZoomOut->setFocusPolicy(Qt::NoFocus);
+    auto* btnSheetZoomIn = new QToolButton(m_grpSheet);
+    btnSheetZoomIn->setText(QStringLiteral("+"));
+    btnSheetZoomIn->setFocusPolicy(Qt::NoFocus);
+    auto* btnSheetReset = new QToolButton(m_grpSheet);
+    btnSheetReset->setText(QStringLiteral("Restablecer"));
+    btnSheetReset->setFocusPolicy(Qt::NoFocus);
+    sheetCtrlBar->addStretch(1);
+    sheetCtrlBar->addWidget(btnSheetCrop);
+    sheetCtrlBar->addWidget(btnSheetZoomOut);
+    sheetCtrlBar->addWidget(btnSheetZoomIn);
+    sheetCtrlBar->addWidget(btnSheetReset);
+    sheetLay->addLayout(sheetCtrlBar);
+
+    m_sheetRefWidget = new SheetReferenceWidget(m_grpSheet);
+    sheetLay->addWidget(m_sheetRefWidget, 1);
+    m_grpSheet->setVisible(false);  // Revealed automatically when setSheetSnapshot(...) provides a snapshot
+    vSplitter->addWidget(m_grpSheet);
+
+    connect(btnSheetCrop, &QToolButton::toggled, this, [this](bool on) {
+        m_sheetRefWidget->setAutoCropInk(on);
+    });
+    connect(btnSheetZoomIn, &QToolButton::clicked, this, [this]() { m_sheetRefWidget->adjustZoom(1.2); });
+    connect(btnSheetZoomOut, &QToolButton::clicked, this, [this]() { m_sheetRefWidget->adjustZoom(1.0 / 1.2); });
+    connect(btnSheetReset, &QToolButton::clicked, this, [this]() { m_sheetRefWidget->resetView(); });
+    connect(m_btnToggleSheet, &QToolButton::toggled, this, [this](bool visible) {
+        m_grpSheet->setVisible(visible);
+    });
+
+    // ── Bottom Container: Left (Fields + Symbols + Optional InkPad) | Right (Large Live Preview) ──
+    auto* editorPane = new QWidget(vSplitter);
+    auto* mainSplit = new QHBoxLayout(editorPane);
+    mainSplit->setContentsMargins(0, 4, 0, 0);
+    mainSplit->setSpacing(12);
 
     // Left panel
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(8);
+    leftCol->setSpacing(6);
 
-    auto* grpFields = new QGroupBox(QStringLiteral("1. Rellena los campos (vacío = cuadro [ ] editable con el lápiz)"), this);
+    auto* grpFields = new QGroupBox(QStringLiteral("1. Rellena los campos (vacío = cuadro [ ] editable con el lápiz)"), editorPane);
     auto* grpFieldsLay = new QVBoxLayout(grpFields);
-    grpFieldsLay->setContentsMargins(8, 10, 8, 8);
+    grpFieldsLay->setContentsMargins(8, 8, 8, 6);
     m_fieldsScroll = new QScrollArea(grpFields);
     m_fieldsScroll->setWidgetResizable(true);
     m_fieldsScroll->setFrameShape(QFrame::NoFrame);
     grpFieldsLay->addWidget(m_fieldsScroll);
     leftCol->addWidget(grpFields, 2);
 
-    // Quick Symbols Palette
-    auto* grpSymbols = new QGroupBox(QStringLiteral("2. Inserción rápida en el campo activo"), this);
-    auto* symGrid = new QGridLayout(grpSymbols);
+    // Quick Symbols Palette + toggle for optional handwriting mini-pad
+    auto* grpSymbols = new QGroupBox(QStringLiteral("2. Símbolos rápidos"), editorPane);
+    auto* symWrap = new QVBoxLayout(grpSymbols);
+    symWrap->setSpacing(4);
+    symWrap->setContentsMargins(8, 8, 8, 6);
+    auto* symGrid = new QGridLayout();
     symGrid->setSpacing(4);
-    symGrid->setContentsMargins(8, 10, 8, 8);
 
     struct QuickSym {
         const char* label;
@@ -1096,8 +1344,8 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         const auto& qs = kQuickSyms[i];
         auto* btn = new QPushButton(QString::fromUtf8(qs.label), grpSymbols);
         btn->setFocusPolicy(Qt::NoFocus);
-        btn->setMinimumSize(32, 26);
-        btn->setMaximumWidth(48);
+        btn->setMinimumSize(30, 24);
+        btn->setMaximumWidth(46);
         const QString snippet = QString::fromUtf8(qs.snippet);
         const int back = qs.cursorBack;
         connect(btn, &QPushButton::clicked, this, [this, snippet, back]() {
@@ -1105,26 +1353,34 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         });
         symGrid->addWidget(btn, i / 8, i % 8);
     }
+    symWrap->addLayout(symGrid);
+
+    m_btnToggleInk = new QToolButton(grpSymbols);
+    m_btnToggleInk->setText(QStringLiteral("✍ Escribir a mano con el lápiz..."));
+    m_btnToggleInk->setCheckable(true);
+    m_btnToggleInk->setChecked(false);
+    m_btnToggleInk->setFocusPolicy(Qt::NoFocus);
+    symWrap->addWidget(m_btnToggleInk, 0, Qt::AlignLeft);
     leftCol->addWidget(grpSymbols, 0);
 
-    // Optional Stylus Handwriting Pad
-    auto* grpInk = new QGroupBox(QStringLiteral("3. Opcional: escribir a mano en el campo activo"), this);
-    auto* inkLay = new QVBoxLayout(grpInk);
+    // Optional Stylus Handwriting Pad (collapsed by default to keep editor compact & leave sheet visible)
+    m_grpInk = new QGroupBox(QStringLiteral("3. Escribir a mano en el campo activo"), editorPane);
+    auto* inkLay = new QVBoxLayout(m_grpInk);
     inkLay->setSpacing(6);
-    inkLay->setContentsMargins(8, 10, 8, 8);
-    m_inkPad = new MiniInkPadWidget(grpInk);
+    inkLay->setContentsMargins(8, 8, 8, 6);
+    m_inkPad = new MiniInkPadWidget(m_grpInk);
     inkLay->addWidget(m_inkPad);
 
     auto* inkBtns = new QHBoxLayout();
-    auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar trazo"), grpInk);
+    auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar trazo"), m_grpInk);
     btnClearInk->setFocusPolicy(Qt::NoFocus);
-    m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo activo"), grpInk);
+    m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo activo"), m_grpInk);
     m_btnRecognizeInk->setFocusPolicy(Qt::NoFocus);
     const bool recReady = (m_recognizer && m_recognizer->isReady());
     m_btnRecognizeInk->setEnabled(recReady);
     m_lblInkHint = new QLabel(recReady ? QStringLiteral("Escribe arriba y pulsa 'Pasar al campo activo'.")
                                        : QStringLiteral("Reconocedor de mano no cargado; usa teclado o botones."),
-                              grpInk);
+                              m_grpInk);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 11px;"));
     m_lblInkHint->setWordWrap(true);
     connect(btnClearInk, &QPushButton::clicked, this, [this]() { m_inkPad->clear(); });
@@ -1134,15 +1390,20 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     inkBtns->addStretch(1);
     inkLay->addLayout(inkBtns);
     inkLay->addWidget(m_lblInkHint);
-    leftCol->addWidget(grpInk, 0);
+    m_grpInk->setVisible(false);
+    leftCol->addWidget(m_grpInk, 0);
+
+    connect(m_btnToggleInk, &QToolButton::toggled, this, [this](bool visible) {
+        m_grpInk->setVisible(visible);
+    });
 
     mainSplit->addLayout(leftCol, 5);
 
-    // Right panel: Large Live Preview
-    auto* grpPreview = new QGroupBox(QStringLiteral("Vista previa en tu hoja"), this);
+    // Right panel: Enlarged Live Preview
+    auto* grpPreview = new QGroupBox(QStringLiteral("Vista previa ampliada (cómo quedará en tu hoja)"), editorPane);
     auto* prevLay = new QVBoxLayout(grpPreview);
-    prevLay->setSpacing(8);
-    prevLay->setContentsMargins(10, 12, 10, 10);
+    prevLay->setSpacing(6);
+    prevLay->setContentsMargins(10, 10, 10, 8);
 
     m_previewWidget = new MathPreviewWidget(grpPreview);
     prevLay->addWidget(m_previewWidget, 1);
@@ -1156,11 +1417,13 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     m_lblLatexCode->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_lblLatexCode->setStyleSheet(
         QStringLiteral("font-family: monospace; font-size: 11px; color: #b8c4d8; "
-                       "background: #1f242d; padding: 6px; border-radius: 4px;"));
+                       "background: #1f242d; padding: 5px; border-radius: 4px;"));
     prevLay->addWidget(m_lblLatexCode);
 
     mainSplit->addWidget(grpPreview, 6);
-    rootLayout->addLayout(mainSplit, 1);
+    vSplitter->addWidget(editorPane);
+    vSplitter->setSizes({200, 360});
+    rootLayout->addWidget(vSplitter, 1);
 
     // ── Bottom Action Bar ──
     auto* bottomBar = new QHBoxLayout();
@@ -1378,6 +1641,32 @@ void MathTemplateDialog::onRecognizeInkClicked() {
     m_lblInkHint->setText(QStringLiteral("Insertado: \"%1\". Puedes seguir escribiendo.").arg(text));
 }
 
+void MathTemplateDialog::setSheetSnapshot(const QPixmap& snapshot) {
+    if (!m_sheetRefWidget || !m_grpSheet || !m_btnToggleSheet) {
+        return;
+    }
+    m_sheetRefWidget->setSnapshot(snapshot);
+    const bool hasSnap = m_sheetRefWidget->hasSnapshot();
+    m_btnToggleSheet->setVisible(hasSnap);
+    m_btnToggleSheet->setChecked(hasSnap);
+    m_grpSheet->setVisible(hasSnap);
+    if (hasSnap) {
+        resize(std::max(width(), 940), std::max(height(), 640));
+    }
+}
+
+bool MathTemplateDialog::hasSheetSnapshot() const {
+    return m_sheetRefWidget && m_sheetRefWidget->hasSnapshot();
+}
+
+QRect MathTemplateDialog::sheetInkCropRect() const {
+    return m_sheetRefWidget ? m_sheetRefWidget->inkCropRect() : QRect();
+}
+
+double MathTemplateDialog::previewScale() const {
+    return m_previewWidget ? m_previewWidget->computeScaleForCurrentSize() : 1.0;
+}
+
 void MathTemplateDialog::updatePreview() {
     const auto* tmpl = currentTemplate();
     if (!tmpl) {
@@ -1395,10 +1684,16 @@ void MathTemplateDialog::updatePreview() {
     m_previewWidget->repaint();
 
     m_lblLatexCode->setText(QStringLiteral("Fórmula: %1").arg(m_resultLatex));
-    const double scale = m_previewWidget->lastScaleUsed();
-    if (scale < 0.99) {
+    const double scale = m_previewWidget->computeScaleForCurrentSize();
+    if (scale > 1.05) {
         m_lblScaleInfo->setText(
-            QStringLiteral("Fuente: %1 · Tamaño: %2 pt · Vista previa reducida al %3% para caber")
+            QStringLiteral("Fuente: %1 · Tamaño en hoja: %2 pt (vista previa ampliada al %3%)")
+                .arg(m_fontFamily)
+                .arg(QString::number(m_fontSizePt, 'g', 3))
+                .arg(qRound(scale * 100.0)));
+    } else if (scale < 0.98) {
+        m_lblScaleInfo->setText(
+            QStringLiteral("Fuente: %1 · Tamaño en hoja: %2 pt (vista previa reducida al %3% para caber)")
                 .arg(m_fontFamily)
                 .arg(QString::number(m_fontSizePt, 'g', 3))
                 .arg(qRound(scale * 100.0)));

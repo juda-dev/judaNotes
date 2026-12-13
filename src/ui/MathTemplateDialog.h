@@ -4,14 +4,18 @@
 
 #include <QColor>
 #include <QDialog>
+#include <QPixmap>
+#include <QRect>
 #include <QString>
 #include <QVector>
 
 class QComboBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QScrollArea;
+class QToolButton;
 
 namespace judanotes {
 
@@ -50,6 +54,7 @@ public:
 
 class MiniInkPadWidget;
 class MathPreviewWidget;
+class SheetReferenceWidget;
 
 /// Interactive dialog to fill math template fields (by keyboard, symbol palette, or stylus mini-pad)
 /// with live 2D sheet preview at the selected font family, color, and font size.
@@ -66,6 +71,12 @@ public:
     QString resultLatex() const { return m_resultLatex; }
     double selectedFontSize() const { return m_fontSizePt; }
     QString selectedTemplateId() const;
+
+    /// Supplies a snapshot of the visible sheet area so the user can read values while editing.
+    void setSheetSnapshot(const QPixmap& snapshot);
+    bool hasSheetSnapshot() const;
+    QRect sheetInkCropRect() const;
+    double previewScale() const;
 
     // Accessors helpful for testing and inspection
     void setFieldValues(const QStringList& values);
@@ -106,6 +117,12 @@ private:
     MiniInkPadWidget* m_inkPad = nullptr;
     QPushButton* m_btnRecognizeInk = nullptr;
     QLabel* m_lblInkHint = nullptr;
+    QGroupBox* m_grpInk = nullptr;
+    QToolButton* m_btnToggleInk = nullptr;
+
+    QGroupBox* m_grpSheet = nullptr;
+    QToolButton* m_btnToggleSheet = nullptr;
+    SheetReferenceWidget* m_sheetRefWidget = nullptr;
 
     MathPreviewWidget* m_previewWidget = nullptr;
     QLabel* m_lblLatexCode = nullptr;

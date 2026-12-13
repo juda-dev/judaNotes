@@ -98,6 +98,7 @@ public:
     void refreshAllPages();
     void invalidatePageCache(int pageIndex);
     QPixmap renderThumbnail(int pageIndex, const QSize& maxSize);
+    QPixmap grabVisibleSheetFragment();
 
     /// Inserts an image onto the visible center of the current page and selects it.
     void insertImage(const QImage& img);

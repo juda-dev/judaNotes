@@ -2496,6 +2496,32 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
     REQUIRE(MathLayout::fillSlotNear(insertedInt, firstSlotRect, QStringLiteral("0")));
     REQUIRE(insertedInt.latex.contains(QStringLiteral("0")));
 
+    // 6. Enlarged live preview scale + sheet reference snapshot crop
+    dlg.setTemplateById(QStringLiteral("raiz_cuadrada"));
+    dlg.setFieldValues({QStringLiteral("16")});
+    dlg.setSelectedFontSize(10.0);
+    REQUIRE(dlg.previewScale() > 1.5);  // Small 10 pt formulas must auto-zoom up cleanly inside preview!
+
+    canvas.setZoomMode(CanvasWidget::ZoomMode::FitWidth, QSize(800, 600));
+    const QPixmap canvasSnap = canvas.grabVisibleSheetFragment();
+    REQUIRE(!canvasSnap.isNull() && canvasSnap.width() > 200 && canvasSnap.height() > 100);
+
+    // Create a wide sheet snapshot with notes concentrated on the top-left (simulating Ancho mode)
+    QPixmap wideSheet(1000, 500);
+    wideSheet.fill(Qt::white);
+    {
+        QPainter sp(&wideSheet);
+        sp.setPen(QPen(QColor(20, 24, 34), 2.5));
+        sp.drawText(30, 55, QStringLiteral("a = -2i + 3j,  b = 2i - 3j"));
+        sp.drawLine(30, 90, 420, 90);
+    }
+    dlg.setSheetSnapshot(wideSheet);
+    REQUIRE(dlg.hasSheetSnapshot());
+    const QRect crop = dlg.sheetInkCropRect();
+    REQUIRE(crop.isValid());
+    REQUIRE(crop.width() < wideSheet.width() * 0.75);
+    REQUIRE(crop.height() < wideSheet.height() * 0.55);
+
     std::cout << "[PASS] testMathTemplateCatalogDialogAndSizePresets\n";
 }
 

@@ -27,6 +27,7 @@ struct MathTemplateField {
     QString placeholder;
     QString exampleValue;
     bool optionalSlotIfEmpty = false;  // If true and blank, omit subscript/superscript instead of emitting \slot
+    int colSpan = 1;                   // Columns spanned inside the dialog's QGridLayout
 };
 
 struct MathFormulaTemplate {

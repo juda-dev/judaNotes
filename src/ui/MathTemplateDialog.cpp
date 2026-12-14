@@ -316,7 +316,7 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
         {
             QStringLiteral("integral_doble"),
             QStringLiteral("Integrales y Series (Mate 2–4)"),
-            QStringLiteral("Integral doble  (∬ f dA)"),
+            QStringLiteral("Integral doble sobre región  (∬ᵣ f dA)"),
             QStringLiteral("Integral sobre región R o área dA (Mate 3)."),
             QStringLiteral("\\iint_{@0@} @1@ \\, @2@"),
             {
@@ -327,9 +327,25 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
             1,
         },
         {
+            QStringLiteral("integral_doble_lim"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral doble con límites  (∫ₐᵇ ∫_c^d f dy dx)"),
+            QStringLiteral("Integral doble iterada con límite inferior y superior en ambas integrales (Mate 3)."),
+            QStringLiteral("\\int_{@0@}^{@1@} \\int_{@2@}^{@3@} @4@ \\, @5@"),
+            {
+                {QStringLiteral("a1"), QStringLiteral("∫₁ Inf (a):"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("b1"), QStringLiteral("∫₁ Sup (b):"), QStringLiteral("ej. 2"), QStringLiteral("2")},
+                {QStringLiteral("a2"), QStringLiteral("∫₂ Inf (c):"), QStringLiteral("ej. 0, x^2"), QStringLiteral("0")},
+                {QStringLiteral("b2"), QStringLiteral("∫₂ Sup (d):"), QStringLiteral("ej. x, 1"), QStringLiteral("x")},
+                {QStringLiteral("expr"), QStringLiteral("Integrando f(x,y):"), QStringLiteral("ej. x y + 1"), QStringLiteral("x y"), false, 2},
+                {QStringLiteral("diff"), QStringLiteral("Diferenciales:"), QStringLiteral("ej. dy dx, r dr dθ"), QStringLiteral("dy\\,dx"), false, 2},
+            },
+            4,
+        },
+        {
             QStringLiteral("integral_triple"),
             QStringLiteral("Integrales y Series (Mate 2–4)"),
-            QStringLiteral("Integral triple  (∭ f dV)"),
+            QStringLiteral("Integral triple sobre sólido  (∭ₑ f dV)"),
             QStringLiteral("Integral de volumen sobre sólido E o Ω (Mate 3)."),
             QStringLiteral("\\iiint_{@0@} @1@ \\, @2@"),
             {
@@ -338,6 +354,24 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
                 {QStringLiteral("diff"), QStringLiteral("Diferenciales:"), QStringLiteral("ej. dV, dz dy dx"), QStringLiteral("dV")},
             },
             1,
+        },
+        {
+            QStringLiteral("integral_triple_lim"),
+            QStringLiteral("Integrales y Series (Mate 2–4)"),
+            QStringLiteral("Integral triple con límites  (∫ₐᵇ ∫_c^d ∫_e^g f dz dy dx)"),
+            QStringLiteral("Integral triple iterada con límites en sus tres integrales (Mate 3)."),
+            QStringLiteral("\\int_{@0@}^{@1@} \\int_{@2@}^{@3@} \\int_{@4@}^{@5@} @6@ \\, @7@"),
+            {
+                {QStringLiteral("a1"), QStringLiteral("∫₁ Inf (a):"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("b1"), QStringLiteral("∫₁ Sup (b):"), QStringLiteral("ej. 1"), QStringLiteral("1")},
+                {QStringLiteral("a2"), QStringLiteral("∫₂ Inf (c):"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("b2"), QStringLiteral("∫₂ Sup (d):"), QStringLiteral("ej. 1-x"), QStringLiteral("1-x")},
+                {QStringLiteral("a3"), QStringLiteral("∫₃ Inf (e):"), QStringLiteral("ej. 0"), QStringLiteral("0")},
+                {QStringLiteral("b3"), QStringLiteral("∫₃ Sup (g):"), QStringLiteral("ej. x+y"), QStringLiteral("x+y")},
+                {QStringLiteral("expr"), QStringLiteral("Integrando f:"), QStringLiteral("ej. x y z"), QStringLiteral("x y z")},
+                {QStringLiteral("diff"), QStringLiteral("Diferenciales:"), QStringLiteral("ej. dz dy dx"), QStringLiteral("dz\\,dy\\,dx")},
+            },
+            4,
         },
         {
             QStringLiteral("integral_cerrada"),
@@ -1403,7 +1437,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         m_grpInk->setVisible(visible);
     });
 
-    mainSplit->addLayout(leftCol, 5);
+    mainSplit->addLayout(leftCol, 6);
 
     // Right panel: Enlarged Live Preview
     auto* grpPreview = new QFrame(editorPane);
@@ -1428,7 +1462,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     vSplitter->addWidget(editorPane);
     vSplitter->setStretchFactor(0, 3);
     vSplitter->setStretchFactor(1, 5);
-    vSplitter->setSizes({200, 340});
+    vSplitter->setSizes({185, 355});
     rootLayout->addWidget(vSplitter, 1);
 
     // ── Bottom Action Bar ──
@@ -1561,21 +1595,36 @@ void MathTemplateDialog::rebuildFieldEditors(const MathFormulaTemplate* tmpl) {
         return;
     }
 
-    auto* grid = new QGridLayout(container);
-    grid->setContentsMargins(4, 4, 4, 4);
-    grid->setSpacing(6);
-
     const int cols = std::max(1, tmpl->gridColumns);
+    const bool compactCols = (cols >= 3);
+
+    auto* grid = new QGridLayout(container);
+    grid->setContentsMargins(compactCols ? 2 : 4, compactCols ? 2 : 4, compactCols ? 2 : 4, compactCols ? 2 : 4);
+    grid->setHorizontalSpacing(compactCols ? 5 : 6);
+    grid->setVerticalSpacing(compactCols ? 4 : 6);
+
+    int row = 0;
+    int col = 0;
     for (int i = 0; i < tmpl->fields.size(); ++i) {
         const auto& f = tmpl->fields[i];
+        const int span = std::clamp(f.colSpan, 1, cols);
+        if (col + span > cols) {
+            ++row;
+            col = 0;
+        }
+
         auto* cellLayout = new QVBoxLayout();
         cellLayout->setSpacing(2);
 
         auto* lbl = new QLabel(f.label, container);
-        lbl->setStyleSheet(QStringLiteral("font-size: 11px; color: #d5deed;"));
+        lbl->setStyleSheet(compactCols
+                               ? QStringLiteral("font-size: 10.5px; color: #d5deed;")
+                               : QStringLiteral("font-size: 11px; color: #d5deed;"));
         auto* edit = new QLineEdit(container);
+        edit->setMinimumWidth(compactCols ? 52 : 80);
+        edit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         edit->setPlaceholderText(f.placeholder.isEmpty() ? QStringLiteral("vacío = [ ]") : f.placeholder);
-        edit->setClearButtonEnabled(true);
+        edit->setClearButtonEnabled(!compactCols);
         edit->installEventFilter(this);
 
         connect(edit, &QLineEdit::textChanged, this, &MathTemplateDialog::onFieldsEdited);
@@ -1584,12 +1633,20 @@ void MathTemplateDialog::rebuildFieldEditors(const MathFormulaTemplate* tmpl) {
         cellLayout->addWidget(lbl);
         cellLayout->addWidget(edit);
 
-        const int r = i / cols;
-        const int c = i % cols;
-        grid->addLayout(cellLayout, r, c);
+        grid->addLayout(cellLayout, row, col, 1, span);
+        col += span;
+        if (col >= cols) {
+            ++row;
+            col = 0;
+        }
     }
-    grid->setRowStretch((tmpl->fields.size() + cols - 1) / cols, 1);
+    for (int c = 0; c < cols; ++c) {
+        grid->setColumnStretch(c, 1);
+    }
+    grid->setRowStretch(row + 1, 1);
     m_fieldsScroll->setWidget(container);
+    const int idealH = container->sizeHint().height();
+    m_fieldsScroll->setMinimumHeight(std::clamp(idealH + 2, 76, 155));
 
     if (!m_fieldEdits.isEmpty()) {
         m_fieldEdits.first()->setFocus();

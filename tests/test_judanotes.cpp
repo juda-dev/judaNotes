@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -2375,7 +2376,9 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
              "derivada_parcial",
              "integral_def",
              "integral_doble",
+             "integral_doble_lim",
              "integral_triple",
+             "integral_triple_lim",
              "integral_cerrada",
              "sumatoria",
              "productoria",
@@ -2473,7 +2476,44 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
     REQUIRE(dlg.resultLatex().contains(QStringLiteral("5^{2} - 4\\cdot 2\\cdot -3")) ||
             dlg.resultLatex().contains(QStringLiteral("5^{2} - 4\\cdot2\\cdot-3")));
 
-    // 5. Empty-slot definite integral + pen slot fill + CanvasWidget size preservation
+    // 5. Empty-slot definite integral + iterated double/triple limits + zero-scrollbar layout check
+    {
+        QPixmap snap(900, 360);
+        snap.fill(Qt::white);
+        dlg.setSheetSnapshot(snap);
+        dlg.resize(1020, 660);
+        dlg.show();
+
+        auto assertZeroScrollAndCleanGrid = [&](const QString& tmplId, int expectedFields) {
+            dlg.setTemplateById(tmplId);
+            QApplication::processEvents();
+            auto* fieldsScroll = dlg.findChild<QScrollArea*>();
+            REQUIRE(fieldsScroll != nullptr);
+            REQUIRE(fieldsScroll->horizontalScrollBar()->maximum() == 0);
+            REQUIRE(fieldsScroll->verticalScrollBar()->maximum() == 0);
+
+            const auto edits = fieldsScroll->widget()->findChildren<QLineEdit*>();
+            REQUIRE(edits.size() == expectedFields);
+            for (int i = 0; i < edits.size(); ++i) {
+                REQUIRE(edits[i]->isVisible());
+                REQUIRE(edits[i]->width() >= 48);
+                for (int j = i + 1; j < edits.size(); ++j) {
+                    REQUIRE(!edits[i]->geometry().intersects(edits[j]->geometry()));
+                }
+            }
+        };
+
+        assertZeroScrollAndCleanGrid(QStringLiteral("integral_doble_lim"), 6);
+        dlg.setFieldValues({QStringLiteral("0"), QStringLiteral("2"), QStringLiteral("0"), QStringLiteral("x"),
+                            QStringLiteral("x y"), QStringLiteral("dy\\,dx")});
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\int_{0}^{2} \\int_{0}^{x}")));
+
+        assertZeroScrollAndCleanGrid(QStringLiteral("integral_triple_lim"), 8);
+        dlg.setFieldValues({QStringLiteral("0"), QStringLiteral("1"), QStringLiteral("0"), QStringLiteral("1-x"),
+                            QStringLiteral("0"), QStringLiteral("x+y"), QStringLiteral("x y z"), QStringLiteral("dz\\,dy\\,dx")});
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\int_{0}^{1} \\int_{0}^{1-x} \\int_{0}^{x+y}")));
+    }
+
     dlg.setTemplateById(QStringLiteral("integral_def"));
     dlg.setFieldValues({});
     const QString blankIntLatex = dlg.resultLatex();

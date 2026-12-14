@@ -553,6 +553,8 @@ void MainWindow::setupMenuAndToolbars() {
         {QStringLiteral("√x   Raíz cuadrada"), QStringLiteral("raiz_cuadrada")},
         {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
         {QStringLiteral("∫ₐᵇ  Integral definida"), QStringLiteral("integral_def")},
+        {QStringLiteral("∬ₐᵇ  Integral doble con límites"), QStringLiteral("integral_doble_lim")},
+        {QStringLiteral("∭ₐᵇ  Integral triple con límites"), QStringLiteral("integral_triple_lim")},
         {QStringLiteral("lím  Límite"), QStringLiteral("limite")},
     };
     for (const auto& qf : quickFormulas) {

@@ -31,12 +31,32 @@ public:
     enum class SelectionMode { Rect = 0, Lasso };
     enum class RulerUnit { Centimeters = 0, Points };
 
+    struct VisualGuide {
+        uint64_t id = 0;
+        int pageIdx = 0;
+        Qt::Orientation orientation = Qt::Horizontal;
+        double pagePos = 0.0;
+    };
+    struct NotebookViewState {
+        int currentPage = 0;
+        ZoomMode zoomMode = ZoomMode::FitWidth;
+        double zoom = 1.05;
+        int scrollX = 0;
+        int scrollY = 0;
+        bool hasScrollPos = false;
+        bool guidesVisible = true;
+        QVector<VisualGuide> guides;
+    };
+
     explicit CanvasWidget(QWidget* parent = nullptr);
     ~CanvasWidget() override;
 
     void setNotebook(Notebook* nb);
+    void setNotebookSession(Notebook* nb, QUndoStack* externalUndoStack, const NotebookViewState& viewState);
+    NotebookViewState captureViewState() const;
+    void flushPendingEdits();
     Notebook* notebook() const { return m_notebook; }
-    QUndoStack* undoStack() { return &m_undoStack; }
+    QUndoStack* undoStack() { return m_activeUndoStack ? m_activeUndoStack : &m_undoStack; }
     void setRecognizer(HandwritingRecognizer* recognizer) { m_recognizer = recognizer; }
     void setMathRecognizer(MathRecognizer* recognizer) { m_mathRecognizer = recognizer; }
 
@@ -157,12 +177,6 @@ private:
     struct PageLayout {
         QRectF rect;
     };
-    struct VisualGuide {
-        uint64_t id = 0;
-        int pageIdx = 0;
-        Qt::Orientation orientation = Qt::Horizontal;
-        double pagePos = 0.0;
-    };
 
     void updateLayout();
     QRectF pageRectWidget(int idx) const;
@@ -241,6 +255,7 @@ private:
     HandwritingRecognizer* m_recognizer = nullptr;
     MathRecognizer* m_mathRecognizer = nullptr;
     QUndoStack m_undoStack;
+    QUndoStack* m_activeUndoStack = nullptr;
 
     ToolKind m_tool = ToolKind::WritingPen;
     ToolKind m_activeEffectiveTool = ToolKind::WritingPen;

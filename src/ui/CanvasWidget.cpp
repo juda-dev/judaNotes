@@ -481,25 +481,98 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
 
 CanvasWidget::~CanvasWidget() = default;
 
-void CanvasWidget::setNotebook(Notebook* nb) {
+void CanvasWidget::flushPendingEdits() {
     commitInlineTextEdit();
-    m_notebook = nb;
+    if (m_writingConvertTimer.isActive()) {
+        m_writingConvertTimer.stop();
+        commitPendingWriting();
+    }
+}
+
+CanvasWidget::NotebookViewState CanvasWidget::captureViewState() const {
+    NotebookViewState st;
+    st.currentPage = m_currentPage;
+    st.zoomMode = m_zoomMode;
+    st.zoom = m_zoom;
+    st.guidesVisible = m_guidesVisible;
+    st.guides = m_guides;
+    if (QScrollArea* sa = findParentScrollArea()) {
+        st.scrollX = sa->horizontalScrollBar()->value();
+        st.scrollY = sa->verticalScrollBar()->value();
+        st.hasScrollPos = true;
+    }
+    return st;
+}
+
+void CanvasWidget::setNotebook(Notebook* nb) {
     m_undoStack.clear();
-    m_guides.clear();
-    clearSelection(false);
-    m_pendingWritingIds.clear();
-    m_pendingMathIds.clear();
+    NotebookViewState st;
+    st.zoomMode = m_zoomMode;
+    st.zoom = m_zoom;
+    setNotebookSession(nb, &m_undoStack, st);
+}
+
+void CanvasWidget::setNotebookSession(Notebook* nb,
+                                      QUndoStack* externalUndoStack,
+                                      const NotebookViewState& viewState) {
+    flushPendingEdits();
     m_writingConvertTimer.stop();
     m_mathConvertTimer.stop();
+    m_pendingWritingIds.clear();
+    m_pendingMathIds.clear();
     ++m_mathGeneration;
+
+    m_notebook = nb;
+    m_activeUndoStack = externalUndoStack ? externalUndoStack : &m_undoStack;
+    m_guides = viewState.guides;
+    m_guidesVisible = viewState.guidesVisible;
+    m_selectionPage = -1;
+    clearSelection(false);
     m_pageCache.clear();
     m_preFitAnchor = ViewportAnchor{};
     m_pendingScrollAnchor = ViewportAnchor{};
-    m_currentPage = 0;
+
+    const int maxPage = (nb && !nb->pages.isEmpty()) ? static_cast<int>(nb->pages.size()) - 1 : 0;
+    m_currentPage = std::clamp(viewState.currentPage, 0, maxPage);
+    m_zoomMode = viewState.zoomMode;
+    m_zoom = std::clamp(viewState.zoom, 0.35, 4.00);
+
+    if (m_zoomMode != ZoomMode::Manual && nb && !nb->pages.isEmpty() &&
+        m_lastViewportSize.width() >= 120 && m_lastViewportSize.height() >= 120) {
+        const Page& pg = nb->pages[m_currentPage];
+        const double pad = (m_zoomMode == ZoomMode::FitPage) ? 10.0 : 14.0;
+        const double leftPad = m_showRulers ? std::max(pad, kRulerSizePx + 6.0) : pad;
+        const double topPad = m_showRulers ? std::max(pad, kRulerSizePx + 6.0) : pad;
+        const double availW = std::max(80.0, static_cast<double>(m_lastViewportSize.width()) - (leftPad + pad) - 2.0);
+        const double availH = std::max(80.0, static_cast<double>(m_lastViewportSize.height()) - (topPad + pad) - 2.0);
+        double fitZoom = availW / std::max(1.0, pg.width);
+        if (m_zoomMode == ZoomMode::FitPage) {
+            fitZoom = std::min(fitZoom, availH / std::max(1.0, pg.height));
+        }
+        m_zoom = std::clamp(fitZoom, 0.35, 4.00);
+    }
+
+    m_suppressScrollSync = true;
     updateLayout();
+    emit zoomModeChanged(m_zoomMode);
+    emit zoomChanged(m_zoom);
+
+    if (QScrollArea* sa = findParentScrollArea()) {
+        if (viewState.hasScrollPos) {
+            sa->horizontalScrollBar()->setValue(viewState.scrollX);
+            sa->verticalScrollBar()->setValue(viewState.scrollY);
+        } else if (m_currentPage > 0) {
+            jumpToPage(m_currentPage);
+        } else {
+            sa->horizontalScrollBar()->setValue(0);
+            sa->verticalScrollBar()->setValue(0);
+        }
+    }
+    m_suppressScrollSync = false;
+
     emit selectionChanged(false);
-    emit guidesCountChanged(0);
-    emit currentPageChanged(0);
+    emit guidesCountChanged(static_cast<int>(m_guides.size()));
+    emit currentPageChanged(m_currentPage);
     emit pageCountChanged();
     update();
 }
@@ -3112,7 +3185,7 @@ void CanvasWidget::pushPageSnapshot(int pageIdx, const QString& label, const Pag
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
-    m_undoStack.push(new PageSnapshotCommand(this, pageIdx, beforeState, m_notebook->pages[pageIdx], label));
+    undoStack()->push(new PageSnapshotCommand(this, pageIdx, beforeState, m_notebook->pages[pageIdx], label));
     invalidatePageCache(pageIdx);
     update(pageRectWidget(pageIdx).toAlignedRect());
     emit documentModified();

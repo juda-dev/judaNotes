@@ -3,12 +3,15 @@
 #include "ml/HandwritingRecognizer.h"
 #include "ml/MathRecognizer.h"
 #include "model/NoteTypes.h"
+#include "ui/CanvasWidget.h"
 
 #include <QMainWindow>
 #include <QPair>
+#include <QPixmap>
 #include <QPointer>
 #include <QTimer>
 #include <QVector>
+#include <memory>
 
 class QAction;
 class QActionGroup;
@@ -24,19 +27,26 @@ class QListWidget;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
+class QTabBar;
 class QTabWidget;
 class QToolButton;
 class QTreeView;
+class QUndoGroup;
+class QUndoStack;
 
 namespace judanotes {
-
-class CanvasWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(const QString& initialFile = QString(), QWidget* parent = nullptr);
     ~MainWindow() override;
+
+    bool openNotebookFile(const QString& path);
+    void switchToTab(int index);
+    bool closeTab(int index);
+    int tabCount() const { return static_cast<int>(m_tabs.size()); }
+    int activeTabIndex() const { return m_activeTab; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -48,6 +58,7 @@ private slots:
     void onOpenNotebookDialog();
     void onSaveNotebook();
     void onSaveNotebookAs();
+    void onSaveAllNotebooks();
     void onInsertImageFromFile();
     void onInsertPdfPages();
     void onExportPdf();
@@ -62,13 +73,40 @@ private slots:
     void onScrollBarMoved();
 
 private:
+    struct OpenNotebookTab {
+        QString filePath;
+        std::shared_ptr<Notebook> notebook;
+        std::shared_ptr<QUndoStack> undoStack;
+        CanvasWidget::NotebookViewState viewState;
+        QVector<QPixmap> cachedThumbnails;
+        bool thumbsValid = false;
+        bool dirty = false;
+    };
+
     void initRecognizer();
     void setupUi();
     void setupMenuAndToolbars();
     void setupSidebar();
     void loadOrCreateInitialNotebook(const QString& initialFile);
-    bool openNotebookFile(const QString& path);
+    int addOrFocusTab(const QString& path, std::shared_ptr<Notebook> notebook, bool activate = true);
+    void closeOtherTabs(int keepIndex);
+    bool saveTab(int index, bool showFeedback = true);
     bool maybeSaveCurrent();
+    void saveSessionTabs();
+    void captureActiveTabViewState();
+    int findTabByPath(const QString& path) const;
+    QString formatTabTitle(int index) const;
+    QString formatTabTooltip(int index) const;
+    void updateTabPresentation(int index);
+    void updateAllTabPresentations();
+    void updateTabClosableState();
+    void showFooterMessage(const QString& msg, int timeoutMs = 3500);
+
+    OpenNotebookTab* activeTab();
+    const OpenNotebookTab* activeTab() const;
+    Notebook* currentNotebookPtr();
+    const Notebook* currentNotebookPtr() const;
+
     void refreshThumbnails();
     void syncPageInspector();
     void updateWindowTitle();
@@ -83,17 +121,24 @@ private:
     void openMathTemplateDialog(const QString& templateId);
 
     QString m_workspaceDir;
-    QString m_currentFilePath;
-    Notebook m_notebook;
+    QVector<OpenNotebookTab> m_tabs;
+    int m_activeTab = -1;
+    bool m_sessionPersistenceEnabled = true;
     HandwritingRecognizer m_recognizer;
     MathRecognizer m_mathRecognizer;
-    bool m_dirty = false;
     bool m_updatingUi = false;
+    bool m_switchingTabs = false;
 
+    QUndoGroup* m_undoGroup = nullptr;
     CanvasWidget* m_canvas = nullptr;
     QScrollArea* m_scrollArea = nullptr;
     QDockWidget* m_dock = nullptr;
     QAction* m_actToggleSidebar = nullptr;
+
+    QTabBar* m_tabBar = nullptr;
+    QToolButton* m_btnNewTab = nullptr;
+    QLabel* m_lblStatusPill = nullptr;
+    QTimer m_statusClearTimer;
 
     QTabWidget* m_sidebarTabs = nullptr;
     QFileSystemModel* m_fsModel = nullptr;

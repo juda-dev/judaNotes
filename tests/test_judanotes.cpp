@@ -3402,10 +3402,153 @@ static void testScaledFormulaParenthesesWrapping() {
     std::cout << "[PASS] testScaledFormulaParenthesesWrapping\n";
 }
 
+static void testMultiNotebookTabsPerformanceAndIsolation() {
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString wsDir = tmpDir.filePath(QStringLiteral("ws"));
+    QDir().mkpath(wsDir + QStringLiteral("/Fisica"));
+    QDir().mkpath(wsDir + QStringLiteral("/Calculo"));
+    QDir().mkpath(wsDir + QStringLiteral("/Algebra"));
+
+    const QString pathFis = wsDir + QStringLiteral("/Fisica/Apuntes.jdnote");
+    const QString pathCal = wsDir + QStringLiteral("/Calculo/Apuntes.jdnote");
+    const QString pathAlg = wsDir + QStringLiteral("/Algebra/Vectores.jdnote");
+
+    Notebook nbFis;
+    nbFis.title = QStringLiteral("Apuntes");
+    nbFis.pages = {Page{}, Page{}, Page{}};
+    REQUIRE(NotebookIO::saveNotebook(pathFis, nbFis));
+
+    Notebook nbCal;
+    nbCal.title = QStringLiteral("Apuntes");  // Intentional duplicate title across different subjects
+    nbCal.pages = {Page{}, Page{}};
+    REQUIRE(NotebookIO::saveNotebook(pathCal, nbCal));
+
+    Notebook nbAlg;
+    nbAlg.title = QStringLiteral("Vectores");
+    nbAlg.pages = {Page{}};
+    REQUIRE(NotebookIO::saveNotebook(pathAlg, nbAlg));
+
+    {
+        MainWindow win(pathFis);
+        win.resize(1280, 740);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* tabBar = win.findChild<QTabBar*>(QStringLiteral("notebookTabBar"));
+        auto* btnNewTab = win.findChild<QToolButton*>(QStringLiteral("btnNewTab"));
+        auto* scrollArea = win.findChild<QScrollArea*>();
+        REQUIRE(canvas && tabBar && btnNewTab && scrollArea);
+        REQUIRE(win.tabCount() == 1);
+        REQUIRE(!tabBar->tabsClosable());
+        REQUIRE(tabBar->tabText(0) == QStringLiteral("Apuntes"));
+
+        // Open Calculo (same title -> disambiguated) and Algebra in bottom tabs
+        REQUIRE(win.openNotebookFile(pathCal));
+        REQUIRE(win.openNotebookFile(pathAlg));
+        REQUIRE(win.tabCount() == 3);
+        REQUIRE(tabBar->count() == 3);
+        REQUIRE(tabBar->tabsClosable());
+        REQUIRE(win.activeTabIndex() == 2);
+        REQUIRE(tabBar->tabText(0).contains(QStringLiteral("Fisica")));
+        REQUIRE(tabBar->tabText(1).contains(QStringLiteral("Calculo")));
+        REQUIRE(tabBar->tabText(2) == QStringLiteral("Vectores"));
+
+        // Re-opening pathCal focuses existing tab instead of opening duplicate
+        REQUIRE(win.openNotebookFile(pathCal));
+        REQUIRE(win.tabCount() == 3);
+        REQUIRE(win.activeTabIndex() == 1);
+
+        // Configure Tab 0 (Fisica): Page 2 + FitPage + edit formula
+        win.switchToTab(0);
+        canvas->setZoomMode(CanvasWidget::ZoomMode::FitPage, scrollArea->viewport()->size());
+        canvas->jumpToPage(1);
+        QApplication::processEvents();
+        canvas->insertMathLatex(QStringLiteral("\\frac{F}{m}"), 18.0);
+        REQUIRE(canvas->notebook()->pages[1].maths.size() == 1);
+        REQUIRE(tabBar->tabText(0).endsWith(QStringLiteral("*")));
+
+        // Configure Tab 1 (Calculo): Page 1 + Manual 160% + edit different formula
+        win.switchToTab(1);
+        canvas->setZoom(1.60);
+        canvas->jumpToPage(0);
+        QApplication::processEvents();
+        canvas->insertMathLatex(QStringLiteral("\\int_{0}^{1} x^{2} dx"), 15.0);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+        REQUIRE(tabBar->tabText(1).endsWith(QStringLiteral("*")));
+        REQUIRE(!tabBar->tabText(2).endsWith(QStringLiteral("*")));
+
+        // Switch back to Tab 0 -> Page 2 + FitPage preserved, and per-tab undo ONLY reverts Tab 0!
+        win.switchToTab(0);
+        REQUIRE(canvas->zoomMode() == CanvasWidget::ZoomMode::FitPage);
+        REQUIRE(canvas->currentPageIndex() == 1);
+        REQUIRE(canvas->notebook()->pages[1].maths.size() == 1);
+        canvas->undoStack()->undo();
+        REQUIRE(canvas->notebook()->pages[1].maths.isEmpty());
+
+        // Tab 1's edit + manual 160% zoom must remain completely untouched
+        win.switchToTab(1);
+        REQUIRE(canvas->zoomMode() == CanvasWidget::ZoomMode::Manual);
+        REQUIRE(std::abs(canvas->zoom() - 1.60) < 0.02);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+
+        // Reorder tabs via drag (move index 1 -> 2)
+        tabBar->moveTab(1, 2);
+        QApplication::processEvents();
+        REQUIRE(win.activeTabIndex() == 2);
+        REQUIRE(tabBar->tabText(2).contains(QStringLiteral("Calculo")));
+
+        // Performance benchmark: 30 rapid tab switches stay smooth & fast
+        QElapsedTimer swTimer;
+        swTimer.start();
+        for (int k = 0; k < 30; ++k) {
+            win.switchToTab(k % win.tabCount());
+        }
+        const qint64 elapsedMs = swTimer.elapsed();
+        REQUIRE(elapsedMs < 1500);
+
+        // Closing dirty Calculo tab saves edits cleanly to disk
+        const int calIdx = 2;
+        emit tabBar->tabCloseRequested(calIdx);
+        QApplication::processEvents();
+        REQUIRE(win.tabCount() == 2);
+
+        Notebook verifyCal;
+        REQUIRE(NotebookIO::loadNotebook(pathCal, verifyCal));
+        REQUIRE(verifyCal.pages[0].maths.size() == 1);
+
+        // Cannot close the very last tab
+        REQUIRE(win.closeTab(0));
+        REQUIRE(win.tabCount() == 1);
+        REQUIRE(!tabBar->tabsClosable());
+        REQUIRE(!win.closeTab(0));
+        REQUIRE(win.tabCount() == 1);
+
+        std::cout << "[PASS] testMultiNotebookTabsPerformanceAndIsolation (30 switches=" << elapsedMs << "ms)\n";
+    }
+
+    // Session persistence: restore openTabs & activeTabIndex cleanly on startup with no initialFile
+    {
+        QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+        settings.setValue(QStringLiteral("openTabs"), QStringList{pathFis, pathCal, pathAlg});
+        settings.setValue(QStringLiteral("activeTabIndex"), 1);
+
+        MainWindow restoredWin;
+        restoredWin.show();
+        QApplication::processEvents();
+        REQUIRE(restoredWin.tabCount() == 3);
+        REQUIRE(restoredWin.activeTabIndex() == 1);
+        REQUIRE(restoredWin.windowTitle().contains(QStringLiteral("Apuntes")));
+    }
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     const QVariant origLastFile = origSettings.value(QStringLiteral("lastFile"));
+    const QVariant origOpenTabs = origSettings.value(QStringLiteral("openTabs"));
+    const QVariant origActiveTab = origSettings.value(QStringLiteral("activeTabIndex"));
 
     testCornerPreservationAndSmoothing();
     testBaselineLevelingAndGridAlign();
@@ -3432,12 +3575,23 @@ int main(int argc, char* argv[]) {
     testMainWindowToolbarNoOverflowAndAnchoredColorMenu();
     testStartupFitWidthAndHuionExpressActions();
     testScaledFormulaParenthesesWrapping();
+    testMultiNotebookTabsPerformanceAndIsolation();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);
     } else {
         restoreSettings.remove(QStringLiteral("lastFile"));
+    }
+    if (origOpenTabs.isValid()) {
+        restoreSettings.setValue(QStringLiteral("openTabs"), origOpenTabs);
+    } else {
+        restoreSettings.remove(QStringLiteral("openTabs"));
+    }
+    if (origActiveTab.isValid()) {
+        restoreSettings.setValue(QStringLiteral("activeTabIndex"), origActiveTab);
+    } else {
+        restoreSettings.remove(QStringLiteral("activeTabIndex"));
     }
     return 0;
 }

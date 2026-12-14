@@ -31,22 +31,66 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QUndoGroup>
+#include <QUndoStack>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QWidgetAction>
+#include <functional>
 
 namespace judanotes {
+
+namespace {
+
+class NotebookTabBar final : public QTabBar {
+public:
+    explicit NotebookTabBar(QWidget* parent = nullptr, std::function<void(int)> onMiddleClose = {})
+        : QTabBar(parent), m_onMiddleClose(std::move(onMiddleClose)) {}
+
+protected:
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (event && event->button() == Qt::MiddleButton && m_onMiddleClose) {
+            const int idx = tabAt(event->pos());
+            if (idx >= 0) {
+                m_onMiddleClose(idx);
+                event->accept();
+                return;
+            }
+        }
+        QTabBar::mouseReleaseEvent(event);
+    }
+
+private:
+    std::function<void(int)> m_onMiddleClose;
+};
+
+QString normalizeTabPath(const QString& path) {
+    if (path.isEmpty()) {
+        return {};
+    }
+    const QFileInfo fi(path);
+    const QString canon = fi.canonicalFilePath();
+    return canon.isEmpty() ? QDir::cleanPath(fi.absoluteFilePath()) : canon;
+}
+
+}  // namespace
 
 MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("JuDa Notes"));
     resize(1320, 760);
+
+    m_sessionPersistenceEnabled = initialFile.isEmpty();
+    m_undoGroup = new QUndoGroup(this);
 
     QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     const QString defaultDocs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -69,8 +113,10 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindo
 
     m_autosaveTimer.setInterval(30000);
     connect(&m_autosaveTimer, &QTimer::timeout, this, [this]() {
-        if (m_dirty && !m_currentFilePath.isEmpty()) {
-            onSaveNotebook();
+        for (int i = 0; i < m_tabs.size(); ++i) {
+            if (m_tabs[i].dirty && !m_tabs[i].filePath.isEmpty()) {
+                saveTab(i, false);
+            }
         }
     });
     m_autosaveTimer.start();
@@ -80,7 +126,12 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindo
     connect(&m_thumbRefreshTimer, &QTimer::timeout, this, &MainWindow::refreshThumbnails);
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow() {
+    if (m_canvas) {
+        m_canvas->setNotebook(nullptr);
+    }
+    m_tabs.clear();
+}
 
 void MainWindow::initRecognizer() {
     const QStringList modelDirs = {
@@ -126,16 +177,26 @@ void MainWindow::setupUi() {
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
 
     connect(m_canvas, &CanvasWidget::documentModified, this, [this]() {
-        m_dirty = true;
-        updateWindowTitle();
+        if (auto* tab = activeTab()) {
+            tab->dirty = true;
+            tab->thumbsValid = false;
+            updateTabPresentation(m_activeTab);
+        } else {
+            updateWindowTitle();
+        }
         m_thumbRefreshTimer.start();
     });
     connect(m_canvas, &CanvasWidget::currentPageChanged, this, [this](int) { syncPageInspector(); });
     connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
+        if (auto* tab = activeTab()) {
+            tab->thumbsValid = false;
+        }
         syncPageInspector();
         refreshThumbnails();
         if (m_scrollArea && m_canvas) {
-            const bool fitSingle = (m_canvas->zoomMode() == CanvasWidget::ZoomMode::FitPage && m_notebook.pages.size() <= 1);
+            const Notebook* nb = currentNotebookPtr();
+            const int pgCount = nb ? static_cast<int>(nb->pages.size()) : 1;
+            const bool fitSingle = (m_canvas->zoomMode() == CanvasWidget::ZoomMode::FitPage && pgCount <= 1);
             m_scrollArea->setHorizontalScrollBarPolicy(
                 m_canvas->zoomMode() == CanvasWidget::ZoomMode::Manual ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
             m_scrollArea->setVerticalScrollBarPolicy(fitSingle ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
@@ -157,7 +218,9 @@ void MainWindow::setupUi() {
             m_btnFitWidth->setChecked(mode == CanvasWidget::ZoomMode::FitWidth);
         }
         if (m_scrollArea) {
-            const bool fitSingle = (mode == CanvasWidget::ZoomMode::FitPage && m_notebook.pages.size() <= 1);
+            const Notebook* nb = currentNotebookPtr();
+            const int pgCount = nb ? static_cast<int>(nb->pages.size()) : 1;
+            const bool fitSingle = (mode == CanvasWidget::ZoomMode::FitPage && pgCount <= 1);
             m_scrollArea->setHorizontalScrollBarPolicy(
                 mode == CanvasWidget::ZoomMode::Manual ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
             m_scrollArea->setVerticalScrollBarPolicy(fitSingle ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
@@ -166,8 +229,121 @@ void MainWindow::setupUi() {
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
     connect(m_canvas, &CanvasWidget::statusMessage, this, [this](const QString& msg) {
-        statusBar()->showMessage(msg, 4500);
+        showFooterMessage(msg, 4500);
     });
+
+    // Bottom bar: Left open-notebook tabs + '+' new tab, concise status pill, and right Zoom & Fit Cluster.
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->setStyleSheet(QStringLiteral(
+        "QStatusBar { background: #141820; border-top: 1px solid #262d3a; padding: 0px 4px; min-height: 30px; }"
+        "QStatusBar::item { border: none; }"));
+
+    auto* bottomTabHost = new QWidget(this);
+    bottomTabHost->setObjectName(QStringLiteral("bottomTabBarHost"));
+    auto* tabLay = new QHBoxLayout(bottomTabHost);
+    tabLay->setContentsMargins(2, 2, 4, 2);
+    tabLay->setSpacing(4);
+
+    m_tabBar = new NotebookTabBar(bottomTabHost, [this](int idx) { closeTab(idx); });
+    m_tabBar->setObjectName(QStringLiteral("notebookTabBar"));
+    m_tabBar->setDocumentMode(true);
+    m_tabBar->setExpanding(false);
+    m_tabBar->setDrawBase(false);
+    m_tabBar->setMovable(true);
+    m_tabBar->setUsesScrollButtons(true);
+    m_tabBar->setElideMode(Qt::ElideRight);
+    m_tabBar->setTabsClosable(false);
+    m_tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_tabBar->setStyleSheet(QStringLiteral(
+        "QTabBar { background: transparent; border: none; }"
+        "QTabBar::tab {"
+        "  background: #1d222d; color: #94a3b8; border: 1px solid #2b3242;"
+        "  border-radius: 5px; padding: 3px 9px; margin-right: 3px;"
+        "  min-width: 84px; max-width: 195px; font-size: 12px;"
+        "}"
+        "QTabBar::tab:hover:!selected { background: #262e3d; color: #e2e8f0; border-color: #3f4b61; }"
+        "QTabBar::tab:selected {"
+        "  background: #253652; color: #f8fafc; font-weight: 600;"
+        "  border: 1px solid #3b82f6; border-bottom: 2px solid #60a5fa;"
+        "}"
+        "QTabBar::close-button { subcontrol-position: right; width: 13px; height: 13px; margin-left: 3px; }"
+        "QTabBar::close-button:hover { background: rgba(239, 68, 68, 0.35); border-radius: 3px; }"));
+
+    connect(m_tabBar, &QTabBar::currentChanged, this, [this](int idx) {
+        if (!m_switchingTabs && idx >= 0 && idx < m_tabs.size()) {
+            switchToTab(idx);
+        }
+    });
+    connect(m_tabBar, &QTabBar::tabCloseRequested, this, [this](int idx) {
+        closeTab(idx);
+    });
+    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
+        if (m_switchingTabs || from < 0 || to < 0 || from >= m_tabs.size() || to >= m_tabs.size() || from == to) {
+            return;
+        }
+        m_tabs.move(from, to);
+        if (m_activeTab == from) {
+            m_activeTab = to;
+        } else if (from < m_activeTab && to >= m_activeTab) {
+            --m_activeTab;
+        } else if (from > m_activeTab && to <= m_activeTab) {
+            ++m_activeTab;
+        }
+        updateAllTabPresentations();
+        saveSessionTabs();
+    });
+    connect(m_tabBar, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const int idx = m_tabBar->tabAt(pos);
+        if (idx < 0 || idx >= m_tabs.size()) {
+            return;
+        }
+        QMenu menu(m_tabBar);
+        menu.addAction(QStringLiteral("Guardar este cuaderno"), this, [this, idx]() {
+            saveTab(idx, true);
+        });
+        menu.addSeparator();
+        auto* actClose = menu.addAction(QStringLiteral("Cerrar pestaña"), this, [this, idx]() {
+            closeTab(idx);
+        });
+        actClose->setEnabled(m_tabs.size() > 1);
+        auto* actCloseOthers = menu.addAction(QStringLiteral("Cerrar otras pestañas"), this, [this, idx]() {
+            closeOtherTabs(idx);
+        });
+        actCloseOthers->setEnabled(m_tabs.size() > 1);
+        menu.exec(m_tabBar->mapToGlobal(pos));
+    });
+
+    m_btnNewTab = new QToolButton(bottomTabHost);
+    m_btnNewTab->setObjectName(QStringLiteral("btnNewTab"));
+    m_btnNewTab->setText(QStringLiteral("+"));
+    m_btnNewTab->setFixedSize(24, 24);
+    m_btnNewTab->setToolTip(QStringLiteral("Nuevo cuaderno en nueva pestaña (Ctrl+N)"));
+    m_btnNewTab->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #1e2430; color: #cbd5e1; border: 1px solid #2e3647; "
+        "border-radius: 5px; font-weight: bold; font-size: 14px; padding: 0px; }"
+        "QToolButton:hover { background: #293548; color: #ffffff; border-color: #4c8dff; }"));
+    connect(m_btnNewTab, &QToolButton::clicked, this, &MainWindow::onNewNotebook);
+
+    tabLay->addWidget(m_tabBar, 0);
+    tabLay->addWidget(m_btnNewTab, 0);
+    tabLay->addStretch(1);
+    statusBar()->addPermanentWidget(bottomTabHost, 1);
+
+    m_lblStatusPill = new QLabel(this);
+    m_lblStatusPill->setObjectName(QStringLiteral("lblStatusPill"));
+    m_lblStatusPill->setMaximumWidth(260);
+    m_lblStatusPill->setStyleSheet(QStringLiteral(
+        "QLabel { color: #94a3b8; font-size: 11px; padding: 2px 8px; "
+        "background: rgba(30, 41, 59, 0.55); border-radius: 4px; }"));
+    m_lblStatusPill->setVisible(false);
+    m_statusClearTimer.setSingleShot(true);
+    connect(&m_statusClearTimer, &QTimer::timeout, this, [this]() {
+        if (m_lblStatusPill) {
+            m_lblStatusPill->clear();
+            m_lblStatusPill->setVisible(false);
+        }
+    });
+    statusBar()->addPermanentWidget(m_lblStatusPill, 0);
 
     // Bottom-right Zoom & Fit Cluster (ergonomic placement, keeps top bar compact).
     auto* zoomWidget = new QWidget(this);
@@ -236,23 +412,45 @@ void MainWindow::setupUi() {
     zoomLay->addWidget(btnZoomOut);
     zoomLay->addWidget(m_cmbZoom);
     zoomLay->addWidget(btnZoomIn);
-    statusBar()->addPermanentWidget(zoomWidget);
+    statusBar()->addPermanentWidget(zoomWidget, 0);
 
     const QString htrState = m_recognizer.isReady()
         ? (m_mathRecognizer.isReady()
-               ? QStringLiteral("Listo · Escritura (1) · Libre (2) · Mates (9: integrales, límites, fracciones) · Encajar hoja adapta sin scroll.")
-               : QStringLiteral("Listo · Escritura (1) pasa a fuente · Libre (2) dibuja · Encajar hoja adapta sin scroll."))
-        : QStringLiteral("Aviso: modelo HTR no encontrado; Pluma Libre y dibujo activos.");
-    statusBar()->showMessage(htrState);
+               ? QStringLiteral("Listo · Escritura (1) · Libre (2) · Mates (9)")
+               : QStringLiteral("Listo · Escritura (1) · Libre (2)"))
+        : QStringLiteral("Modelo HTR no encontrado · Pluma Libre activa");
+    showFooterMessage(htrState, 4500);
 }
 
 void MainWindow::setupMenuAndToolbars() {
     auto* fileMenu = menuBar()->addMenu(QStringLiteral("&Archivo"));
-    auto* actNewNb = fileMenu->addAction(QStringLiteral("Nuevo cuaderno..."), QKeySequence::New, this, &MainWindow::onNewNotebook);
-    auto* actOpenNb = fileMenu->addAction(QStringLiteral("Abrir cuaderno (.jdnote)..."), QKeySequence::Open, this, &MainWindow::onOpenNotebookDialog);
+    auto* actNewNb = fileMenu->addAction(QStringLiteral("Nuevo cuaderno (nueva pestaña)..."), QKeySequence::New, this, &MainWindow::onNewNotebook);
+    auto* actOpenNb = fileMenu->addAction(QStringLiteral("Abrir cuaderno en pestaña (.jdnote)..."), QKeySequence::Open, this, &MainWindow::onOpenNotebookDialog);
     fileMenu->addAction(QStringLiteral("Nueva materia (carpeta)..."), this, &MainWindow::onNewSubject);
     auto* actSave = fileMenu->addAction(QStringLiteral("Guardar"), QKeySequence::Save, this, &MainWindow::onSaveNotebook);
+    auto* actSaveAll = fileMenu->addAction(QStringLiteral("Guardar todos los cuadernos"), QKeySequence(QStringLiteral("Ctrl+Shift+S")), this, &MainWindow::onSaveAllNotebooks);
+    actSaveAll->setObjectName(QStringLiteral("actSaveAllTabs"));
     auto* actSaveAs = fileMenu->addAction(QStringLiteral("Guardar como (.jdnote)..."), QKeySequence::SaveAs, this, &MainWindow::onSaveNotebookAs);
+    fileMenu->addSeparator();
+    auto* actCloseTab = fileMenu->addAction(QStringLiteral("Cerrar pestaña actual"), QKeySequence(QStringLiteral("Ctrl+W")), this, [this]() {
+        if (m_activeTab >= 0) {
+            closeTab(m_activeTab);
+        }
+    });
+    actCloseTab->setObjectName(QStringLiteral("actCloseTab"));
+    auto* actNextTab = fileMenu->addAction(QStringLiteral("Siguiente pestaña"), QKeySequence(QStringLiteral("Ctrl+Tab")), this, [this]() {
+        if (m_tabs.size() > 1) {
+            switchToTab((m_activeTab + 1) % static_cast<int>(m_tabs.size()));
+        }
+    });
+    actNextTab->setObjectName(QStringLiteral("actNextTab"));
+    auto* actPrevTab = fileMenu->addAction(QStringLiteral("Pestaña anterior"), QKeySequence(QStringLiteral("Ctrl+Shift+Tab")), this, [this]() {
+        if (m_tabs.size() > 1) {
+            const int n = static_cast<int>(m_tabs.size());
+            switchToTab((m_activeTab - 1 + n) % n);
+        }
+    });
+    actPrevTab->setObjectName(QStringLiteral("actPrevTab"));
     fileMenu->addSeparator();
     auto* actInsertImg = fileMenu->addAction(QStringLiteral("Insertar imagen..."), this, &MainWindow::onInsertImageFromFile);
     auto* actImportPdf = fileMenu->addAction(QStringLiteral("Insertar páginas de PDF..."), this, &MainWindow::onInsertPdfPages);
@@ -261,9 +459,9 @@ void MainWindow::setupMenuAndToolbars() {
     fileMenu->addAction(QStringLiteral("Salir"), QKeySequence::Quit, this, &QWidget::close);
 
     auto* editMenu = menuBar()->addMenu(QStringLiteral("&Edición"));
-    auto* actUndo = m_canvas->undoStack()->createUndoAction(this, QStringLiteral("Deshacer"));
+    auto* actUndo = m_undoGroup->createUndoAction(this, QStringLiteral("Deshacer"));
     actUndo->setShortcut(QKeySequence::Undo);
-    auto* actRedo = m_canvas->undoStack()->createRedoAction(this, QStringLiteral("Rehacer"));
+    auto* actRedo = m_undoGroup->createRedoAction(this, QStringLiteral("Rehacer"));
     actRedo->setShortcut(QKeySequence::Redo);
     editMenu->addAction(actUndo);
     editMenu->addAction(actRedo);
@@ -425,7 +623,10 @@ void MainWindow::setupMenuAndToolbars() {
     mFilePop->addAction(actNewNb);
     mFilePop->addAction(actOpenNb);
     mFilePop->addAction(actSave);
+    mFilePop->addAction(actSaveAll);
     mFilePop->addAction(actSaveAs);
+    mFilePop->addSeparator();
+    mFilePop->addAction(actCloseTab);
     mFilePop->addSeparator();
     mFilePop->addAction(actExportPdf);
     btnFileMenu->setMenu(mFilePop);
@@ -445,10 +646,14 @@ void MainWindow::setupMenuAndToolbars() {
     Q_UNUSED(actImportPdf);
 
     tbMain->addSeparator();
-    auto* actTbUndo = tbMain->addAction(QStringLiteral("↶"), m_canvas->undoStack(), &QUndoStack::undo);
+    auto* actTbUndo = tbMain->addAction(QStringLiteral("↶"), m_undoGroup, &QUndoGroup::undo);
     actTbUndo->setToolTip(QStringLiteral("Deshacer (Ctrl+Z)"));
-    auto* actTbRedo = tbMain->addAction(QStringLiteral("↷"), m_canvas->undoStack(), &QUndoStack::redo);
+    actTbUndo->setEnabled(false);
+    connect(m_undoGroup, &QUndoGroup::canUndoChanged, actTbUndo, &QAction::setEnabled);
+    auto* actTbRedo = tbMain->addAction(QStringLiteral("↷"), m_undoGroup, &QUndoGroup::redo);
     actTbRedo->setToolTip(QStringLiteral("Rehacer (Ctrl+Y)"));
+    actTbRedo->setEnabled(false);
+    connect(m_undoGroup, &QUndoGroup::canRedoChanged, actTbRedo, &QAction::setEnabled);
 
     tbMain->addSeparator();
     tbMain->addWidget(new QLabel(QStringLiteral("Letra: "), this));
@@ -685,7 +890,7 @@ void MainWindow::setupMenuAndToolbars() {
         connect(aSize, &QAction::triggered, this, [this, r = es.second, actEraser]() {
             m_canvas->setEraserRadius(r);
             actEraser->trigger();
-            statusBar()->showMessage(QStringLiteral("Borrador ajustado a %1 pt.").arg(QString::number(r, 'g', 3)), 2500);
+            showFooterMessage(QStringLiteral("Borrador ajustado a %1 pt.").arg(QString::number(r, 'g', 3)), 2500);
         });
     }
     btnEraser->setMenu(mEraserMenu);
@@ -972,7 +1177,7 @@ void MainWindow::selectFontSizePreset(double pointSize) {
                         m_canvas->resizeSelectionFontSize(pointSize);
                     }
                 }
-                statusBar()->showMessage(QStringLiteral("Tamaño: %1").arg(m_cmbFontSize->itemText(i)), 2500);
+                showFooterMessage(QStringLiteral("Tamaño: %1").arg(m_cmbFontSize->itemText(i)), 2500);
                 return;
             }
         }
@@ -1106,7 +1311,7 @@ void MainWindow::openColorPaletteDialog() {
 
             connect(card, &QPushButton::clicked, &dlg, [this, &dlg, sp]() {
                 applySelectedColor(sp.color);
-                statusBar()->showMessage(QStringLiteral("Color: %1 — %2").arg(sp.name, sp.roleHint), 3500);
+                showFooterMessage(QStringLiteral("Color: %1 — %2").arg(sp.name, sp.roleHint), 3500);
                 dlg.accept();
             });
             colLay->addWidget(card);
@@ -1130,7 +1335,7 @@ void MainWindow::openColorPaletteDialog() {
         const QColor c = QColorDialog::getColor(activeColor, &dlg, QStringLiteral("Elegir color personalizado"));
         if (c.isValid()) {
             applySelectedColor(c);
-            statusBar()->showMessage(QStringLiteral("Color personalizado: %1").arg(c.name()), 3000);
+            showFooterMessage(QStringLiteral("Color personalizado: %1").arg(c.name()), 3000);
             dlg.accept();
         }
     });
@@ -1152,7 +1357,7 @@ void MainWindow::openColorPaletteDialog() {
 
 void MainWindow::selectBlackColor() {
     applySelectedColor(QColor(18, 22, 32));
-    statusBar()->showMessage(QStringLiteral("Color: Negro tinta"), 2500);
+    showFooterMessage(QStringLiteral("Color: Negro tinta"), 2500);
 }
 
 void MainWindow::onPasteAction() {
@@ -1174,7 +1379,7 @@ void MainWindow::insertMathSymbol(const QString& unicodeGlyph, const QString& la
     QWidget* fw = QApplication::focusWidget();
     if (auto* te = qobject_cast<QTextEdit*>(fw)) {
         te->insertPlainText(unicodeGlyph);
-        statusBar()->showMessage(QStringLiteral("Símbolo insertado en texto: %1").arg(displayName.trimmed()), 2500);
+        showFooterMessage(QStringLiteral("Símbolo insertado en texto: %1").arg(displayName.trimmed()), 2500);
         return;
     }
     if (auto* le = qobject_cast<QLineEdit*>(fw)) {
@@ -1186,7 +1391,7 @@ void MainWindow::insertMathSymbol(const QString& unicodeGlyph, const QString& la
     }
     const double targetSize = (m_canvas->preferredFontSize() > 0.0) ? m_canvas->preferredFontSize() : 15.0;
     m_canvas->insertMathLatex(latexToken, targetSize);
-    statusBar()->showMessage(
+    showFooterMessage(
         QStringLiteral("Símbolo %1 insertado (%2 pt). Arrástralo donde lo necesites.")
             .arg(unicodeGlyph, QString::number(targetSize, 'g', 3)),
         3000);
@@ -1341,7 +1546,8 @@ void MainWindow::setupSidebar() {
     connect(m_searchResults, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const QString path = item->data(Qt::UserRole).toString();
         const int pgIdx = item->data(Qt::UserRole + 1).toInt();
-        if (path == m_currentFilePath) {
+        const auto* tab = activeTab();
+        if (tab && normalizeTabPath(path) == normalizeTabPath(tab->filePath)) {
             m_canvas->jumpToPage(pgIdx);
         }
     });
@@ -1363,11 +1569,401 @@ void MainWindow::setupSidebar() {
     });
 }
 
-void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
-    if (!initialFile.isEmpty() && openNotebookFile(initialFile)) {
+void MainWindow::showFooterMessage(const QString& msg, int timeoutMs) {
+    if (!m_lblStatusPill) {
         return;
     }
-    const QString lastFile = QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).value(QStringLiteral("lastFile")).toString();
+    const QString clean = msg.simplified();
+    if (clean.isEmpty()) {
+        m_statusClearTimer.stop();
+        m_lblStatusPill->clear();
+        m_lblStatusPill->setVisible(false);
+        return;
+    }
+    const QString elided = m_lblStatusPill->fontMetrics().elidedText(clean, Qt::ElideRight, 245);
+    m_lblStatusPill->setText(elided);
+    m_lblStatusPill->setToolTip(clean);
+    m_lblStatusPill->setVisible(true);
+    if (timeoutMs > 0) {
+        m_statusClearTimer.start(timeoutMs);
+    } else {
+        m_statusClearTimer.stop();
+    }
+}
+
+MainWindow::OpenNotebookTab* MainWindow::activeTab() {
+    if (m_activeTab < 0 || m_activeTab >= m_tabs.size()) {
+        return nullptr;
+    }
+    return &m_tabs[m_activeTab];
+}
+
+const MainWindow::OpenNotebookTab* MainWindow::activeTab() const {
+    if (m_activeTab < 0 || m_activeTab >= m_tabs.size()) {
+        return nullptr;
+    }
+    return &m_tabs[m_activeTab];
+}
+
+Notebook* MainWindow::currentNotebookPtr() {
+    if (m_canvas && m_canvas->notebook()) {
+        return m_canvas->notebook();
+    }
+    if (auto* tab = activeTab()) {
+        return tab->notebook.get();
+    }
+    return nullptr;
+}
+
+const Notebook* MainWindow::currentNotebookPtr() const {
+    if (m_canvas && m_canvas->notebook()) {
+        return m_canvas->notebook();
+    }
+    if (const auto* tab = activeTab()) {
+        return tab->notebook.get();
+    }
+    return nullptr;
+}
+
+int MainWindow::findTabByPath(const QString& path) const {
+    const QString target = normalizeTabPath(path);
+    if (target.isEmpty()) {
+        return -1;
+    }
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (normalizeTabPath(m_tabs[i].filePath) == target) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+QString MainWindow::formatTabTitle(int index) const {
+    if (index < 0 || index >= m_tabs.size()) {
+        return {};
+    }
+    const OpenNotebookTab& tab = m_tabs[index];
+    QString title = (tab.notebook && !tab.notebook->title.trimmed().isEmpty())
+                        ? tab.notebook->title.trimmed()
+                        : QFileInfo(tab.filePath).completeBaseName();
+    if (title.isEmpty()) {
+        title = QStringLiteral("Cuaderno");
+    }
+    // Disambiguate with parent subject folder if another open tab has the same title.
+    bool duplicateTitle = false;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (i == index) {
+            continue;
+        }
+        const QString other = (m_tabs[i].notebook && !m_tabs[i].notebook->title.trimmed().isEmpty())
+                                  ? m_tabs[i].notebook->title.trimmed()
+                                  : QFileInfo(m_tabs[i].filePath).completeBaseName();
+        if (other.compare(title, Qt::CaseInsensitive) == 0) {
+            duplicateTitle = true;
+            break;
+        }
+    }
+    if (duplicateTitle && !tab.filePath.isEmpty()) {
+        const QString folder = QFileInfo(QFileInfo(tab.filePath).absolutePath()).fileName();
+        if (!folder.isEmpty()) {
+            title += QStringLiteral(" · %1").arg(folder);
+        }
+    }
+    if (tab.dirty) {
+        title += QStringLiteral(" *");
+    }
+    return title;
+}
+
+QString MainWindow::formatTabTooltip(int index) const {
+    if (index < 0 || index >= m_tabs.size()) {
+        return {};
+    }
+    const OpenNotebookTab& tab = m_tabs[index];
+    const int pages = tab.notebook ? static_cast<int>(tab.notebook->pages.size()) : 0;
+    const QString pathStr = tab.filePath.isEmpty() ? QStringLiteral("Sin guardar") : tab.filePath;
+    return QStringLiteral("%1\n%2 página(s)%3")
+        .arg(pathStr)
+        .arg(pages)
+        .arg(tab.dirty ? QStringLiteral(" · Cambios sin guardar") : QString());
+}
+
+void MainWindow::updateTabPresentation(int index) {
+    if (m_tabBar && index >= 0 && index < m_tabs.size() && index < m_tabBar->count()) {
+        const QString text = formatTabTitle(index);
+        if (m_tabBar->tabText(index) != text) {
+            m_tabBar->setTabText(index, text);
+        }
+        m_tabBar->setTabToolTip(index, formatTabTooltip(index));
+    }
+    if (index == m_activeTab) {
+        updateWindowTitle();
+    }
+}
+
+void MainWindow::updateAllTabPresentations() {
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        updateTabPresentation(i);
+    }
+}
+
+void MainWindow::updateTabClosableState() {
+    if (m_tabBar) {
+        m_tabBar->setTabsClosable(m_tabs.size() > 1);
+    }
+}
+
+void MainWindow::captureActiveTabViewState() {
+    if (!m_canvas) {
+        return;
+    }
+    if (auto* tab = activeTab()) {
+        tab->viewState = m_canvas->captureViewState();
+    }
+}
+
+void MainWindow::saveSessionTabs() {
+    if (!m_sessionPersistenceEnabled) {
+        return;
+    }
+    QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    QStringList paths;
+    int savedActiveIdx = 0;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (!m_tabs[i].filePath.isEmpty()) {
+            if (i == m_activeTab) {
+                savedActiveIdx = static_cast<int>(paths.size());
+            }
+            paths.push_back(m_tabs[i].filePath);
+        }
+    }
+    settings.setValue(QStringLiteral("openTabs"), paths);
+    settings.setValue(QStringLiteral("activeTabIndex"), savedActiveIdx);
+    if (const auto* tab = activeTab()) {
+        if (!tab->filePath.isEmpty()) {
+            settings.setValue(QStringLiteral("lastFile"), tab->filePath);
+        }
+    }
+}
+
+int MainWindow::addOrFocusTab(const QString& path, std::shared_ptr<Notebook> notebook, bool activate) {
+    if (!path.isEmpty()) {
+        const int existing = findTabByPath(path);
+        if (existing >= 0) {
+            if (activate) {
+                switchToTab(existing);
+            }
+            return existing;
+        }
+    }
+    OpenNotebookTab tab;
+    tab.filePath = path;
+    tab.notebook = std::move(notebook);
+    tab.undoStack = std::make_shared<QUndoStack>(nullptr);
+    tab.viewState.zoomMode = CanvasWidget::ZoomMode::FitWidth;
+    tab.viewState.zoom = m_canvas ? m_canvas->zoom() : 1.05;
+    tab.dirty = false;
+
+    if (m_undoGroup && tab.undoStack) {
+        m_undoGroup->addStack(tab.undoStack.get());
+    }
+
+    const int newIdx = static_cast<int>(m_tabs.size());
+    m_tabs.push_back(std::move(tab));
+    if (m_tabBar) {
+        const QSignalBlocker blocker(m_tabBar);
+        m_tabBar->addTab(formatTabTitle(newIdx));
+    }
+    updateTabClosableState();
+    updateAllTabPresentations();
+
+    if (activate) {
+        switchToTab(newIdx);
+    }
+    return newIdx;
+}
+
+void MainWindow::switchToTab(int index) {
+    if (index < 0 || index >= m_tabs.size() || !m_canvas) {
+        return;
+    }
+    if (m_switchingTabs) {
+        return;
+    }
+    if (index == m_activeTab && m_canvas->notebook() == m_tabs[index].notebook.get()) {
+        if (m_tabBar && m_tabBar->currentIndex() != index) {
+            const QSignalBlocker blocker(m_tabBar);
+            m_tabBar->setCurrentIndex(index);
+        }
+        return;
+    }
+
+    m_switchingTabs = true;
+    m_thumbRefreshTimer.stop();
+    if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_activeTab != index) {
+        m_canvas->flushPendingEdits();
+        captureActiveTabViewState();
+    }
+
+    m_activeTab = index;
+    OpenNotebookTab& nextTab = m_tabs[index];
+    if (m_tabBar && m_tabBar->currentIndex() != index) {
+        const QSignalBlocker blocker(m_tabBar);
+        m_tabBar->setCurrentIndex(index);
+    }
+    if (nextTab.undoStack) {
+        nextTab.undoStack->setActive(true);
+    }
+
+    m_canvas->setNotebookSession(nextTab.notebook.get(), nextTab.undoStack.get(), nextTab.viewState);
+
+    if (m_fsModel && m_treeView && !nextTab.filePath.isEmpty()) {
+        const QModelIndex fileIdx = m_fsModel->index(nextTab.filePath);
+        if (fileIdx.isValid()) {
+            m_treeView->setCurrentIndex(fileIdx);
+            m_treeView->scrollTo(fileIdx);
+        }
+    }
+
+    refreshThumbnails();
+    syncPageInspector();
+    updateAllTabPresentations();
+    saveSessionTabs();
+    m_switchingTabs = false;
+}
+
+bool MainWindow::saveTab(int index, bool showFeedback) {
+    if (index < 0 || index >= m_tabs.size()) {
+        return false;
+    }
+    if (index == m_activeTab && m_canvas) {
+        m_canvas->flushPendingEdits();
+    }
+    OpenNotebookTab& tab = m_tabs[index];
+    if (!tab.notebook) {
+        return false;
+    }
+    if (tab.filePath.isEmpty()) {
+        if (index != m_activeTab) {
+            switchToTab(index);
+        }
+        onSaveNotebookAs();
+        return !activeTab() ? false : !activeTab()->dirty;
+    }
+    QString err;
+    if (NotebookIO::saveNotebook(tab.filePath, *tab.notebook, &err)) {
+        tab.dirty = false;
+        updateTabPresentation(index);
+        if (showFeedback) {
+            showFooterMessage(QStringLiteral("Guardado en %1").arg(QFileInfo(tab.filePath).fileName()), 2500);
+        }
+        return true;
+    }
+    QMessageBox::warning(this, QStringLiteral("Error al guardar"), err);
+    return false;
+}
+
+bool MainWindow::closeTab(int index) {
+    if (index < 0 || index >= m_tabs.size()) {
+        return false;
+    }
+    if (m_tabs.size() <= 1) {
+        showFooterMessage(QStringLiteral("Debe quedar al menos un cuaderno abierto."), 2500);
+        return false;
+    }
+    if (m_tabs[index].dirty) {
+        if (!saveTab(index, false)) {
+            return false;
+        }
+    }
+
+    const int nextActiveAfterSwitch = (index + 1 < m_tabs.size()) ? (index + 1) : (index - 1);
+    if (index == m_activeTab) {
+        switchToTab(nextActiveAfterSwitch);
+    }
+
+    if (m_undoGroup && m_tabs[index].undoStack) {
+        m_undoGroup->removeStack(m_tabs[index].undoStack.get());
+    }
+    if (m_tabBar) {
+        const QSignalBlocker blocker(m_tabBar);
+        m_tabBar->removeTab(index);
+    }
+    m_tabs.removeAt(index);
+    if (m_activeTab > index) {
+        --m_activeTab;
+    } else if (m_activeTab >= m_tabs.size()) {
+        m_activeTab = static_cast<int>(m_tabs.size()) - 1;
+    }
+    if (m_tabBar && m_tabBar->currentIndex() != m_activeTab) {
+        const QSignalBlocker blocker(m_tabBar);
+        m_tabBar->setCurrentIndex(m_activeTab);
+    }
+    updateTabClosableState();
+    updateAllTabPresentations();
+    saveSessionTabs();
+    return true;
+}
+
+void MainWindow::closeOtherTabs(int keepIndex) {
+    if (keepIndex < 0 || keepIndex >= m_tabs.size() || m_tabs.size() <= 1) {
+        return;
+    }
+    if (m_activeTab != keepIndex) {
+        switchToTab(keepIndex);
+    }
+    for (int i = static_cast<int>(m_tabs.size()) - 1; i >= 0; --i) {
+        if (i == m_activeTab) {
+            continue;
+        }
+        if (!closeTab(i)) {
+            break;
+        }
+    }
+}
+
+void MainWindow::onSaveAllNotebooks() {
+    int saved = 0;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i].dirty) {
+            if (saveTab(i, false)) {
+                ++saved;
+            }
+        }
+    }
+    showFooterMessage(
+        saved > 0 ? QStringLiteral("Guardados %1 cuaderno(s).").arg(saved)
+                  : QStringLiteral("Todos los cuadernos ya están al día."),
+        2500);
+}
+
+void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
+    QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    if (!initialFile.isEmpty()) {
+        if (openNotebookFile(initialFile)) {
+            return;
+        }
+    } else {
+        const QStringList savedTabs = settings.value(QStringLiteral("openTabs")).toStringList();
+        const int savedActiveIdx = settings.value(QStringLiteral("activeTabIndex"), 0).toInt();
+        for (const QString& path : savedTabs) {
+            if (path.isEmpty() || !QFileInfo::exists(path)) {
+                continue;
+            }
+            auto loaded = std::make_shared<Notebook>();
+            QString err;
+            if (NotebookIO::loadNotebook(path, *loaded, &err)) {
+                addOrFocusTab(path, loaded, false);
+            }
+        }
+        if (!m_tabs.isEmpty()) {
+            const int targetIdx = std::clamp(savedActiveIdx, 0, static_cast<int>(m_tabs.size()) - 1);
+            switchToTab(targetIdx);
+            return;
+        }
+    }
+
+    const QString lastFile = settings.value(QStringLiteral("lastFile")).toString();
     if (!lastFile.isEmpty() && QFileInfo::exists(lastFile) && openNotebookFile(lastFile)) {
         return;
     }
@@ -1376,49 +1972,36 @@ void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
         return;
     }
 
-    m_notebook = Notebook{};
-    m_notebook.title = QStringLiteral("Apuntes 1");
+    auto starterNb = std::make_shared<Notebook>();
+    starterNb->title = QStringLiteral("Apuntes 1");
     Page starter;
     starter.background = BackgroundKind::Blank;
-    m_notebook.pages = {starter};
-    m_currentFilePath = starterPath;
-    NotebookIO::saveNotebook(m_currentFilePath, m_notebook);
-    m_dirty = false;
-    m_canvas->setNotebook(&m_notebook);
-    refreshThumbnails();
-    syncPageInspector();
-    updateWindowTitle();
+    starterNb->pages = {starter};
+    NotebookIO::saveNotebook(starterPath, *starterNb);
+    addOrFocusTab(starterPath, starterNb, true);
 }
 
 bool MainWindow::openNotebookFile(const QString& path) {
-    if (path == m_currentFilePath) {
+    const int existing = findTabByPath(path);
+    if (existing >= 0) {
+        switchToTab(existing);
         return true;
     }
-    if (!maybeSaveCurrent()) {
-        return false;
-    }
-    Notebook loaded;
+    auto loaded = std::make_shared<Notebook>();
     QString err;
-    if (!NotebookIO::loadNotebook(path, loaded, &err)) {
+    if (!NotebookIO::loadNotebook(path, *loaded, &err)) {
         QMessageBox::warning(this, QStringLiteral("Error al abrir"), err);
         return false;
     }
-    m_notebook = std::move(loaded);
-    m_currentFilePath = path;
-    m_dirty = false;
-    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
-    m_canvas->setNotebook(&m_notebook);
-    refreshThumbnails();
-    syncPageInspector();
-    updateWindowTitle();
+    addOrFocusTab(path, loaded, true);
+    showFooterMessage(QStringLiteral("Abierto en pestaña: %1").arg(QFileInfo(path).completeBaseName()), 2500);
     return true;
 }
 
 bool MainWindow::maybeSaveCurrent() {
-    if (!m_dirty || m_currentFilePath.isEmpty()) {
-        return true;
+    if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_tabs[m_activeTab].dirty) {
+        return saveTab(m_activeTab, false);
     }
-    onSaveNotebook();
     return true;
 }
 
@@ -1430,7 +2013,7 @@ void MainWindow::onNewSubject() {
         return;
     }
     QDir(m_workspaceDir).mkpath(name);
-    statusBar()->showMessage(QStringLiteral("Materia '%1' creada.").arg(name), 3000);
+    showFooterMessage(QStringLiteral("Materia '%1' creada.").arg(name), 3000);
 }
 
 void MainWindow::onNewNotebook() {
@@ -1448,26 +2031,23 @@ void MainWindow::onNewNotebook() {
     if (!ok || title.isEmpty()) {
         return;
     }
-    if (!maybeSaveCurrent()) {
-        return;
-    }
 
     QString safeName = title;
     safeName.replace('/', '_');
     const QString path = targetDir + QStringLiteral("/") + safeName + QStringLiteral(".jdnote");
-    m_notebook = Notebook{};
-    m_notebook.title = title;
+    if (findTabByPath(path) >= 0) {
+        switchToTab(findTabByPath(path));
+        return;
+    }
+
+    auto created = std::make_shared<Notebook>();
+    created->title = title;
     Page first;
     first.background = BackgroundKind::Blank;
-    m_notebook.pages = {first};
-    m_currentFilePath = path;
-    NotebookIO::saveNotebook(path, m_notebook);
-    m_dirty = false;
-    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
-    m_canvas->setNotebook(&m_notebook);
-    refreshThumbnails();
-    syncPageInspector();
-    updateWindowTitle();
+    created->pages = {first};
+    NotebookIO::saveNotebook(path, *created);
+    addOrFocusTab(path, created, true);
+    showFooterMessage(QStringLiteral("Cuaderno '%1' abierto en nueva pestaña.").arg(title), 3000);
 }
 
 void MainWindow::onOpenNotebookDialog() {
@@ -1480,25 +2060,20 @@ void MainWindow::onOpenNotebookDialog() {
 }
 
 void MainWindow::onSaveNotebook() {
-    m_canvas->commitInlineTextEdit();
-    if (m_currentFilePath.isEmpty()) {
-        onSaveNotebookAs();
-        return;
-    }
-    QString err;
-    if (NotebookIO::saveNotebook(m_currentFilePath, m_notebook, &err)) {
-        m_dirty = false;
-        updateWindowTitle();
-        statusBar()->showMessage(QStringLiteral("Guardado en %1").arg(QFileInfo(m_currentFilePath).fileName()), 2500);
-    } else {
-        QMessageBox::warning(this, QStringLiteral("Error al guardar"), err);
+    if (m_activeTab >= 0) {
+        saveTab(m_activeTab, true);
     }
 }
 
 void MainWindow::onSaveNotebookAs() {
+    auto* tab = activeTab();
+    if (!tab || !tab->notebook) {
+        return;
+    }
+    const QString defaultPath = tab->filePath.isEmpty() ? m_workspaceDir : tab->filePath;
     QString path = QFileDialog::getSaveFileName(
         this, QStringLiteral("Guardar cuaderno editable"),
-        m_currentFilePath.isEmpty() ? m_workspaceDir : m_currentFilePath,
+        defaultPath,
         QStringLiteral("JuDa Notes (*.jdnote)"));
     if (path.isEmpty()) {
         return;
@@ -1506,10 +2081,22 @@ void MainWindow::onSaveNotebookAs() {
     if (!path.endsWith(QStringLiteral(".jdnote"))) {
         path += QStringLiteral(".jdnote");
     }
-    m_currentFilePath = path;
-    m_notebook.title = QFileInfo(path).completeBaseName();
-    onSaveNotebook();
-    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("lastFile"), path);
+
+    // If overwriting another already-open tab's file on disk, close that stale duplicate tab first.
+    const int dupIdx = findTabByPath(path);
+    if (dupIdx >= 0 && dupIdx != m_activeTab) {
+        m_tabs[dupIdx].dirty = false;
+        closeTab(dupIdx);
+        tab = activeTab();
+    }
+    if (!tab || !tab->notebook) {
+        return;
+    }
+    tab->filePath = path;
+    tab->notebook->title = QFileInfo(path).completeBaseName();
+    saveTab(m_activeTab, true);
+    updateAllTabPresentations();
+    saveSessionTabs();
 }
 
 void MainWindow::onInsertImageFromFile() {
@@ -1569,20 +2156,32 @@ void MainWindow::onInsertPdfPages() {
         return;
     }
 
-    const int insertPos = std::clamp(m_canvas->currentPageIndex() + 1, 0, static_cast<int>(m_notebook.pages.size()));
-    for (int i = 0; i < imported.size(); ++i) {
-        m_notebook.pages.insert(insertPos + i, std::move(imported[i]));
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
     }
-    m_dirty = true;
+    const int insertPos = std::clamp(m_canvas->currentPageIndex() + 1, 0, static_cast<int>(nb->pages.size()));
+    for (int i = 0; i < imported.size(); ++i) {
+        nb->pages.insert(insertPos + i, std::move(imported[i]));
+    }
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+    }
     m_canvas->refreshAllPages();
     m_canvas->jumpToPage(insertPos);
-    updateWindowTitle();
-    statusBar()->showMessage(QStringLiteral("Insertadas %1 página(s) del PDF después de la hoja actual.").arg(imported.size()), 4500);
+    updateTabPresentation(m_activeTab);
+    showFooterMessage(QStringLiteral("Insertadas %1 página(s) del PDF después de la hoja actual.").arg(imported.size()), 4500);
 }
 
 void MainWindow::onExportPdf() {
     m_canvas->commitInlineTextEdit();
-    const QString base = QFileInfo(m_currentFilePath).completeBaseName();
+    const Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    const auto* tab = activeTab();
+    const QString base = (tab && !tab->filePath.isEmpty()) ? QFileInfo(tab->filePath).completeBaseName() : nb->title;
     const QString outPdf = QFileDialog::getSaveFileName(this, QStringLiteral("Exportar a PDF"),
                                                         m_workspaceDir + QStringLiteral("/") + base + QStringLiteral(".pdf"),
                                                         QStringLiteral("PDF (*.pdf)"));
@@ -1590,8 +2189,8 @@ void MainWindow::onExportPdf() {
         return;
     }
     QString err;
-    if (NotebookIO::exportPdf(outPdf, m_notebook, &err)) {
-        statusBar()->showMessage(QStringLiteral("PDF exportado correctamente."), 3500);
+    if (NotebookIO::exportPdf(outPdf, *nb, &err)) {
+        showFooterMessage(QStringLiteral("PDF exportado correctamente."), 3500);
     } else {
         QMessageBox::warning(this, QStringLiteral("Error al exportar PDF"), err);
     }
@@ -1599,50 +2198,71 @@ void MainWindow::onExportPdf() {
 
 void MainWindow::onAddPage() {
     m_canvas->commitInlineTextEdit();
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
     Page pg;
     pg.background = BackgroundKind::Blank;
-    if (!m_notebook.pages.isEmpty()) {
-        const int cur = std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(m_notebook.pages.size()) - 1);
-        pg.background = m_notebook.pages[cur].background;
+    if (!nb->pages.isEmpty()) {
+        const int cur = std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(nb->pages.size()) - 1);
+        pg.background = nb->pages[cur].background;
     }
-    m_notebook.pages.push_back(std::move(pg));
-    m_dirty = true;
+    nb->pages.push_back(std::move(pg));
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+    }
     m_canvas->refreshAllPages();
-    m_canvas->jumpToPage(m_notebook.pages.size() - 1);
-    updateWindowTitle();
+    m_canvas->jumpToPage(nb->pages.size() - 1);
+    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onDeletePage() {
     m_canvas->commitInlineTextEdit();
-    if (m_notebook.pages.size() <= 1) {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    if (nb->pages.size() <= 1) {
         QMessageBox::information(this, QStringLiteral("Aviso"), QStringLiteral("El cuaderno debe tener al menos una hoja."));
         return;
     }
     const int idx = m_canvas->currentPageIndex();
-    if (idx < 0 || idx >= m_notebook.pages.size()) {
+    if (idx < 0 || idx >= nb->pages.size()) {
         return;
     }
-    m_notebook.pages.removeAt(idx);
-    m_dirty = true;
+    nb->pages.removeAt(idx);
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+    }
     m_canvas->refreshAllPages();
-    m_canvas->jumpToPage(std::min(idx, static_cast<int>(m_notebook.pages.size()) - 1));
-    updateWindowTitle();
+    m_canvas->jumpToPage(std::min(idx, static_cast<int>(nb->pages.size()) - 1));
+    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onChangePageBackground(int idx) {
     if (m_updatingUi) {
         return;
     }
-    const int pgIdx = m_canvas->currentPageIndex();
-    if (pgIdx < 0 || pgIdx >= m_notebook.pages.size()) {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
         return;
     }
-    m_notebook.pages[pgIdx].background = static_cast<BackgroundKind>(m_cmbBg->itemData(idx).toInt());
-    m_dirty = true;
+    const int pgIdx = m_canvas->currentPageIndex();
+    if (pgIdx < 0 || pgIdx >= nb->pages.size()) {
+        return;
+    }
+    nb->pages[pgIdx].background = static_cast<BackgroundKind>(m_cmbBg->itemData(idx).toInt());
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+    }
     m_canvas->invalidatePageCache(pgIdx);
     m_canvas->update();
     refreshThumbnails();
-    updateWindowTitle();
+    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onConvertTextClicked() {
@@ -1660,11 +2280,15 @@ void MainWindow::onBeautifyInkClicked() {
 }
 
 void MainWindow::onUpdateCurrentBookmark() {
-    const int pgIdx = m_canvas->currentPageIndex();
-    if (pgIdx < 0 || pgIdx >= m_notebook.pages.size()) {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
         return;
     }
-    Page& pg = m_notebook.pages[pgIdx];
+    const int pgIdx = m_canvas->currentPageIndex();
+    if (pgIdx < 0 || pgIdx >= nb->pages.size()) {
+        return;
+    }
+    Page& pg = nb->pages[pgIdx];
     pg.bookmarked = m_chkBookmarked->isChecked();
     pg.bookmarkTitle = m_editBookmarkTitle->text().trimmed();
 
@@ -1678,18 +2302,21 @@ void MainWindow::onUpdateCurrentBookmark() {
             pg.tags.append(part);
         }
     }
-    m_dirty = true;
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+    }
     onSaveNotebook();
     refreshThumbnails();
     onRunSearch();
-    statusBar()->showMessage(QStringLiteral("Marca y etiquetas guardadas en página %1.").arg(pgIdx + 1), 3000);
+    showFooterMessage(QStringLiteral("Marca y etiquetas guardadas en página %1.").arg(pgIdx + 1), 3000);
 }
 
 void MainWindow::onRunSearch() {
-    if (m_dirty && !m_currentFilePath.isEmpty()) {
-        NotebookIO::saveNotebook(m_currentFilePath, m_notebook);
-        m_dirty = false;
-        updateWindowTitle();
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i].dirty && !m_tabs[i].filePath.isEmpty()) {
+            saveTab(i, false);
+        }
     }
     m_searchResults->clear();
     const QVector<SearchMatch> matches = NotebookIO::searchNotebooks(m_workspaceDir, m_editSearch->text());
@@ -1721,15 +2348,27 @@ void MainWindow::onPageJumpSpinChanged(int pageOneBased) {
 }
 
 void MainWindow::onScrollBarMoved() {
-    if (!m_notebook.pages.isEmpty()) {
+    const Notebook* nb = currentNotebookPtr();
+    if (nb && !nb->pages.isEmpty()) {
         m_canvas->syncCurrentPageToViewport();
     }
 }
 
 void MainWindow::refreshThumbnails() {
     m_thumbList->clear();
-    for (int i = 0; i < m_notebook.pages.size(); ++i) {
-        const Page& pg = m_notebook.pages[i];
+    const Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    OpenNotebookTab* tab = activeTab();
+    const bool canReuseCache = (tab && tab->notebook.get() == nb && tab->thumbsValid &&
+                                tab->cachedThumbnails.size() == nb->pages.size());
+    if (!canReuseCache && tab && tab->notebook.get() == nb) {
+        tab->cachedThumbnails.clear();
+        tab->cachedThumbnails.reserve(nb->pages.size());
+    }
+    for (int i = 0; i < nb->pages.size(); ++i) {
+        const Page& pg = nb->pages[i];
         QString title = QStringLiteral("Pág %1").arg(i + 1);
         if (pg.bookmarked) {
             title.prepend(QStringLiteral("★ "));
@@ -1737,21 +2376,29 @@ void MainWindow::refreshThumbnails() {
         if (!pg.tags.isEmpty()) {
             title += QStringLiteral("\n") + pg.tags.join(' ');
         }
-        auto* item = new QListWidgetItem(QIcon(m_canvas->renderThumbnail(i, QSize(128, 165))), title, m_thumbList);
+        const QPixmap thumb = canReuseCache ? tab->cachedThumbnails[i] : m_canvas->renderThumbnail(i, QSize(128, 165));
+        if (!canReuseCache && tab && tab->notebook.get() == nb) {
+            tab->cachedThumbnails.push_back(thumb);
+        }
+        auto* item = new QListWidgetItem(QIcon(thumb), title, m_thumbList);
         item->setData(Qt::UserRole, i);
+    }
+    if (tab && tab->notebook.get() == nb) {
+        tab->thumbsValid = true;
     }
 }
 
 void MainWindow::syncPageInspector() {
     m_updatingUi = true;
-    const int total = std::max(1, static_cast<int>(m_notebook.pages.size()));
+    const Notebook* nb = currentNotebookPtr();
+    const int total = nb ? std::max(1, static_cast<int>(nb->pages.size())) : 1;
     const int cur = std::clamp(m_canvas->currentPageIndex(), 0, total - 1);
     m_spinPage->setMaximum(total);
     m_spinPage->setValue(cur + 1);
     m_lblPageTotal->setText(QStringLiteral(" / %1 ").arg(total));
 
-    if (cur < m_notebook.pages.size()) {
-        const Page& pg = m_notebook.pages[cur];
+    if (nb && cur < nb->pages.size()) {
+        const Page& pg = nb->pages[cur];
         const int bgIdx = m_cmbBg->findData(static_cast<int>(pg.background));
         if (bgIdx >= 0) {
             m_cmbBg->setCurrentIndex(bgIdx);
@@ -1764,7 +2411,11 @@ void MainWindow::syncPageInspector() {
 }
 
 void MainWindow::updateWindowTitle() {
-    setWindowTitle(QStringLiteral("%1%2 — JuDa Notes").arg(m_notebook.title, m_dirty ? QStringLiteral(" *") : QString()));
+    const auto* tab = activeTab();
+    const Notebook* nb = currentNotebookPtr();
+    const QString title = nb ? nb->title : QStringLiteral("JuDa Notes");
+    const bool isDirty = (tab && tab->dirty);
+    setWindowTitle(QStringLiteral("%1%2 — JuDa Notes").arg(title, isDirty ? QStringLiteral(" *") : QString()));
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
@@ -1826,14 +2477,20 @@ void MainWindow::openMathTemplateDialog(const QString& templateId) {
     }
 
     m_canvas->insertMathLatex(dlg.resultLatex(), chosenSize);
-    statusBar()->showMessage(
+    showFooterMessage(
         QStringLiteral("Fórmula insertada (%1 pt). Si dejaste cuadros [ ], rellénalos con tu lápiz.")
             .arg(QString::number(chosenSize, 'g', 3)),
         4000);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    maybeSaveCurrent();
+    captureActiveTabViewState();
+    saveSessionTabs();
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i].dirty && !m_tabs[i].filePath.isEmpty()) {
+            saveTab(i, false);
+        }
+    }
     event->accept();
 }
 

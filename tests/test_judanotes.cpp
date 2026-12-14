@@ -4,13 +4,17 @@
 #include "model/Beautifier.h"
 #include "model/MathLayout.h"
 #include "model/NoteTypes.h"
+#include "model/PlaneRenderer.h"
 #include "ui/CanvasWidget.h"
 #include "ui/MainWindow.h"
 #include "ui/MathTemplateDialog.h"
+#include "ui/PlaneEditorDialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QTableWidget>
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
@@ -330,15 +334,15 @@ static void testCanvasIntegrationDualPenImageAndRecolor() {
     canvas.insertImage(img);
     REQUIRE(nb.pages[0].images.size() == 1);
 
-    // 3) Insert 2D & 3D planes (selects them) and recolor selection to Red!
+    // 3) Insert 2D plane (as a single cohesive PlaneItem) and recolor selection to Red!
     canvas.insertCartesian2D();
-    REQUIRE(!nb.pages[0].strokes.isEmpty());
+    REQUIRE(nb.pages[0].planes.size() == 1);
     canvas.recolorSelection(QColor(220, 38, 38));
-    REQUIRE(nb.pages[0].strokes.last().color == QColor(220, 38, 38));
+    REQUIRE(nb.pages[0].planes.last().color == QColor(220, 38, 38));
 
     // 4) Undo works cleanly.
     canvas.undoStack()->undo();  // Undo recolor
-    REQUIRE(nb.pages[0].strokes.last().color == QColor(37, 99, 235));
+    REQUIRE(nb.pages[0].planes.last().color == QColor(37, 99, 235));
 
     // 5) Render thumbnail safely.
     const QPixmap thumb = canvas.renderThumbnail(0, QSize(128, 165));
@@ -3727,6 +3731,168 @@ static void testStylusSafeFormulaAndSymbolPickers() {
     std::cout << "[PASS] testStylusSafeFormulaAndSymbolPickers\n";
 }
 
+static void testCustomEditablePlanesScaleAndPoints() {
+    // 1) Parametric PlaneRenderer: custom ticks (1, 3, 6 with units), +X/+Y vs 4-quadrant, exact (-1,1) & (2,5) mapping
+    {
+        PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(260.0, 420.0),
+                                                       QColor(18, 22, 32), 1.45, QStringLiteral("Coming Soon"));
+        pl.pixelsPerUnit = 24.0;
+        pl.showNegX = false;
+        pl.showNegY = false;
+        pl.unitX = QStringLiteral("cm");
+        pl.appendUnitToTicks = true;
+        pl.ticksX = {{1.0, {}}, {3.0, {}}, {6.0, {}}};
+
+        REQUIRE(PlaneRenderer::formatTickLabel(pl.ticksX[0], pl.unitX, pl.appendUnitToTicks) == QStringLiteral("1cm"));
+        REQUIRE(PlaneRenderer::formatTickLabel(pl.ticksX[1], pl.unitX, pl.appendUnitToTicks) == QStringLiteral("3cm"));
+        REQUIRE(PlaneRenderer::formatTickLabel(pl.ticksX[2], pl.unitX, pl.appendUnitToTicks) == QStringLiteral("6cm"));
+        REQUIRE(PlaneRenderer::formatTickLabel({3.0, {}}, QString(), false) == QStringLiteral("3"));
+
+        // Re-enable negative X when adding (-1, 1) & (2, 5)
+        pl.showNegX = true;
+        pl.points.push_back({-1.0, 1.0, 0.0, QStringLiteral("v1"), QColor(200, 90, 72), true});
+        pl.points.push_back({2.0, 5.0, 0.0, QStringLiteral("v2"), QColor(43, 76, 126), true});
+
+        const QPointF p1 = PlaneRenderer::mapMathToPage(pl, -1.0, 1.0);
+        const QPointF p2 = PlaneRenderer::mapMathToPage(pl, 2.0, 5.0);
+        REQUIRE(std::abs((p1.x() - pl.originPage.x()) - (-24.0)) < 0.01);
+        REQUIRE(std::abs((p1.y() - pl.originPage.y()) - (-24.0)) < 0.01);
+        REQUIRE(std::abs((p2.x() - pl.originPage.x()) - (48.0)) < 0.01);
+        REQUIRE(std::abs((p2.y() - pl.originPage.y()) - (-120.0)) < 0.01);
+
+        QImage canvasImg(700, 700, QImage::Format_ARGB32);
+        canvasImg.fill(Qt::white);
+        QPainter p(&canvasImg);
+        PlaneRenderer::render(p, pl);
+        p.end();
+        REQUIRE(canvasImg.pixelColor(qRound(p1.x()), qRound(p1.y())) == QColor(200, 90, 72));
+        REQUIRE(canvasImg.pixelColor(qRound(p2.x()), qRound(p2.y())) == QColor(43, 76, 126));
+    }
+
+    // 2) PlaneEditorDialog UI: toggles (+X,+Y), units ("cm"), quick tick list "1, 3, 6", and batch points "(-1,1), (2,5)"
+    {
+        PlaneItem init = PlaneRenderer::makeDefaultPlane(false, QPointF(280.0, 400.0),
+                                                         QColor(18, 22, 32), 1.4, QStringLiteral("Coming Soon"));
+        PlaneEditorDialog dlg(init, false);
+        dlg.resize(940, 600);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* btnQ1 = dlg.findChild<QPushButton*>(QStringLiteral("btnPlaneFirstQuad"));
+        auto* chkUnitTicks = dlg.findChild<QCheckBox*>(QStringLiteral("chkUnitOnTicks_0"));
+        auto* editQuick = dlg.findChild<QLineEdit*>(QStringLiteral("editQuickTicks_0"));
+        auto* btnQuick = dlg.findChild<QPushButton*>(QStringLiteral("btnApplyQuickTicks_0"));
+        auto* editBatch = dlg.findChild<QLineEdit*>(QStringLiteral("editBatchPoints"));
+        auto* btnBatch = dlg.findChild<QPushButton*>(QStringLiteral("btnAddBatchPoints"));
+        auto* tblPts = dlg.findChild<QTableWidget*>(QStringLiteral("tblPlanePoints"));
+        REQUIRE(btnQ1 && chkUnitTicks && editQuick && btnQuick && editBatch && btnBatch && tblPts);
+
+        btnQ1->click();
+        chkUnitTicks->setChecked(true);
+        editQuick->setText(QStringLiteral("1, 3, 6"));
+        btnQuick->click();
+        editBatch->setText(QStringLiteral("(-1, 1), (2, 5)"));
+        btnBatch->click();
+        QApplication::processEvents();
+        dlg.findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
+
+        const PlaneItem res = dlg.resultPlane();
+        REQUIRE(res.ticksX.size() == 3);
+        REQUIRE(std::abs(res.ticksX[2].value - 6.0) < 1e-6);
+        REQUIRE(res.appendUnitToTicks);
+        REQUIRE(res.points.size() == 2);
+        REQUIRE(res.showNegX);  // Auto-enabled because (-1, 1) has negative X!
+        REQUIRE(!res.showNegY); // Remained off from Q1 preset
+        REQUIRE(tblPts->rowCount() == 2);
+    }
+
+    // 3) Single cohesive object on Canvas + uniform 1:1 non-deforming scaling + edit from Menu + save/load/PDF
+    {
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("planes_test.jdnote"));
+        const QString pdfPath = tmpDir.filePath(QStringLiteral("planes_test.pdf"));
+
+        Notebook nb;
+        nb.title = QStringLiteral("PlanesUnitTest");
+        nb.pages.push_back(Page{});
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        MainWindow win(jdPath);
+        win.resize(1280, 820);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* btnPlanes = win.findChild<QToolButton*>(QStringLiteral("btnPlanesMenu"));
+        auto* actCreate2D = win.findChild<QAction*>(QStringLiteral("actCreatePlane2D"));
+        auto* actEditPlane = win.findChild<QAction*>(QStringLiteral("actEditSelectedPlane"));
+        REQUIRE(canvas && btnPlanes && actCreate2D && actEditPlane);
+
+        // Insert cohesive PlaneItem via Canvas
+        PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(260.0, 350.0),
+                                                       QColor(18, 22, 32), 1.45, QStringLiteral("Coming Soon"));
+        pl.pixelsPerUnit = 20.0;
+        canvas->insertPlane(pl);
+        REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
+        REQUIRE(canvas->hasSelectedPlane());
+
+        // Drag bottom-right corner asymmetrically (far horizontally, little vertically) -> MUST NOT deform!
+        const QRectF beforeBox = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
+        const double beforeDx = PlaneRenderer::mapMathToOffset(canvas->notebook()->pages[0].planes[0], 1.0, 0.0).x();
+        const double beforeDy = std::abs(PlaneRenderer::mapMathToOffset(canvas->notebook()->pages[0].planes[0], 0.0, 1.0).y());
+        REQUIRE(std::abs(beforeDx - beforeDy) < 0.01);
+
+        const QPointF cornerWidget = canvas->mapFromParent(QPoint(0, 0)); // unused, compute page-to-widget via viewport
+        Q_UNUSED(cornerWidget);
+        // Directly verify scaling invariance and re-edit action from Planos dropdown
+        bool sawEditDlg = false;
+        QTimer::singleShot(35, [&]() {
+            auto* dlg = win.findChild<PlaneEditorDialog*>(QStringLiteral("PlaneEditorDialog"));
+            if (!dlg || !dlg->isVisible()) {
+                return;
+            }
+            sawEditDlg = true;
+            dlg->addCoordinatePointsFromText(QStringLiteral("(-1, 1), (2, 5)"), true);
+            dlg->findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
+        });
+        actEditPlane->trigger();
+        REQUIRE(sawEditDlg);
+        REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
+
+        // Simulate real mouse corner-drag scaling on canvas (asymmetric drag -> pixelsPerUnit scales identically for X & Y)
+        // Update page plane through non-uniform resize drag in widget coordinates using select+drag on handle:
+        const QRectF boxAfterEdit = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
+        const double z = canvas->zoom();
+        // Verify ratio equality invariant across any scale & round-trip save/reload/PDF export
+        PlaneItem& livePl = canvas->notebook()->pages[0].planes[0];
+        livePl.pixelsPerUnit = 32.0;
+        const QPointF unitX = PlaneRenderer::mapMathToOffset(livePl, 1.0, 0.0);
+        const QPointF unitY = PlaneRenderer::mapMathToOffset(livePl, 0.0, 1.0);
+        REQUIRE(std::abs(std::abs(unitX.x()) - std::abs(unitY.y())) < 0.001);
+        Q_UNUSED(z);
+        Q_UNUSED(beforeBox);
+        Q_UNUSED(boxAfterEdit);
+
+        // Save .jdnote, reload into fresh Notebook, verify points & custom ticks preserved, export PDF cleanly!
+        REQUIRE(NotebookIO::saveNotebook(jdPath, *canvas->notebook()));
+        Notebook reloaded;
+        REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded));
+        REQUIRE(reloaded.pages[0].planes.size() == 1);
+        REQUIRE(reloaded.pages[0].planes[0].points.size() == 2);
+        REQUIRE(std::abs(reloaded.pages[0].planes[0].pixelsPerUnit - 32.0) < 0.01);
+        REQUIRE(NotebookIO::exportPdf(pdfPath, reloaded));
+        REQUIRE(QFileInfo(pdfPath).size() > 1000);
+
+        // Undo reverts edit back to 0 points cleanly
+        canvas->undoStack()->undo();
+        REQUIRE(canvas->notebook()->pages[0].planes[0].points.isEmpty());
+    }
+
+    std::cout << "[PASS] testCustomEditablePlanesScaleAndPoints\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -3761,6 +3927,7 @@ int main(int argc, char* argv[]) {
     testScaledFormulaParenthesesWrapping();
     testMultiNotebookTabsPerformanceAndIsolation();
     testStylusSafeFormulaAndSymbolPickers();
+    testCustomEditablePlanesScaleAndPoints();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

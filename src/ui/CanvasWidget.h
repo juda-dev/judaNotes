@@ -138,6 +138,11 @@ public:
 
     void insertCartesian2D();
     void insertCartesian3D();
+    void insertPlane(PlaneItem plane);
+    bool updatePlane(int pageIdx, uint64_t planeId, const PlaneItem& updated);
+    bool hasSelectedPlane() const;
+    bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
+    QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;
 
     void eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages = false);
 
@@ -157,6 +162,7 @@ signals:
     void pageCountChanged();
     void statusMessage(const QString& msg);
     void toolChangedExternally(ToolKind newTool);
+    void editPlaneRequested(int pageIdx, uint64_t planeId);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -302,6 +308,7 @@ private:
     QSet<uint64_t> m_selectedTextIds;
     QSet<uint64_t> m_selectedMathIds;
     QSet<uint64_t> m_selectedImageIds;
+    QSet<uint64_t> m_selectedPlaneIds;
     QVector<QPointF> m_lassoPoly;
     QPointF m_selRectStart;
     QPointF m_selRectEnd;
@@ -323,6 +330,7 @@ private:
     QVector<TextItem> m_clipboardTexts;
     QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
+    QVector<PlaneItem> m_clipboardPlanes;
     bool m_internalClipboardActive = false;
 
     bool m_showRulers = true;

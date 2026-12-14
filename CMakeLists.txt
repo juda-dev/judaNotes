@@ -32,6 +32,8 @@ add_library(judanotes_core STATIC
     src/model/Beautifier.cpp
     src/model/MathLayout.h
     src/model/MathLayout.cpp
+    src/model/PlaneRenderer.h
+    src/model/PlaneRenderer.cpp
     src/ml/HandwritingRecognizer.h
     src/ml/HandwritingRecognizer.cpp
     src/ml/MathRecognizer.h
@@ -42,6 +44,8 @@ add_library(judanotes_core STATIC
     src/ui/CanvasWidget.cpp
     src/ui/MathTemplateDialog.h
     src/ui/MathTemplateDialog.cpp
+    src/ui/PlaneEditorDialog.h
+    src/ui/PlaneEditorDialog.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
 )

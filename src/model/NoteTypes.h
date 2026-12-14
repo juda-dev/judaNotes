@@ -117,12 +117,69 @@ struct ImageItem {
     double opacity = 1.0;
 };
 
+struct PlaneTick {
+    double value = 0.0;
+    QString label;  // Custom label under tick (empty => auto number + optional unit)
+};
+
+struct PlanePoint {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    QString label;  // Optional custom name; if empty, auto-shows "(x, y)"
+    QColor color = QColor(200, 90, 72);
+    bool drawVectorFromOrigin = false;
+};
+
+struct PlaneItem {
+    uint64_t id = 0;
+    QPointF originPage;
+    double pixelsPerUnit = 22.0;  // Uniform scale along all axes (prevents distortion)
+    bool is3D = false;
+
+    bool showPosX = true;
+    bool showNegX = true;
+    bool showPosY = true;
+    bool showNegY = true;
+    bool showPosZ = true;
+    bool showNegZ = false;
+
+    double minX = -5.0;
+    double maxX = 5.0;
+    double minY = -5.0;
+    double maxY = 5.0;
+    double minZ = -4.0;
+    double maxZ = 4.0;
+
+    QVector<PlaneTick> ticksX;
+    QVector<PlaneTick> ticksY;
+    QVector<PlaneTick> ticksZ;
+    bool showGridLines = true;
+    bool showOriginZero = true;
+
+    QString axisLabelX = QStringLiteral("x");
+    QString axisLabelY = QStringLiteral("y");
+    QString axisLabelZ = QStringLiteral("z");
+    QString unitX;
+    QString unitY;
+    QString unitZ;
+    bool appendUnitToTicks = false;
+
+    QColor color = QColor(18, 22, 32);
+    double strokeWidth = 1.45;
+    QString fontFamily = QStringLiteral("Coming Soon");
+    double fontSize = 10.0;
+
+    QVector<PlanePoint> points;
+};
+
 struct Page {
     BackgroundKind background = BackgroundKind::Blank;
     double width = kLetterWidthPt;
     double height = kLetterHeightPt;
     double gridSize = kDefaultGridPt;
     QVector<ImageItem> images;
+    QVector<PlaneItem> planes;
     QVector<Stroke> strokes;
     QVector<WordHighlight> wordHighlights;
     QVector<TextItem> texts;

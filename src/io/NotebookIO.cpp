@@ -1,6 +1,7 @@
 #include "io/NotebookIO.h"
 #include "model/Beautifier.h"
 #include "model/MathLayout.h"
+#include "model/PlaneRenderer.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -284,6 +285,73 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             mathsArr.append(mObj);
         }
         pObj[QStringLiteral("maths")] = mathsArr;
+
+        auto ticksToJson = [](const QVector<PlaneTick>& ticks) {
+            QJsonArray arr;
+            for (const auto& tk : ticks) {
+                QJsonObject to;
+                to[QStringLiteral("v")] = tk.value;
+                if (!tk.label.isEmpty()) {
+                    to[QStringLiteral("l")] = tk.label;
+                }
+                arr.append(to);
+            }
+            return arr;
+        };
+
+        QJsonArray planesArr;
+        for (const auto& pl : pg.planes) {
+            QJsonObject plObj;
+            plObj[QStringLiteral("ox")] = pl.originPage.x();
+            plObj[QStringLiteral("oy")] = pl.originPage.y();
+            plObj[QStringLiteral("ppu")] = pl.pixelsPerUnit;
+            plObj[QStringLiteral("is3D")] = pl.is3D;
+            plObj[QStringLiteral("showPosX")] = pl.showPosX;
+            plObj[QStringLiteral("showNegX")] = pl.showNegX;
+            plObj[QStringLiteral("showPosY")] = pl.showPosY;
+            plObj[QStringLiteral("showNegY")] = pl.showNegY;
+            plObj[QStringLiteral("showPosZ")] = pl.showPosZ;
+            plObj[QStringLiteral("showNegZ")] = pl.showNegZ;
+            plObj[QStringLiteral("minX")] = pl.minX;
+            plObj[QStringLiteral("maxX")] = pl.maxX;
+            plObj[QStringLiteral("minY")] = pl.minY;
+            plObj[QStringLiteral("maxY")] = pl.maxY;
+            plObj[QStringLiteral("minZ")] = pl.minZ;
+            plObj[QStringLiteral("maxZ")] = pl.maxZ;
+            plObj[QStringLiteral("ticksX")] = ticksToJson(pl.ticksX);
+            plObj[QStringLiteral("ticksY")] = ticksToJson(pl.ticksY);
+            plObj[QStringLiteral("ticksZ")] = ticksToJson(pl.ticksZ);
+            plObj[QStringLiteral("showGridLines")] = pl.showGridLines;
+            plObj[QStringLiteral("showOriginZero")] = pl.showOriginZero;
+            plObj[QStringLiteral("axisLabelX")] = pl.axisLabelX;
+            plObj[QStringLiteral("axisLabelY")] = pl.axisLabelY;
+            plObj[QStringLiteral("axisLabelZ")] = pl.axisLabelZ;
+            plObj[QStringLiteral("unitX")] = pl.unitX;
+            plObj[QStringLiteral("unitY")] = pl.unitY;
+            plObj[QStringLiteral("unitZ")] = pl.unitZ;
+            plObj[QStringLiteral("appendUnitToTicks")] = pl.appendUnitToTicks;
+            plObj[QStringLiteral("color")] = pl.color.name(QColor::HexArgb);
+            plObj[QStringLiteral("strokeWidth")] = pl.strokeWidth;
+            plObj[QStringLiteral("fontFamily")] = pl.fontFamily;
+            plObj[QStringLiteral("fontSize")] = pl.fontSize;
+
+            QJsonArray ptsArr;
+            for (const auto& pt : pl.points) {
+                QJsonObject po;
+                po[QStringLiteral("x")] = pt.x;
+                po[QStringLiteral("y")] = pt.y;
+                po[QStringLiteral("z")] = pt.z;
+                if (!pt.label.isEmpty()) {
+                    po[QStringLiteral("label")] = pt.label;
+                }
+                po[QStringLiteral("color")] = pt.color.name(QColor::HexArgb);
+                po[QStringLiteral("vec")] = pt.drawVectorFromOrigin;
+                ptsArr.append(po);
+            }
+            plObj[QStringLiteral("points")] = ptsArr;
+            planesArr.append(plObj);
+        }
+        pObj[QStringLiteral("planes")] = planesArr;
         pagesArr.append(pObj);
     }
     root[QStringLiteral("pages")] = pagesArr;
@@ -435,6 +503,69 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
                 pg.maths.push_back(std::move(mi));
             }
         }
+
+        auto ticksFromJson = [](const QJsonArray& arr) {
+            QVector<PlaneTick> out;
+            for (const auto& tv : arr) {
+                const QJsonObject to = tv.toObject();
+                PlaneTick tk;
+                tk.value = to.value(QStringLiteral("v")).toDouble();
+                tk.label = to.value(QStringLiteral("l")).toString();
+                out.push_back(std::move(tk));
+            }
+            return out;
+        };
+
+        for (const auto& plVal : pObj.value(QStringLiteral("planes")).toArray()) {
+            const QJsonObject plObj = plVal.toObject();
+            PlaneItem pl;
+            pl.id = nextItemId();
+            pl.originPage = QPointF(plObj.value(QStringLiteral("ox")).toDouble(306.0),
+                                    plObj.value(QStringLiteral("oy")).toDouble(396.0));
+            pl.pixelsPerUnit = std::clamp(plObj.value(QStringLiteral("ppu")).toDouble(22.0), 4.0, 120.0);
+            pl.is3D = plObj.value(QStringLiteral("is3D")).toBool(false);
+            pl.showPosX = plObj.value(QStringLiteral("showPosX")).toBool(true);
+            pl.showNegX = plObj.value(QStringLiteral("showNegX")).toBool(true);
+            pl.showPosY = plObj.value(QStringLiteral("showPosY")).toBool(true);
+            pl.showNegY = plObj.value(QStringLiteral("showNegY")).toBool(true);
+            pl.showPosZ = plObj.value(QStringLiteral("showPosZ")).toBool(true);
+            pl.showNegZ = plObj.value(QStringLiteral("showNegZ")).toBool(false);
+            pl.minX = plObj.value(QStringLiteral("minX")).toDouble(-5.0);
+            pl.maxX = plObj.value(QStringLiteral("maxX")).toDouble(5.0);
+            pl.minY = plObj.value(QStringLiteral("minY")).toDouble(-5.0);
+            pl.maxY = plObj.value(QStringLiteral("maxY")).toDouble(5.0);
+            pl.minZ = plObj.value(QStringLiteral("minZ")).toDouble(-4.0);
+            pl.maxZ = plObj.value(QStringLiteral("maxZ")).toDouble(4.0);
+            pl.ticksX = ticksFromJson(plObj.value(QStringLiteral("ticksX")).toArray());
+            pl.ticksY = ticksFromJson(plObj.value(QStringLiteral("ticksY")).toArray());
+            pl.ticksZ = ticksFromJson(plObj.value(QStringLiteral("ticksZ")).toArray());
+            pl.showGridLines = plObj.value(QStringLiteral("showGridLines")).toBool(true);
+            pl.showOriginZero = plObj.value(QStringLiteral("showOriginZero")).toBool(true);
+            pl.axisLabelX = plObj.value(QStringLiteral("axisLabelX")).toString(QStringLiteral("x"));
+            pl.axisLabelY = plObj.value(QStringLiteral("axisLabelY")).toString(QStringLiteral("y"));
+            pl.axisLabelZ = plObj.value(QStringLiteral("axisLabelZ")).toString(QStringLiteral("z"));
+            pl.unitX = plObj.value(QStringLiteral("unitX")).toString();
+            pl.unitY = plObj.value(QStringLiteral("unitY")).toString();
+            pl.unitZ = plObj.value(QStringLiteral("unitZ")).toString();
+            pl.appendUnitToTicks = plObj.value(QStringLiteral("appendUnitToTicks")).toBool(false);
+            pl.color = QColor(plObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
+            pl.strokeWidth = plObj.value(QStringLiteral("strokeWidth")).toDouble(1.45);
+            pl.fontFamily = plObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
+            pl.fontSize = plObj.value(QStringLiteral("fontSize")).toDouble(10.0);
+
+            for (const auto& ptVal : plObj.value(QStringLiteral("points")).toArray()) {
+                const QJsonObject po = ptVal.toObject();
+                PlanePoint pt;
+                pt.x = po.value(QStringLiteral("x")).toDouble();
+                pt.y = po.value(QStringLiteral("y")).toDouble();
+                pt.z = po.value(QStringLiteral("z")).toDouble();
+                pt.label = po.value(QStringLiteral("label")).toString();
+                pt.color = QColor(po.value(QStringLiteral("color")).toString(QStringLiteral("#ffc85a48")));
+                pt.drawVectorFromOrigin = po.value(QStringLiteral("vec")).toBool(false);
+                pl.points.push_back(std::move(pt));
+            }
+            pg.planes.push_back(std::move(pl));
+        }
         nb.pages.push_back(std::move(pg));
     }
 
@@ -483,6 +614,9 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
                 painter.drawImage(im.rect, im.image);
                 painter.restore();
             }
+        }
+        for (const auto& pl : pg.planes) {
+            PlaneRenderer::render(painter, pl);
         }
         for (const auto& s : pg.strokes) {
             if (s.layer == 0) {
@@ -657,6 +791,15 @@ QVector<SearchMatch> NotebookIO::searchNotebooks(const QString& rootDir, const Q
                 for (const auto& m : pg.maths) {
                     const QString plain = MathLayout::toSearchableText(m.latex);
                     if (plain.toLower().contains(q) || m.latex.toLower().contains(q)) {
+                        textSnippet = plain.left(80);
+                        break;
+                    }
+                }
+            }
+            if (textSnippet.isEmpty() && !q.isEmpty()) {
+                for (const auto& pl : pg.planes) {
+                    const QString plain = PlaneRenderer::searchableText(pl);
+                    if (plain.toLower().contains(q)) {
                         textSnippet = plain.left(80);
                         break;
                     }

@@ -1,5 +1,6 @@
 #include "ui/CanvasWidget.h"
 #include "model/MathLayout.h"
+#include "model/PlaneRenderer.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -772,7 +773,7 @@ void CanvasWidget::recolorSelection(const QColor& c) {
         return;
     }
     if (m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty() &&
-        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
+        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() && m_selectedPlaneIds.isEmpty()) {
         return;
     }
     Page& pg = m_notebook->pages[m_selectionPage];
@@ -800,6 +801,12 @@ void CanvasWidget::recolorSelection(const QColor& c) {
     for (auto& m : pg.maths) {
         if (m_selectedMathIds.contains(m.id)) {
             m.color = c;
+            changed = true;
+        }
+    }
+    for (auto& pl : pg.planes) {
+        if (m_selectedPlaneIds.contains(pl.id)) {
+            pl.color = c;
             changed = true;
         }
     }
@@ -1742,6 +1749,16 @@ void CanvasWidget::renderPageItems(QPainter& p,
         }
         return true;
     };
+    auto wantPlane = [&](const PlaneItem& pl) {
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedPlaneIds.contains(pl.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !PlaneRenderer::bounds(pl).intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
+    };
 
     for (const auto& im : pg.images) {
         if (!im.image.isNull() && wantImage(im)) {
@@ -1754,6 +1771,11 @@ void CanvasWidget::renderPageItems(QPainter& p,
     for (const auto& s : pg.strokes) {
         if (s.layer == 0 && wantStroke(s)) {
             renderStroke(p, s);
+        }
+    }
+    for (const auto& pl : pg.planes) {
+        if (wantPlane(pl)) {
+            PlaneRenderer::render(p, pl);
         }
     }
     for (const auto& s : pg.strokes) {
@@ -2283,6 +2305,12 @@ void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
             return;
         }
     }
+    for (int i = pg.planes.size() - 1; i >= 0; --i) {
+        if (PlaneRenderer::bounds(pg.planes[i]).contains(pt)) {
+            emit editPlaneRequested(pgIdx, pg.planes[i].id);
+            return;
+        }
+    }
     if (m_tool == ToolKind::Text) {
         editOrCreateText(pgIdx, pt);
     }
@@ -2530,24 +2558,47 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
             }
             double liveSx = sx;
             double liveSy = sy;
+            const bool soloImageSelected =
+                !m_selectedImageIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
+                m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() &&
+                m_selectedMathIds.isEmpty() && m_selectedPlaneIds.isEmpty();
+            const bool soloPlaneSelected =
+                !m_selectedPlaneIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
+                m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() &&
+                m_selectedMathIds.isEmpty() && m_selectedImageIds.isEmpty();
             for (int i = 0; i < pg.images.size() && i < m_beforeEditSnapshot.images.size(); ++i) {
                 if (m_selectedImageIds.contains(pg.images[i].id)) {
                     const QRectF& origR = m_beforeEditSnapshot.images[i].rect;
                     double imgSx = sx;
                     double imgSy = sy;
-                    if (!m_selectedImageIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
-                        m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty()) {
-                        if (!(QApplication::keyboardModifiers() & Qt::AltModifier)) {
-                            imgSx = imgSy = std::max(sx, sy);
-                            liveSx = imgSx;
-                            liveSy = imgSy;
-                        }
+                    if (soloImageSelected && !(QApplication::keyboardModifiers() & Qt::AltModifier)) {
+                        imgSx = imgSy = std::max(sx, sy);
+                        liveSx = imgSx;
+                        liveSy = imgSy;
                     }
                     pg.images[i].rect = QRectF(
                         anchor.x() + (origR.x() - anchor.x()) * imgSx,
                         anchor.y() + (origR.y() - anchor.y()) * imgSy,
                         std::max(16.0, origR.width() * imgSx),
                         std::max(16.0, origR.height() * imgSy));
+                }
+            }
+            for (int i = 0; i < pg.planes.size() && i < m_beforeEditSnapshot.planes.size(); ++i) {
+                if (m_selectedPlaneIds.contains(pg.planes[i].id)) {
+                    const PlaneItem& origPl = m_beforeEditSnapshot.planes[i];
+                    // Always preserve uniform 1:1 geometric scale on coordinate planes (zero aspect deformation!).
+                    const double uniScale = soloPlaneSelected ? std::max(sx, sy) : std::min(sx, sy);
+                    const double newPpu = std::clamp(origPl.pixelsPerUnit * uniScale, 6.0, 96.0);
+                    const double actualScale = newPpu / std::max(1.0, origPl.pixelsPerUnit);
+                    pg.planes[i] = origPl;
+                    pg.planes[i].pixelsPerUnit = newPpu;
+                    pg.planes[i].fontSize = std::clamp(origPl.fontSize * std::clamp(actualScale, 0.72, 1.35), 7.0, 16.0);
+                    pg.planes[i].originPage = QPointF(
+                        anchor.x() + (origPl.originPage.x() - anchor.x()) * actualScale,
+                        anchor.y() + (origPl.originPage.y() - anchor.y()) * actualScale);
+                    if (soloPlaneSelected) {
+                        liveSx = liveSy = actualScale;
+                    }
                 }
             }
             m_cachedSelBox = QRectF(anchor.x(), anchor.y(),
@@ -2685,6 +2736,11 @@ void CanvasWidget::endPointer() {
                 for (auto& im : pg.images) {
                     if (m_selectedImageIds.contains(im.id)) {
                         im.rect.translate(totalDelta);
+                    }
+                }
+                for (auto& pl : pg.planes) {
+                    if (m_selectedPlaneIds.contains(pl.id)) {
+                        pl.originPage += totalDelta;
                     }
                 }
                 pushPageSnapshot(pgIdx, QStringLiteral("Mover selección"), m_beforeEditSnapshot);
@@ -3225,6 +3281,12 @@ QRectF CanvasWidget::selectionBounds(int pageIdx) const {
     for (const auto& im : pg.images) {
         if (m_selectedImageIds.contains(im.id)) {
             box = box.isEmpty() ? im.rect : box.united(im.rect);
+        }
+    }
+    for (const auto& pl : pg.planes) {
+        if (m_selectedPlaneIds.contains(pl.id)) {
+            const QRectF pb = PlaneRenderer::bounds(pl);
+            box = box.isEmpty() ? pb : box.united(pb);
         }
     }
     return box;
@@ -4217,66 +4279,111 @@ void CanvasWidget::beautifySelectionOrPage(const BeautifyOptions& opts) {
     }
 }
 
-void CanvasWidget::insertCartesian2D() {
+QPointF CanvasWidget::suggestedNewPlaneOrigin(int& pageIdxOut) const {
+    if (!m_notebook || m_notebook->pages.isEmpty()) {
+        pageIdxOut = 0;
+        return QPointF(306.0, 396.0);
+    }
+    pageIdxOut = visibleCenterPage();
+    const Page& pg = m_notebook->pages[pageIdxOut];
+    const QRect vis = visibleRegion().boundingRect();
+    const QPointF raw = vis.isEmpty()
+                            ? QPointF(pg.width * 0.5, pg.height * 0.42)
+                            : widgetToPage(pageIdxOut, QPointF(pageRectWidget(pageIdxOut).center().x(), vis.center().y()));
+    const QPointF snapped = Beautifier::snapPointToGrid(raw, pg.gridSize);
+    return QPointF(std::clamp(snapped.x(), 140.0, std::max(140.0, pg.width - 140.0)),
+                   std::clamp(snapped.y(), 140.0, std::max(140.0, pg.height - 140.0)));
+}
+
+void CanvasWidget::insertPlane(PlaneItem plane) {
     if (!m_notebook || m_notebook->pages.isEmpty()) {
         return;
     }
-    const int pgIdx = visibleCenterPage();
+    int pgIdx = 0;
+    const QPointF defaultOrigin = suggestedNewPlaneOrigin(pgIdx);
     Page& pg = m_notebook->pages[pgIdx];
     Page before = pg;
 
-    const QRect vis = visibleRegion().boundingRect();
-    const QPointF center = Beautifier::snapPointToGrid(
-        widgetToPage(pgIdx, QPointF(pageRectWidget(pgIdx).center().x(), vis.center().y())), pg.gridSize);
-    const QPointF clamped(std::clamp(center.x(), 140.0, pg.width - 140.0),
-                          std::clamp(center.y(), 140.0, pg.height - 140.0));
+    if (plane.id == 0) {
+        plane.id = nextItemId();
+    }
+    if (plane.originPage.isNull()) {
+        plane.originPage = defaultOrigin;
+    }
+    if (plane.fontFamily.isEmpty()) {
+        plane.fontFamily = m_textFontFamily;
+    }
+    pg.planes.push_back(plane);
 
-    const GeneratedDiagram diag = Beautifier::makeCartesian2D(clamped, pg.gridSize * 6.0, pg.gridSize, m_color, std::max(1.3, m_strokeWidth));
     clearSelection(false);
     m_selectionPage = pgIdx;
-    for (const auto& s : diag.strokes) {
-        pg.strokes.push_back(s);
-        m_selectedStrokeIds.insert(s.id);
-    }
-    for (auto t : diag.texts) {
-        t.fontFamily = m_textFontFamily;
-        pg.texts.push_back(t);
-        m_selectedTextIds.insert(t.id);
-    }
-    pushPageSnapshot(pgIdx, QStringLiteral("Plano 2D (±X, ±Y)"), before);
+    m_selectedPlaneIds.insert(plane.id);
+    pushPageSnapshot(pgIdx, plane.is3D ? QStringLiteral("Insertar plano 3D") : QStringLiteral("Insertar plano 2D"), before);
+    setTool(ToolKind::Lasso);
+    emit toolChangedExternally(ToolKind::Lasso);
     emit selectionChanged(true);
-    emit statusMessage(QStringLiteral("Plano 2D (4 cuadrantes) insertado."));
+    emit statusMessage(plane.is3D ? QStringLiteral("Plano 3D insertado (doble clic para editar).")
+                                  : QStringLiteral("Plano 2D insertado (doble clic para editar)."));
+}
+
+bool CanvasWidget::updatePlane(int pageIdx, uint64_t planeId, const PlaneItem& updated) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return false;
+    }
+    Page& pg = m_notebook->pages[pageIdx];
+    for (int i = 0; i < pg.planes.size(); ++i) {
+        if (pg.planes[i].id == planeId) {
+            Page before = pg;
+            PlaneItem copy = updated;
+            copy.id = planeId;
+            if (copy.originPage.isNull()) {
+                copy.originPage = pg.planes[i].originPage;
+            }
+            pg.planes[i] = std::move(copy);
+            clearSelection(false);
+            m_selectionPage = pageIdx;
+            m_selectedPlaneIds.insert(planeId);
+            m_selBoxDirty = true;
+            pushPageSnapshot(pageIdx, QStringLiteral("Editar plano"), before);
+            emit selectionChanged(true);
+            emit statusMessage(QStringLiteral("Plano actualizado."));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CanvasWidget::hasSelectedPlane() const {
+    int pg = -1;
+    PlaneItem dummy;
+    return selectedPlaneCopy(pg, dummy);
+}
+
+bool CanvasWidget::selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const {
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedPlaneIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& pl : pg.planes) {
+        if (m_selectedPlaneIds.contains(pl.id)) {
+            pageIdxOut = m_selectionPage;
+            planeOut = pl;
+            return true;
+        }
+    }
+    return false;
+}
+
+void CanvasWidget::insertCartesian2D() {
+    int pgIdx = 0;
+    const QPointF origin = suggestedNewPlaneOrigin(pgIdx);
+    insertPlane(PlaneRenderer::makeDefaultPlane(false, origin, m_color, std::max(1.3, m_strokeWidth), m_textFontFamily));
 }
 
 void CanvasWidget::insertCartesian3D() {
-    if (!m_notebook || m_notebook->pages.isEmpty()) {
-        return;
-    }
-    const int pgIdx = visibleCenterPage();
-    Page& pg = m_notebook->pages[pgIdx];
-    Page before = pg;
-
-    const QRect vis = visibleRegion().boundingRect();
-    const QPointF center = Beautifier::snapPointToGrid(
-        widgetToPage(pgIdx, QPointF(pageRectWidget(pgIdx).center().x(), vis.center().y())), pg.gridSize);
-    const QPointF clamped(std::clamp(center.x(), 150.0, pg.width - 150.0),
-                          std::clamp(center.y(), 150.0, pg.height - 150.0));
-
-    const GeneratedDiagram diag = Beautifier::makeCartesian3D(clamped, pg.gridSize * 6.5, pg.gridSize, m_color, std::max(1.3, m_strokeWidth));
-    clearSelection(false);
-    m_selectionPage = pgIdx;
-    for (const auto& s : diag.strokes) {
-        pg.strokes.push_back(s);
-        m_selectedStrokeIds.insert(s.id);
-    }
-    for (auto t : diag.texts) {
-        t.fontFamily = m_textFontFamily;
-        pg.texts.push_back(t);
-        m_selectedTextIds.insert(t.id);
-    }
-    pushPageSnapshot(pgIdx, QStringLiteral("Plano 3D (X, Y, Z)"), before);
-    emit selectionChanged(true);
-    emit statusMessage(QStringLiteral("Plano 3D (X, Y, Z) insertado."));
+    int pgIdx = 0;
+    const QPointF origin = suggestedNewPlaneOrigin(pgIdx);
+    insertPlane(PlaneRenderer::makeDefaultPlane(true, origin, m_color, std::max(1.3, m_strokeWidth), m_textFontFamily));
 }
 
 void CanvasWidget::deleteSelection() {
@@ -4313,6 +4420,11 @@ void CanvasWidget::deleteSelection() {
             pg.images.removeAt(i);
         }
     }
+    for (int i = pg.planes.size() - 1; i >= 0; --i) {
+        if (m_selectedPlaneIds.contains(pg.planes[i].id)) {
+            pg.planes.removeAt(i);
+        }
+    }
     clearSelection(false);
     pushPageSnapshot(m_selectionPage, QStringLiteral("Eliminar selección"), before);
     emit selectionChanged(false);
@@ -4328,6 +4440,7 @@ void CanvasWidget::copySelection() {
     m_clipboardTexts.clear();
     m_clipboardMaths.clear();
     m_clipboardImages.clear();
+    m_clipboardPlanes.clear();
     for (const auto& s : pg.strokes) {
         if (m_selectedStrokeIds.contains(s.id)) {
             m_clipboardStrokes.push_back(s);
@@ -4353,8 +4466,14 @@ void CanvasWidget::copySelection() {
             m_clipboardImages.push_back(im);
         }
     }
+    for (const auto& pl : pg.planes) {
+        if (m_selectedPlaneIds.contains(pl.id)) {
+            m_clipboardPlanes.push_back(pl);
+        }
+    }
     if (!m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
-        !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() || !m_clipboardImages.isEmpty()) {
+        !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
+        !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty()) {
         m_internalClipboardActive = true;
         emit statusMessage(QStringLiteral("Selección copiada."));
     }
@@ -4396,7 +4515,7 @@ void CanvasWidget::insertPastedText(const QString& text) {
 void CanvasWidget::pasteClipboard() {
     const bool hasInternal = !m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
                              !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
-                             !m_clipboardImages.isEmpty();
+                             !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty();
     if (!m_internalClipboardActive || !hasInternal) {
         if (const auto* cb = QApplication::clipboard()) {
             const QImage clipImg = cb->image();
@@ -4456,6 +4575,12 @@ void CanvasWidget::pasteClipboard() {
         pg.images.push_back(im);
         m_selectedImageIds.insert(im.id);
     }
+    for (auto pl : m_clipboardPlanes) {
+        pl.id = nextItemId();
+        pl.originPage += QPointF(18.0, 18.0);
+        pg.planes.push_back(pl);
+        m_selectedPlaneIds.insert(pl.id);
+    }
     m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Pegar"), before);
     emit selectionChanged(true);
@@ -4485,6 +4610,9 @@ void CanvasWidget::selectAllOnCurrentPage() {
     for (const auto& im : pg.images) {
         m_selectedImageIds.insert(im.id);
     }
+    for (const auto& pl : pg.planes) {
+        m_selectedPlaneIds.insert(pl.id);
+    }
     m_selBoxDirty = true;
     setTool(ToolKind::Lasso);
     emit toolChangedExternally(ToolKind::Lasso);
@@ -4494,7 +4622,8 @@ void CanvasWidget::selectAllOnCurrentPage() {
 
 bool CanvasWidget::hasSelection() const {
     return !m_selectedStrokeIds.isEmpty() || !m_selectedWordHighlightIds.isEmpty() ||
-           !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() || !m_selectedImageIds.isEmpty();
+           !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() ||
+           !m_selectedImageIds.isEmpty() || !m_selectedPlaneIds.isEmpty();
 }
 
 void CanvasWidget::clearSelection(bool emitSignal) {
@@ -4504,6 +4633,7 @@ void CanvasWidget::clearSelection(bool emitSignal) {
     m_selectedTextIds.clear();
     m_selectedMathIds.clear();
     m_selectedImageIds.clear();
+    m_selectedPlaneIds.clear();
     m_excludeSelectionFromCache = false;
     m_draggingSelection = false;
     m_scalingSelection = false;
@@ -4570,6 +4700,14 @@ void CanvasWidget::selectItemsByShape(int pageIdx,
         }
         if (m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() &&
             m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty()) {
+            for (int i = pg.planes.size() - 1; i >= 0; --i) {
+                if (PlaneRenderer::bounds(pg.planes[i]).contains(clickPt)) {
+                    m_selectedPlaneIds.insert(pg.planes[i].id);
+                    break;
+                }
+            }
+        }
+        if (!hasSelection()) {
             for (int i = pg.images.size() - 1; i >= 0; --i) {
                 if (pg.images[i].rect.contains(clickPt)) {
                     m_selectedImageIds.insert(pg.images[i].id);
@@ -4638,6 +4776,16 @@ void CanvasWidget::selectItemsByShape(int pageIdx,
                                     (rectOverlapFraction(im.rect, rectShape) >= 0.40 && QPolygonF(im.rect).intersects(polyShape)));
             if (hit) {
                 m_selectedImageIds.insert(im.id);
+            }
+        }
+        for (const auto& pl : pg.planes) {
+            const QRectF pb = PlaneRenderer::bounds(pl);
+            const bool hit = isRectMode
+                                 ? (rectShape.contains(pb.center()) || rectOverlapFraction(pb, rectShape) >= 0.30)
+                                 : (polyShape.containsPoint(pb.center(), Qt::OddEvenFill) ||
+                                    (rectOverlapFraction(pb, rectShape) >= 0.40 && QPolygonF(pb).intersects(polyShape)));
+            if (hit) {
+                m_selectedPlaneIds.insert(pl.id);
             }
         }
     }

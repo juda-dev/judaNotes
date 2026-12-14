@@ -125,6 +125,9 @@ private:
     void insertMathSymbol(const QString& unicodeGlyph, const QString& latexToken, const QString& displayName);
     void syncToolButton(ToolKind kind);
     void openMathTemplateDialog(const QString& templateId);
+    void openCreatePlaneDialog(bool is3D);
+    void openEditSelectedPlaneDialog();
+    void openEditPlaneDialog(int pageIdx, uint64_t planeId);
 
     QString m_workspaceDir;
     QVector<OpenNotebookTab> m_tabs;

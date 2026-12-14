@@ -1,8 +1,10 @@
 #include "ui/MainWindow.h"
 
 #include "io/NotebookIO.h"
+#include "model/PlaneRenderer.h"
 #include "ui/CanvasWidget.h"
 #include "ui/MathTemplateDialog.h"
+#include "ui/PlaneEditorDialog.h"
 #include "ui/StylusPopupHelper.h"
 
 #include <QAction>
@@ -236,6 +238,7 @@ void MainWindow::setupUi() {
         m_updatingUi = false;
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
+    connect(m_canvas, &CanvasWidget::editPlaneRequested, this, &MainWindow::openEditPlaneDialog);
     connect(m_canvas, &CanvasWidget::statusMessage, this, [this](const QString& msg) {
         showFooterMessage(msg, 4500);
     });
@@ -973,20 +976,22 @@ void MainWindow::setupMenuAndToolbars() {
 
     // Planes & Grid Patches dropdown.
     auto* btnPlanes = new QToolButton(this);
+    btnPlanes->setObjectName(QStringLiteral("btnPlanesMenu"));
     btnPlanes->setText(QStringLiteral("❖ Planos"));
     btnPlanes->setPopupMode(QToolButton::InstantPopup);
-    btnPlanes->setToolTip(QStringLiteral("Planos cartesianos 2D/3D, pedacitos de cuadrícula e imán"));
+    btnPlanes->setToolTip(QStringLiteral("Crear o editar planos cartesianos 2D/3D (ejes, líneas, unidades y puntos), pedazos de cuadrícula e imán"));
     auto* mPlanes = new QMenu(btnPlanes);
-    mPlanes->addAction(QStringLiteral("✚ Insertar Plano 2D (±X, ±Y)"), this, [this]() {
-        m_canvas->insertCartesian2D();
-        syncToolButton(ToolKind::Lasso);
-        m_canvas->setTool(ToolKind::Lasso);
+    auto* actPlane2D = mPlanes->addAction(QStringLiteral("✚ Crear Plano 2D personalizado..."), this, [this]() {
+        openCreatePlaneDialog(false);
     });
-    mPlanes->addAction(QStringLiteral("❖ Insertar Plano 3D (X, Y, Z)"), this, [this]() {
-        m_canvas->insertCartesian3D();
-        syncToolButton(ToolKind::Lasso);
-        m_canvas->setTool(ToolKind::Lasso);
+    actPlane2D->setObjectName(QStringLiteral("actCreatePlane2D"));
+    auto* actPlane3D = mPlanes->addAction(QStringLiteral("❖ Crear Plano 3D (X, Y, Z) personalizado..."), this, [this]() {
+        openCreatePlaneDialog(true);
     });
+    actPlane3D->setObjectName(QStringLiteral("actCreatePlane3D"));
+    auto* actEditPlane = mPlanes->addAction(QStringLiteral("✎ Editar plano seleccionado (líneas, unidades, puntos)..."),
+                                            this, &MainWindow::openEditSelectedPlaneDialog);
+    actEditPlane->setObjectName(QStringLiteral("actEditSelectedPlane"));
     mPlanes->addSeparator();
     mPlanes->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
                                         QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
@@ -2801,6 +2806,65 @@ void MainWindow::openMathTemplateDialog(const QString& templateId) {
         QStringLiteral("Fórmula insertada (%1 pt). Si dejaste cuadros [ ], rellénalos con tu lápiz.")
             .arg(QString::number(chosenSize, 'g', 3)),
         4000);
+}
+
+void MainWindow::openCreatePlaneDialog(bool is3D) {
+    if (!m_canvas || !currentNotebookPtr()) {
+        return;
+    }
+    int pgIdx = 0;
+    const QPointF origin = m_canvas->suggestedNewPlaneOrigin(pgIdx);
+    const PlaneItem initial = PlaneRenderer::makeDefaultPlane(
+        is3D, origin, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
+
+    PlaneEditorDialog dlg(initial, false, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        m_canvas->insertPlane(dlg.resultPlane());
+    }
+}
+
+void MainWindow::openEditSelectedPlaneDialog() {
+    if (!m_canvas) {
+        return;
+    }
+    int pgIdx = -1;
+    PlaneItem existing;
+    if (!m_canvas->selectedPlaneCopy(pgIdx, existing)) {
+        Notebook* nb = currentNotebookPtr();
+        const int curPg = std::clamp(m_canvas->currentPageIndex(), 0,
+                                     nb && !nb->pages.isEmpty() ? static_cast<int>(nb->pages.size()) - 1 : 0);
+        if (nb && curPg < nb->pages.size() && nb->pages[curPg].planes.size() == 1) {
+            pgIdx = curPg;
+            existing = nb->pages[curPg].planes.first();
+        } else {
+            showFooterMessage(QStringLiteral("Selecciona un plano (o haz doble clic sobre él) para editarlo."), 3500);
+            return;
+        }
+    }
+    openEditPlaneDialog(pgIdx, existing.id);
+}
+
+void MainWindow::openEditPlaneDialog(int pageIdx, uint64_t planeId) {
+    Notebook* nb = currentNotebookPtr();
+    if (!m_canvas || !nb || pageIdx < 0 || pageIdx >= nb->pages.size()) {
+        return;
+    }
+    PlaneItem existing;
+    bool found = false;
+    for (const auto& pl : nb->pages[pageIdx].planes) {
+        if (pl.id == planeId) {
+            existing = pl;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    PlaneEditorDialog dlg(existing, true, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        m_canvas->updatePlane(pageIdx, planeId, dlg.resultPlane());
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

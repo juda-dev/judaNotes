@@ -142,6 +142,7 @@ private:
     QLabel* m_lblInkHint = nullptr;
     QFrame* m_grpInk = nullptr;
     QToolButton* m_btnToggleInk = nullptr;
+    QToolButton* m_btnWrapParens = nullptr;
 
     QFrame* m_grpSheet = nullptr;
     QToolButton* m_btnToggleSheet = nullptr;

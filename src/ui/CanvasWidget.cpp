@@ -4055,6 +4055,41 @@ void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
     emit statusMessage(QStringLiteral("Símbolo / fórmula insertada (%1 pt). Arrástrala para ubicarla.").arg(QString::number(mi.fontSize, 'g', 3)));
 }
 
+bool CanvasWidget::wrapSelectedMathInDelimiters(const QString& openDelim, const QString& closeDelim) {
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() ||
+        m_selectedMathIds.isEmpty()) {
+        return false;
+    }
+    Page& pg = m_notebook->pages[m_selectionPage];
+    Page before = pg;
+    int touched = 0;
+    int updatedCount = 0;
+    for (auto& m : pg.maths) {
+        if (!m_selectedMathIds.contains(m.id)) {
+            continue;
+        }
+        ++touched;
+        const QString prev = MathLayout::normalizeLatex(m.latex);
+        const QString wrapped = MathLayout::wrapInScaledDelimiters(prev, openDelim, closeDelim);
+        if (!wrapped.isEmpty() && wrapped != prev) {
+            m.latex = wrapped;
+            ++updatedCount;
+        }
+    }
+    if (touched == 0) {
+        return false;
+    }
+    if (updatedCount > 0) {
+        m_selBoxDirty = true;
+        pushPageSnapshot(m_selectionPage, QStringLiteral("Envolver fórmula en paréntesis"), before);
+        emit selectionChanged(true);
+        emit statusMessage(QStringLiteral("Fórmula(s) envuelta(s) con paréntesis adaptables (%1).").arg(updatedCount));
+    } else {
+        emit statusMessage(QStringLiteral("La fórmula seleccionada ya tiene paréntesis adaptables completos."));
+    }
+    return true;
+}
+
 QPixmap CanvasWidget::grabVisibleSheetFragment() {
     if (!m_notebook || m_notebook->pages.isEmpty() || m_layouts.isEmpty()) {
         return {};

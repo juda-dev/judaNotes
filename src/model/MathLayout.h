@@ -52,6 +52,12 @@ public:
     /// terms) onto `item`. Sets `shiftXOut` when left-side insertions widen `item` leftward.
     static bool applyContextualEdit(MathItem& item, const QRectF& strokeBounds, const QString& rawNewLatex, double& shiftXOut);
 
+    /// Wraps a LaTeX expression in full-height auto-scaling delimiters (e.g. `\left(...\right)`),
+    /// upgrading any accidental tiny outer parentheses `(...)` or `[...]`.
+    static QString wrapInScaledDelimiters(const QString& latex,
+                                          const QString& openDelim = QStringLiteral("\\left("),
+                                          const QString& closeDelim = QStringLiteral("\\right)"));
+
     /// Estimates a clean plain-text search snippet from a LaTeX expression.
     static QString toSearchableText(const QString& latex);
 };

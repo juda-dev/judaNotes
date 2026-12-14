@@ -2007,6 +2007,18 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
                                strokeBounds.top() <= itemBox.bottom() + 10.0);
 
     // 1) Paired delimiters ("()" / "[]" / "{}") drawn wrapping an existing sub-expression inside `item`.
+    auto hasTallSyntax = [](const QString& s) {
+        return s.contains(QStringLiteral("\\frac")) ||
+               s.contains(QStringLiteral("\\dfrac")) ||
+               s.contains(QStringLiteral("\\sum")) ||
+               s.contains(QStringLiteral("\\int")) ||
+               s.contains(QStringLiteral("\\iint")) ||
+               s.contains(QStringLiteral("\\iiint")) ||
+               s.contains(QStringLiteral("\\prod")) ||
+               s.contains(QStringLiteral("\\sqrt")) ||
+               s.contains(QStringLiteral("\\begin{"));
+    };
+
     const bool isParenPair = (rep == QStringLiteral("()") || rep == QStringLiteral("\\left(\\right)"));
     const bool isBracketPair = (rep == QStringLiteral("[]") || rep == QStringLiteral("\\left[\\right]"));
     const bool isBracePair = (rep == QStringLiteral("{}") || rep == QStringLiteral("\\{\\}") || rep == QStringLiteral("\\left\\{\\right\\}"));
@@ -2057,9 +2069,7 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
         if (minStart >= 0 && maxEnd > minStart && maxEnd <= norm.size()) {
             maxEnd = skipTrailingScripts(maxEnd);
             const QString innerSpan = norm.mid(minStart, maxEnd - minStart);
-            const bool tall = innerSpan.contains(QStringLiteral("\\frac")) ||
-                              innerSpan.contains(QStringLiteral("\\sum")) ||
-                              innerSpan.contains(QStringLiteral("\\int"));
+            const bool tall = hasTallSyntax(innerSpan);
             QString openD = isBracketPair ? QStringLiteral("[") : (isBracePair ? QStringLiteral("\\{") : QStringLiteral("("));
             QString closeD = isBracketPair ? QStringLiteral("]") : (isBracePair ? QStringLiteral("\\}") : QStringLiteral(")"));
             if (tall && !isBracePair) {
@@ -2086,51 +2096,147 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
     const bool isCloseDelim = (rep == QStringLiteral(")") || rep == QStringLiteral("]") ||
                                rep == QStringLiteral("\\right)") || rep == QStringLiteral("\\right]"));
     if ((isOpenDelim || isCloseDelim) && sameVertBand) {
+        struct DelimTok {
+            int pos = -1;
+            int len = 0;
+            bool isOpen = false;
+            bool hasScalePrefix = false; // \left or \right
+        };
+        auto tokenizeDelims = [](const QString& s, QChar openCh, QChar closeCh) {
+            QVector<DelimTok> out;
+            int i = 0;
+            while (i < s.size()) {
+                if (s.mid(i).startsWith(QStringLiteral("\\left")) && i + 5 < s.size() && s.at(i + 5) == openCh) {
+                    out.push_back({i, 6, true, true});
+                    i += 6;
+                    continue;
+                }
+                if (s.mid(i).startsWith(QStringLiteral("\\right")) && i + 6 < s.size() && s.at(i + 6) == closeCh) {
+                    out.push_back({i, 7, false, true});
+                    i += 7;
+                    continue;
+                }
+                if (s.at(i) == openCh && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+                    out.push_back({i, 1, true, false});
+                } else if (s.at(i) == closeCh && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+                    out.push_back({i, 1, false, false});
+                }
+                ++i;
+            }
+            return out;
+        };
+
         const double sbCx = strokeBounds.center().x();
-        const QString dChar = (rep.endsWith(QLatin1Char('[')) || rep.endsWith(QLatin1Char(']')))
-                                  ? (isOpenDelim ? QStringLiteral("[") : QStringLiteral("]"))
-                                  : (isOpenDelim ? QStringLiteral("(") : QStringLiteral(")"));
-        if (isOpenDelim && strokeBounds.left() <= itemBox.right() + 6.0 && strokeBounds.right() >= itemBox.left() - 28.0) {
+        const double tieTol = std::max(3.5, item.fontSize * 0.25);
+        auto pickEdgeTarget = [&](bool opening) -> const MathSlotTarget* {
             const MathSlotTarget* bestT = nullptr;
             double bestDist = 1e18;
+            int bestSpan = -1;
             for (const auto& t : targets) {
                 if (t.removeWrapperStart >= 0) continue;
-                const double d = std::abs(t.rect.left() - sbCx);
-                if (t.rect.right() >= strokeBounds.left() - 6.0 && d < bestDist) {
+                const bool inBounds = opening ? (t.rect.right() >= strokeBounds.left() - 6.0)
+                                              : (t.rect.left() <= strokeBounds.right() + 6.0);
+                if (!inBounds) continue;
+                const double d = std::abs((opening ? t.rect.left() : t.rect.right()) - sbCx);
+                const int span = t.srcEnd - t.srcStart;
+                const bool betterTie = std::abs(d - bestDist) <= tieTol &&
+                                       ((t.isMainOperator && (!bestT || !bestT->isMainOperator)) || span > bestSpan);
+                if (d + tieTol < bestDist || betterTie) {
                     bestDist = d;
+                    bestSpan = span;
                     bestT = &t;
                 }
             }
-            if (!bestT && !targets.isEmpty() && sbCx <= itemBox.left() + 8.0) {
-                bestT = &targets.first();
+            return bestT;
+        };
+
+        const bool isBracket = (rep.endsWith(QLatin1Char('[')) || rep.endsWith(QLatin1Char(']')));
+        const QChar openCh = isBracket ? QLatin1Char('[') : QLatin1Char('(');
+        const QChar closeCh = isBracket ? QLatin1Char(']') : QLatin1Char(')');
+        const QString dChar(isOpenDelim ? openCh : closeCh);
+
+        if (isOpenDelim && strokeBounds.left() <= itemBox.right() + 6.0 && strokeBounds.right() >= itemBox.left() - 28.0) {
+            int insertPos = -1;
+            if (sbCx <= itemBox.left() + 6.0) {
+                insertPos = 0;
+            } else if (const MathSlotTarget* bestT = pickEdgeTarget(true)) {
+                if (bestT->srcStart >= 0 && bestT->srcStart <= norm.size()) {
+                    insertPos = bestT->srcStart;
+                }
+            } else if (!targets.isEmpty() && sbCx <= itemBox.left() + 8.0) {
+                insertPos = 0;
             }
-            if (bestT && bestT->srcStart >= 0 && bestT->srcStart <= norm.size()) {
+            if (insertPos >= 0 && insertPos <= norm.size()) {
                 QString updated = norm;
-                updated.insert(bestT->srcStart, dChar);
+                // Find first unmatched closing delimiter after insertPos to pair with, or inspect trailing expression.
+                const auto delims = tokenizeDelims(updated, openCh, closeCh);
+                int depth = 0;
+                DelimTok matchingClose;
+                for (const auto& tk : delims) {
+                    if (tk.pos < insertPos) continue;
+                    if (tk.isOpen) {
+                        ++depth;
+                    } else if (depth == 0) {
+                        matchingClose = tk;
+                        break;
+                    } else {
+                        --depth;
+                    }
+                }
+                const int spanEnd = (matchingClose.pos >= insertPos) ? matchingClose.pos : updated.size();
+                const QString innerSpan = updated.mid(insertPos, spanEnd - insertPos);
+                if (hasTallSyntax(innerSpan)) {
+                    if (matchingClose.pos >= insertPos && !matchingClose.hasScalePrefix) {
+                        updated.replace(matchingClose.pos, matchingClose.len, QStringLiteral("\\right") + closeCh);
+                    }
+                    updated.insert(insertPos, QStringLiteral("\\left") + openCh);
+                } else {
+                    updated.insert(insertPos, dChar);
+                }
                 item.latex = normalizeLatex(updated);
-                if (bestT->srcStart == 0) {
+                if (insertPos == 0) {
                     shiftXOut = -std::max(4.5, item.fontSize * 0.34);
                 }
                 return true;
             }
         } else if (isCloseDelim && strokeBounds.right() >= itemBox.left() - 6.0 && strokeBounds.left() <= itemBox.right() + 28.0) {
-            const MathSlotTarget* bestT = nullptr;
-            double bestDist = 1e18;
-            for (const auto& t : targets) {
-                if (t.removeWrapperStart >= 0) continue;
-                const double d = std::abs(t.rect.right() - sbCx);
-                if (t.rect.left() <= strokeBounds.right() + 6.0 && d < bestDist) {
-                    bestDist = d;
-                    bestT = &t;
+            int insPos = -1;
+            if (sbCx >= itemBox.right() - 6.0) {
+                insPos = norm.size();
+            } else if (const MathSlotTarget* bestT = pickEdgeTarget(false)) {
+                if (bestT->srcEnd > 0 && bestT->srcEnd <= norm.size()) {
+                    insPos = skipTrailingScripts(bestT->srcEnd);
                 }
+            } else if (!targets.isEmpty() && sbCx >= itemBox.right() - 8.0) {
+                insPos = norm.size();
             }
-            if (!bestT && !targets.isEmpty() && sbCx >= itemBox.right() - 8.0) {
-                bestT = &targets.last();
-            }
-            if (bestT && bestT->srcEnd > 0 && bestT->srcEnd <= norm.size()) {
-                const int insPos = skipTrailingScripts(bestT->srcEnd);
+            if (insPos > 0 && insPos <= norm.size()) {
                 QString updated = norm;
-                updated.insert(insPos, dChar);
+                const auto delims = tokenizeDelims(updated, openCh, closeCh);
+                QVector<DelimTok> openStack;
+                for (const auto& tk : delims) {
+                    if (tk.pos >= insPos) break;
+                    if (tk.isOpen) {
+                        openStack.push_back(tk);
+                    } else if (!openStack.isEmpty()) {
+                        openStack.pop_back();
+                    }
+                }
+                if (!openStack.isEmpty()) {
+                    const DelimTok matchOpen = openStack.last();
+                    const int innerStart = matchOpen.pos + matchOpen.len;
+                    const QString innerSpan = updated.mid(innerStart, insPos - innerStart);
+                    if (matchOpen.hasScalePrefix) {
+                        updated.insert(insPos, QStringLiteral("\\right") + closeCh);
+                    } else if (hasTallSyntax(innerSpan)) {
+                        updated.insert(insPos, QStringLiteral("\\right") + closeCh);
+                        updated.replace(matchOpen.pos, matchOpen.len, QStringLiteral("\\left") + openCh);
+                    } else {
+                        updated.insert(insPos, dChar);
+                    }
+                } else {
+                    updated.insert(insPos, dChar);
+                }
                 item.latex = normalizeLatex(updated);
                 return true;
             }
@@ -2259,6 +2365,76 @@ bool MathLayout::applyContextualEdit(MathItem& item, const QRectF& strokeBounds,
         }
     }
     return false;
+}
+
+QString MathLayout::wrapInScaledDelimiters(const QString& latex,
+                                          const QString& openDelim,
+                                          const QString& closeDelim) {
+    QString s = normalizeLatex(latex).trimmed();
+    if (s.isEmpty()) {
+        return {};
+    }
+
+    auto matchesFullSpan = [](const QString& str, const QString& op, const QString& cl) {
+        if (!str.startsWith(op) || !str.endsWith(cl) || str.size() < op.size() + cl.size()) {
+            return false;
+        }
+        int depth = 0;
+        int i = 0;
+        while (i < str.size()) {
+            if (str.mid(i).startsWith(op)) {
+                ++depth;
+                i += op.size();
+                continue;
+            }
+            if (str.mid(i).startsWith(cl)) {
+                --depth;
+                i += cl.size();
+                if (depth == 0) {
+                    return (i == str.size());
+                }
+                if (depth < 0) {
+                    return false;
+                }
+                continue;
+            }
+            ++i;
+        }
+        return false;
+    };
+
+    // Already identically scaled from start to end -> avoid double wrapping.
+    if (matchesFullSpan(s, openDelim, closeDelim)) {
+        return s;
+    }
+
+    // Upgrade tiny plain outer delimiters matching the requested delimiter type:
+    // e.g. "(\frac{a}{b})" -> "\left(\frac{a}{b}\right)", or incomplete "(\frac{a}{b}" -> "\left(\frac{a}{b}\right)".
+    const QString plainOpen = openDelim.endsWith(QLatin1Char('[')) ? QStringLiteral("[") : QStringLiteral("(");
+    const QString plainClose = closeDelim.endsWith(QLatin1Char(']')) ? QStringLiteral("]") : QStringLiteral(")");
+    if (openDelim == QStringLiteral("\\left") + plainOpen && closeDelim == QStringLiteral("\\right") + plainClose) {
+        if (matchesFullSpan(s, plainOpen, plainClose)) {
+            s = s.mid(plainOpen.size(), s.size() - plainOpen.size() - plainClose.size()).trimmed();
+        } else {
+            int openCnt = 0;
+            int closeCnt = 0;
+            for (int i = 0; i < s.size(); ++i) {
+                if (s.at(i) == plainOpen.at(0) && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) ++openCnt;
+                if (s.at(i) == plainClose.at(0) && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) ++closeCnt;
+            }
+            if (openCnt == closeCnt + 1 && s.startsWith(plainOpen) && !s.startsWith(openDelim)) {
+                s = s.mid(plainOpen.size()).trimmed();
+            } else if (closeCnt == openCnt + 1 && s.endsWith(plainClose) && !s.endsWith(closeDelim)) {
+                s.chop(plainClose.size());
+                s = s.trimmed();
+            }
+        }
+    }
+
+    if (s.isEmpty()) {
+        return {};
+    }
+    return normalizeLatex(openDelim + s + closeDelim);
 }
 
 QString MathLayout::toSearchableText(const QString& latex) {

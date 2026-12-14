@@ -3289,6 +3289,119 @@ static void testStartupFitWidthAndHuionExpressActions() {
     std::cout << "[PASS] testStartupFitWidthAndHuionExpressActions\n";
 }
 
+static void testScaledFormulaParenthesesWrapping() {
+    // 1) Sequential single '(' then ')' around a converted tall fraction scales to \left(...\right)
+    {
+        MathItem item;
+        item.id = nextItemId();
+        item.pos = QPointF(120.0, 200.0);
+        item.latex = QStringLiteral("\\frac{a\\cdot b}{\\|a\\|\\|b\\|}");
+        item.fontFamily = QStringLiteral("Coming Soon");
+        item.fontSize = 15.0;
+
+        const QRectF b0 = MathLayout::bounds(item);
+        double shiftX = 0.0;
+        const QRectF leftStroke(b0.left() - 6.0, b0.top() - 2.0, 5.0, b0.height() + 4.0);
+        REQUIRE(MathLayout::applyContextualEdit(item, leftStroke, QStringLiteral("("), shiftX));
+        REQUIRE(item.latex.startsWith(QStringLiteral("\\left(")));
+
+        const QRectF b1 = MathLayout::bounds(item);
+        const QRectF rightStroke(b1.right() + 2.0, b1.top() - 2.0, 5.0, b1.height() + 4.0);
+        REQUIRE(MathLayout::applyContextualEdit(item, rightStroke, QStringLiteral(")"), shiftX));
+        REQUIRE(item.latex == QStringLiteral("\\left(\\frac{a \\cdot b}{\\|a\\|\\|b\\|}\\right)") ||
+                item.latex == QStringLiteral("\\left(\\frac{a\\cdot b}{\\|a\\|\\|b\\|}\\right)"));
+
+        // Verify reverse order: ')' first then '(' on tall fraction also upgrades to \left(...\right)
+        MathItem rev;
+        rev.id = nextItemId();
+        rev.pos = QPointF(120.0, 260.0);
+        rev.latex = QStringLiteral("\\frac{a}{b}");
+        rev.fontFamily = QStringLiteral("Coming Soon");
+        rev.fontSize = 15.0;
+        const QRectF rb0 = MathLayout::bounds(rev);
+        REQUIRE(MathLayout::applyContextualEdit(
+            rev, QRectF(rb0.right() + 2.0, rb0.top() - 2.0, 5.0, rb0.height() + 4.0), QStringLiteral(")"), shiftX));
+        REQUIRE(rev.latex == QStringLiteral("\\frac{a}{b})"));
+        const QRectF rb1 = MathLayout::bounds(rev);
+        REQUIRE(MathLayout::applyContextualEdit(
+            rev, QRectF(rb1.left() - 6.0, rb1.top() - 2.0, 5.0, rb1.height() + 4.0), QStringLiteral("("), shiftX));
+        REQUIRE(rev.latex == QStringLiteral("\\left(\\frac{a}{b}\\right)"));
+
+        // Inline expressions like x + 1 stay plain (x + 1)
+        MathItem flat;
+        flat.id = nextItemId();
+        flat.pos = QPointF(120.0, 320.0);
+        flat.latex = QStringLiteral("x + 1");
+        flat.fontFamily = QStringLiteral("Coming Soon");
+        flat.fontSize = 15.0;
+        const QRectF fb = MathLayout::bounds(flat);
+        REQUIRE(MathLayout::applyContextualEdit(
+            flat, QRectF(fb.left() - 5.0, fb.top(), 4.0, fb.height()), QStringLiteral("("), shiftX));
+        const QRectF fb2 = MathLayout::bounds(flat);
+        REQUIRE(MathLayout::applyContextualEdit(
+            flat, QRectF(fb2.right() + 1.0, fb2.top(), 4.0, fb2.height()), QStringLiteral(")"), shiftX));
+        REQUIRE(flat.latex == QStringLiteral("(x + 1)"));
+    }
+
+    // 2) MathLayout::wrapInScaledDelimiters helper upgrades tiny outer parens without doubling
+    REQUIRE(MathLayout::wrapInScaledDelimiters(QStringLiteral("(\\frac{a \\cdot b}{\\|a\\|\\|b\\|})")) ==
+            MathLayout::normalizeLatex(QStringLiteral("\\left(\\frac{a \\cdot b}{\\|a\\|\\|b\\|}\\right)")));
+    REQUIRE(MathLayout::wrapInScaledDelimiters(QStringLiteral("(a) + (b)")) ==
+            MathLayout::normalizeLatex(QStringLiteral("\\left((a) + (b)\\right)")));
+    REQUIRE(MathLayout::wrapInScaledDelimiters(QStringLiteral("\\left(\\frac{a}{b}\\right)")) ==
+            MathLayout::normalizeLatex(QStringLiteral("\\left(\\frac{a}{b}\\right)")));
+
+    // 3) MathTemplateDialog catalog templates + live ( ... ) Envolver toggle
+    {
+        REQUIRE(MathFormulaCatalog::findById(QStringLiteral("parentesis_grandes")) != nullptr);
+        REQUIRE(MathFormulaCatalog::findById(QStringLiteral("corchetes_grandes")) != nullptr);
+
+        MathTemplateDialog dlg(QStringLiteral("fraccion"), QStringLiteral("Coming Soon"),
+                               QColor(18, 22, 32), 15.0, nullptr, nullptr);
+        dlg.setFieldValues({QStringLiteral("a\\cdot b"), QStringLiteral("\\|a\\|\\|b\\|")});
+        REQUIRE(!dlg.resultLatex().startsWith(QStringLiteral("\\left(")));
+
+        auto* btnWrap = dlg.findChild<QToolButton*>(QStringLiteral("btnWrapParens"));
+        REQUIRE(btnWrap != nullptr);
+        btnWrap->setChecked(true);
+        REQUIRE(dlg.resultLatex().startsWith(QStringLiteral("\\left(")));
+        REQUIRE(dlg.resultLatex().endsWith(QStringLiteral("\\right)")));
+
+        // Selecting parentesis_grandes directly does not double-wrap even when btnWrap is checked
+        dlg.setTemplateById(QStringLiteral("parentesis_grandes"));
+        dlg.setFieldValues({QStringLiteral("\\frac{a}{b}")});
+        REQUIRE(dlg.resultLatex() == QStringLiteral("\\left(\\frac{a}{b}\\right)"));
+    }
+
+    // 4) CanvasWidget + MainWindow action wraps an already-inserted tiny-paren formula on sheet with Undo
+    {
+        Notebook nb;
+        Page pg;
+        pg.width = 612.0;
+        pg.height = 792.0;
+        nb.pages.push_back(pg);
+
+        MainWindow win;
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas != nullptr);
+        canvas->setNotebook(&nb);
+        canvas->insertMathLatex(QStringLiteral("(\\frac{a\\cdot b}{\\|a\\|\\|b\\|})"), 15.0);
+        REQUIRE(nb.pages[0].maths.size() == 1);
+        REQUIRE(nb.pages[0].maths[0].latex.startsWith(QStringLiteral("(")));
+
+        auto* actWrap = win.findChild<QAction*>(QStringLiteral("actWrapMathParens"));
+        REQUIRE(actWrap != nullptr);
+        actWrap->trigger();
+        REQUIRE(nb.pages[0].maths[0].latex.startsWith(QStringLiteral("\\left(")));
+        REQUIRE(nb.pages[0].maths[0].latex.endsWith(QStringLiteral("\\right)")));
+
+        canvas->undoStack()->undo();
+        REQUIRE(!nb.pages[0].maths[0].latex.startsWith(QStringLiteral("\\left(")));
+    }
+
+    std::cout << "[PASS] testScaledFormulaParenthesesWrapping\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -3318,6 +3431,7 @@ int main(int argc, char* argv[]) {
     testMathProcessTuplesAndNoHallucinations();
     testMainWindowToolbarNoOverflowAndAnchoredColorMenu();
     testStartupFitWidthAndHuionExpressActions();
+    testScaledFormulaParenthesesWrapping();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

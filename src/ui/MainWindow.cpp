@@ -280,6 +280,17 @@ void MainWindow::setupMenuAndToolbars() {
             m_canvas->insertMathLatex(latex);
         }
     });
+    auto* actWrapMathParens = editMenu->addAction(
+        QStringLiteral("( … ) Envolver fórmula seleccionada en paréntesis"),
+        QKeySequence(QStringLiteral("Ctrl+Shift+9")),
+        this,
+        [this]() {
+            if (!m_canvas->wrapSelectedMathInDelimiters()) {
+                openMathTemplateDialog(QStringLiteral("parentesis_grandes"));
+            }
+        });
+    actWrapMathParens->setObjectName(QStringLiteral("actWrapMathParens"));
+    actWrapMathParens->setToolTip(QStringLiteral("Envuelve la fórmula seleccionada con paréntesis grandes que cubren toda su altura"));
     editMenu->addAction(QStringLiteral("Alinear trazos sin convertir a texto"), QKeySequence(QStringLiteral("Ctrl+L")), this, &MainWindow::onBeautifyInkClicked);
     editMenu->addSeparator();
     editMenu->addAction(QStringLiteral("Seleccionar todo"), QKeySequence::SelectAll, m_canvas, &CanvasWidget::selectAllOnCurrentPage);
@@ -545,8 +556,12 @@ void MainWindow::setupMenuAndToolbars() {
     btnFormulaMenu->setPopupMode(QToolButton::InstantPopup);
     btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto* mFormulas = new QMenu(btnFormulaMenu);
+    mFormulas->addAction(actWrapMathParens);
+    mFormulas->addSeparator();
 
     const QList<QPair<QString, QString>> quickFormulas = {
+        {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
+        {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
         {QStringLiteral("‖x‖  Magnitud / Norma de vector"), QStringLiteral("magnitud_norma")},
         {QStringLiteral("‖x‖² Magnitud al cuadrado"), QStringLiteral("magnitud_cuadrada")},
         {QStringLiteral("|x|   Valor absoluto"), QStringLiteral("valor_absoluto")},

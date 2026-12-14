@@ -27,6 +27,10 @@ public:
 
     void adjustZoom(double factor);
     void resetView();
+    double userZoom() const { return m_userZoom; }
+
+    static constexpr double kMinZoom = 0.75;
+    static constexpr double kMaxZoom = 4.0;
 
 protected:
     void paintEvent(QPaintEvent* ev) override;
@@ -40,7 +44,7 @@ private:
     QPixmap m_snapshot;
     QRect m_inkCropRect;
     bool m_autoCropInk = true;
-    double m_userZoom = 1.0;
+    double m_userZoom = kMaxZoom;
     QPointF m_panOffset;
     bool m_panning = false;
     QPointF m_lastPos;

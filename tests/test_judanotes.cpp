@@ -10,6 +10,7 @@
 #include "ui/MainWindow.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
+#include "ui/SheetReferenceWidget.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -4078,6 +4079,7 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         QApplication::processEvents();
 
         auto* sheetCard = dlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* sheetCanvas = dlg.findChild<SheetReferenceWidget*>(QStringLiteral("sheetReferenceCanvas"));
         auto* preview = dlg.findChild<QWidget*>(QStringLiteral("mathPreviewCanvas"));
         auto* spinVec = dlg.findChild<QSpinBox*>(QStringLiteral("spinVectorMembers"));
         auto* btnVecFracs = dlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorFractions"));
@@ -4087,6 +4089,7 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         auto* btnToggleSheet = dlg.findChild<QToolButton*>(QStringLiteral("btnFreeformToggleSheet"));
         REQUIRE(dlg.hasSheetSnapshot());
         REQUIRE(sheetCard && sheetCard->isVisible() && sheetCard->height() >= 105);
+        REQUIRE(sheetCanvas && std::abs(sheetCanvas->userZoom() - SheetReferenceWidget::kMaxZoom) < 0.01);
         REQUIRE(preview && preview->width() >= 250 && preview->height() >= 170);
         REQUIRE(spinVec && btnVecFracs && btnNextSlot && btnComma && edit && btnToggleSheet);
 

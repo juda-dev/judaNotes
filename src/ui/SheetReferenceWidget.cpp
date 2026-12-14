@@ -23,7 +23,7 @@ SheetReferenceWidget::SheetReferenceWidget(QWidget* parent) : QWidget(parent) {
 
 void SheetReferenceWidget::setSnapshot(const QPixmap& snapshot) {
     m_snapshot = snapshot;
-    m_userZoom = 1.0;
+    m_userZoom = kMaxZoom;
     m_panOffset = QPointF(0.0, 0.0);
     m_inkCropRect = QRect();
 
@@ -70,19 +70,19 @@ void SheetReferenceWidget::setSnapshot(const QPixmap& snapshot) {
 void SheetReferenceWidget::setAutoCropInk(bool enabled) {
     if (m_autoCropInk != enabled) {
         m_autoCropInk = enabled;
-        m_userZoom = 1.0;
+        m_userZoom = kMaxZoom;
         m_panOffset = QPointF(0.0, 0.0);
         update();
     }
 }
 
 void SheetReferenceWidget::adjustZoom(double factor) {
-    m_userZoom = std::clamp(m_userZoom * factor, 0.75, 4.0);
+    m_userZoom = std::clamp(m_userZoom * factor, kMinZoom, kMaxZoom);
     update();
 }
 
 void SheetReferenceWidget::resetView() {
-    m_userZoom = 1.0;
+    m_userZoom = kMaxZoom;
     m_panOffset = QPointF(0.0, 0.0);
     update();
 }

@@ -4049,7 +4049,10 @@ void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
     m_selectedMathIds = {mi.id};
     m_selectionPage = pgIdx;
     pushPageSnapshot(pgIdx, QStringLiteral("Insertar fórmula"), before);
+    setTool(ToolKind::Lasso);
+    emit toolChangedExternally(ToolKind::Lasso);
     emit selectionChanged(true);
+    emit statusMessage(QStringLiteral("Símbolo / fórmula insertada (%1 pt). Arrástrala para ubicarla.").arg(QString::number(mi.fontSize, 'g', 3)));
 }
 
 QPixmap CanvasWidget::grabVisibleSheetFragment() {

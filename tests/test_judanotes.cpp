@@ -2924,6 +2924,61 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     }
     REQUIRE(hasTopLevelMagnitude);
 
+    // Verify math symbols dropdown exists, stays unclipped at 1280x720, names symbols clearly, and respects selected font size
+    auto* btnSymbols = tbTools->findChild<QToolButton*>(QStringLiteral("btnMathSymbols"));
+    REQUIRE(btnSymbols != nullptr && btnSymbols->isVisible() && btnSymbols->menu() != nullptr);
+    REQUIRE(btnSymbols->geometry().right() <= tbTools->rect().right());
+
+    QAction* actTheta = nullptr;
+    QAction* actDegree = nullptr;
+    int submenusCount = 0;
+    int namedSymbolsCount = 0;
+    auto* canvasPtr = win.findChild<CanvasWidget*>();
+    REQUIRE(canvasPtr != nullptr);
+
+    for (QAction* a : btnSymbols->menu()->actions()) {
+        if (a->menu()) {
+            ++submenusCount;
+            for (QAction* subAct : a->menu()->actions()) {
+                if (!subAct->isSeparator() && !subAct->data().toString().isEmpty()) {
+                    ++namedSymbolsCount;
+                    REQUIRE(subAct->text().size() >= 5);  // Includes symbol + human-readable name
+                    MathItem symTest;
+                    symTest.id = 1;
+                    symTest.latex = subAct->data().toString();
+                    symTest.fontFamily = QStringLiteral("Coming Soon");
+                    symTest.fontSize = 15.0;
+                    const QRectF b = MathLayout::bounds(symTest);
+                    REQUIRE(b.width() > 1.0 && b.height() > 2.0);
+                    if (subAct->data().toString() == QStringLiteral("\\degree")) {
+                        actDegree = subAct;
+                    }
+                }
+            }
+        } else if (!a->isSeparator() && a->data().toString() == QStringLiteral("\\theta")) {
+            actTheta = a;
+        }
+    }
+    REQUIRE(submenusCount == 5);
+    REQUIRE(namedSymbolsCount >= 40);
+    REQUIRE(actTheta != nullptr && actDegree != nullptr);
+
+    // Selected font size preset is respected when inserting a symbol
+    auto* actTitle = win.findChild<QAction*>(QStringLiteral("actSizeTitle"));
+    auto* actMini = win.findChild<QAction*>(QStringLiteral("actSizeMini"));
+    REQUIRE(actTitle && actMini);
+    actTitle->trigger();  // 24 pt
+    actTheta->trigger();
+    REQUIRE(canvasPtr->notebook() != nullptr);
+    REQUIRE(canvasPtr->notebook()->pages[0].maths.size() == 1);
+    REQUIRE(canvasPtr->notebook()->pages[0].maths[0].latex == QStringLiteral("\\theta"));
+    REQUIRE(std::abs(canvasPtr->notebook()->pages[0].maths[0].fontSize - 24.0) < 0.01);
+
+    actMini->trigger();   // 10 pt
+    actDegree->trigger();
+    REQUIRE(canvasPtr->notebook()->pages[0].maths.size() == 2);
+    REQUIRE(std::abs(canvasPtr->notebook()->pages[0].maths[1].fontSize - 10.0) < 0.01);
+
     std::cout << "[PASS] testMainWindowToolbarNoOverflowAndAnchoredColorMenu\n";
 }
 

@@ -392,12 +392,12 @@ void MainWindow::setupMenuAndToolbars() {
     viewMenu->addMenu(mRulerOpts)->setText(QStringLiteral("Opciones de reglas y guías"));
 
     const QString compactBarCss = QStringLiteral(
-        "QToolBar { spacing: 3px; padding: 3px 6px; border: none; }"
-        "QToolButton { padding: 3px 6px; border-radius: 4px; }"
-        "QToolButton[popupMode=\"2\"] { padding: 3px 18px 3px 6px; }"
-        "QToolButton[popupMode=\"1\"] { padding: 3px 21px 3px 6px; }"
-        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 5px; width: 9px; }"
-        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 15px; }"
+        "QToolBar { spacing: 2px; padding: 3px 4px; border: none; }"
+        "QToolButton { padding: 3px 5px; border-radius: 4px; }"
+        "QToolButton[popupMode=\"2\"] { padding: 3px 16px 3px 5px; }"
+        "QToolButton[popupMode=\"1\"] { padding: 3px 19px 3px 5px; }"
+        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 4px; width: 8px; }"
+        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 14px; }"
         "QToolButton::menu-arrow { width: 7px; height: 7px; }"
         "QToolButton:checked { background: rgba(59, 130, 246, 0.25); border: 1px solid #3b82f6; }");
 
@@ -586,6 +586,135 @@ void MainWindow::setupMenuAndToolbars() {
     }
     btnFormulaMenu->setMenu(mFormulas);
     tbTools->addWidget(btnFormulaMenu);
+
+    // Math Symbols quick dropdown (Greek angles, operators, geometry, relations, sets)
+    auto* btnMathSymbols = new QToolButton(this);
+    btnMathSymbols->setObjectName(QStringLiteral("btnMathSymbols"));
+    btnMathSymbols->setText(QStringLiteral("θ Símbolos"));
+    btnMathSymbols->setToolTip(QStringLiteral("Insertar símbolos matemáticos y letras griegas (θ, α, °, π, ⊥, ∞, …) en el tamaño actual"));
+    btnMathSymbols->setPopupMode(QToolButton::InstantPopup);
+    btnMathSymbols->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto* mSymbols = new QMenu(btnMathSymbols);
+
+    struct MathSymbolItem {
+        QString glyph;
+        QString label;
+        QString latex;
+    };
+    struct MathSymbolCategory {
+        QString title;
+        QVector<MathSymbolItem> items;
+    };
+    const QVector<MathSymbolItem> quickSymbols = {
+        {QStringLiteral("θ"), QStringLiteral("θ   Theta (ángulo)"), QStringLiteral("\\theta")},
+        {QStringLiteral("α"), QStringLiteral("α   Alfa (ángulo)"), QStringLiteral("\\alpha")},
+        {QStringLiteral("β"), QStringLiteral("β   Beta (ángulo)"), QStringLiteral("\\beta")},
+        {QStringLiteral("°"), QStringLiteral("°   Grado sexagesimal"), QStringLiteral("\\degree")},
+        {QStringLiteral("π"), QStringLiteral("π   Pi (3.1416…)"), QStringLiteral("\\pi")},
+        {QStringLiteral("Δ"), QStringLiteral("Δ   Delta (cambio / incremento)"), QStringLiteral("\\Delta")},
+        {QStringLiteral("∞"), QStringLiteral("∞   Infinito"), QStringLiteral("\\infty")},
+        {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
+    };
+    const QVector<MathSymbolCategory> symbolCategories = {
+        {
+            QStringLiteral("Ángulos y Letras griegas"),
+            {
+                {QStringLiteral("θ"), QStringLiteral("θ   Theta (ángulo principal)"), QStringLiteral("\\theta")},
+                {QStringLiteral("α"), QStringLiteral("α   Alfa (ángulo / aceleración)"), QStringLiteral("\\alpha")},
+                {QStringLiteral("β"), QStringLiteral("β   Beta (ángulo / plano)"), QStringLiteral("\\beta")},
+                {QStringLiteral("γ"), QStringLiteral("γ   Gamma (ángulo / factor)"), QStringLiteral("\\gamma")},
+                {QStringLiteral("δ"), QStringLiteral("δ   Delta minúscula (variación)"), QStringLiteral("\\delta")},
+                {QStringLiteral("ε"), QStringLiteral("ε   Épsilon (límite / permitividad)"), QStringLiteral("\\varepsilon")},
+                {QStringLiteral("λ"), QStringLiteral("λ   Lambda (autovalor / long. onda)"), QStringLiteral("\\lambda")},
+                {QStringLiteral("μ"), QStringLiteral("μ   Mu (fricción / permeabilidad)"), QStringLiteral("\\mu")},
+                {QStringLiteral("π"), QStringLiteral("π   Pi"), QStringLiteral("\\pi")},
+                {QStringLiteral("ρ"), QStringLiteral("ρ   Rho (densidad / radio)"), QStringLiteral("\\rho")},
+                {QStringLiteral("σ"), QStringLiteral("σ   Sigma minúscula (esfuerzo / desvío)"), QStringLiteral("\\sigma")},
+                {QStringLiteral("φ"), QStringLiteral("φ   Phi (ángulo azimutal / potencial)"), QStringLiteral("\\phi")},
+                {QStringLiteral("ω"), QStringLiteral("ω   Omega minúscula (vel. angular)"), QStringLiteral("\\omega")},
+            },
+        },
+        {
+            QStringLiteral("Mayúsculas griegas y Cálculo"),
+            {
+                {QStringLiteral("Δ"), QStringLiteral("Δ   Delta mayúscula (incremento)"), QStringLiteral("\\Delta")},
+                {QStringLiteral("Σ"), QStringLiteral("Σ   Sigma mayúscula (sumatoria)"), QStringLiteral("\\Sigma")},
+                {QStringLiteral("Ω"), QStringLiteral("Ω   Omega mayúscula (ohmios / región)"), QStringLiteral("\\Omega")},
+                {QStringLiteral("Φ"), QStringLiteral("Φ   Phi mayúscula (flujo eléctrico/mag.)"), QStringLiteral("\\Phi")},
+                {QStringLiteral("Θ"), QStringLiteral("Θ   Theta mayúscula"), QStringLiteral("\\Theta")},
+                {QStringLiteral("∂"), QStringLiteral("∂   Derivada parcial"), QStringLiteral("\\partial")},
+                {QStringLiteral("∇"), QStringLiteral("∇   Nabla (gradiente / rotacional)"), QStringLiteral("\\nabla")},
+                {QStringLiteral("∞"), QStringLiteral("∞   Infinito"), QStringLiteral("\\infty")},
+                {QStringLiteral("′"), QStringLiteral("′   Prima (derivada f′)"), QStringLiteral("\\prime")},
+            },
+        },
+        {
+            QStringLiteral("Geometría, Vectores y Operadores"),
+            {
+                {QStringLiteral("°"), QStringLiteral("°   Grado sexagesimal"), QStringLiteral("\\degree")},
+                {QStringLiteral("∠"), QStringLiteral("∠   Símbolo de ángulo"), QStringLiteral("\\angle")},
+                {QStringLiteral("⊥"), QStringLiteral("⊥   Perpendicular (ortogonal)"), QStringLiteral("\\perp")},
+                {QStringLiteral("∥"), QStringLiteral("∥   Paralelo"), QStringLiteral("\\parallel")},
+                {QStringLiteral("△"), QStringLiteral("△   Triángulo"), QStringLiteral("\\triangle")},
+                {QStringLiteral("·"), QStringLiteral("·   Producto punto (escalar)"), QStringLiteral("\\cdot")},
+                {QStringLiteral("×"), QStringLiteral("×   Producto cruz (vectorial)"), QStringLiteral("\\times")},
+                {QStringLiteral("∘"), QStringLiteral("∘   Composición de funciones"), QStringLiteral("\\circ")},
+                {QStringLiteral("±"), QStringLiteral("±   Más o menos"), QStringLiteral("\\pm")},
+            },
+        },
+        {
+            QStringLiteral("Relaciones y Desigualdades"),
+            {
+                {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
+                {QStringLiteral("≠"), QStringLiteral("≠   Distinto de (no igual)"), QStringLiteral("\\neq")},
+                {QStringLiteral("≤"), QStringLiteral("≤   Menor o igual que"), QStringLiteral("\\le")},
+                {QStringLiteral("≥"), QStringLiteral("≥   Mayor o igual que"), QStringLiteral("\\ge")},
+                {QStringLiteral("≡"), QStringLiteral("≡   Idéntico / Congruente"), QStringLiteral("\\equiv")},
+                {QStringLiteral("∝"), QStringLiteral("∝   Proporcional a"), QStringLiteral("\\propto")},
+                {QStringLiteral("≪"), QStringLiteral("≪   Mucho menor que"), QStringLiteral("\\ll")},
+                {QStringLiteral("≫"), QStringLiteral("≫   Mucho mayor que"), QStringLiteral("\\gg")},
+            },
+        },
+        {
+            QStringLiteral("Flechas, Lógica y Conjuntos"),
+            {
+                {QStringLiteral("→"), QStringLiteral("→   Tiende a / Flecha simple"), QStringLiteral("\\to")},
+                {QStringLiteral("⇒"), QStringLiteral("⇒   Entonces / Implica"), QStringLiteral("\\Rightarrow")},
+                {QStringLiteral("⇔"), QStringLiteral("⇔   Si y solo si (equivalencia)"), QStringLiteral("\\Leftrightarrow")},
+                {QStringLiteral("∈"), QStringLiteral("∈   Pertenece a"), QStringLiteral("\\in")},
+                {QStringLiteral("∉"), QStringLiteral("∉   No pertenece a"), QStringLiteral("\\notin")},
+                {QStringLiteral("⊂"), QStringLiteral("⊂   Subconjunto propio"), QStringLiteral("\\subset")},
+                {QStringLiteral("⊆"), QStringLiteral("⊆   Subconjunto o igual"), QStringLiteral("\\subseteq")},
+                {QStringLiteral("∪"), QStringLiteral("∪   Unión de conjuntos"), QStringLiteral("\\cup")},
+                {QStringLiteral("∩"), QStringLiteral("∩   Intersección de conjuntos"), QStringLiteral("\\cap")},
+                {QStringLiteral("∅"), QStringLiteral("∅   Conjunto vacío"), QStringLiteral("\\emptyset")},
+                {QStringLiteral("∀"), QStringLiteral("∀   Para todo (cuantificador)"), QStringLiteral("\\forall")},
+                {QStringLiteral("∃"), QStringLiteral("∃   Existe"), QStringLiteral("\\exists")},
+                {QStringLiteral("∴"), QStringLiteral("∴   Por lo tanto"), QStringLiteral("\\therefore")},
+            },
+        },
+    };
+
+    auto addSymbolAction = [&](QMenu* menu, const MathSymbolItem& item) {
+        QAction* act = menu->addAction(item.label);
+        act->setData(item.latex);
+        connect(act, &QAction::triggered, this, [this, item]() {
+            insertMathSymbol(item.glyph, item.latex, item.label);
+        });
+    };
+
+    for (const auto& qs : quickSymbols) {
+        addSymbolAction(mSymbols, qs);
+    }
+    mSymbols->addSeparator();
+    for (const auto& cat : symbolCategories) {
+        QMenu* sub = mSymbols->addMenu(cat.title);
+        for (const auto& it : cat.items) {
+            addSymbolAction(sub, it);
+        }
+    }
+    btnMathSymbols->setMenu(mSymbols);
+    tbTools->addWidget(btnMathSymbols);
 
     tbTools->addSeparator();
     auto* actWordHl = registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
@@ -1123,6 +1252,28 @@ void MainWindow::onPasteAction() {
     if (m_canvas) {
         m_canvas->pasteClipboard();
     }
+}
+
+void MainWindow::insertMathSymbol(const QString& unicodeGlyph, const QString& latexToken, const QString& displayName) {
+    QWidget* fw = QApplication::focusWidget();
+    if (auto* te = qobject_cast<QTextEdit*>(fw)) {
+        te->insertPlainText(unicodeGlyph);
+        statusBar()->showMessage(QStringLiteral("Símbolo insertado en texto: %1").arg(displayName.trimmed()), 2500);
+        return;
+    }
+    if (auto* le = qobject_cast<QLineEdit*>(fw)) {
+        le->insert(unicodeGlyph);
+        return;
+    }
+    if (!m_canvas) {
+        return;
+    }
+    const double targetSize = (m_canvas->preferredFontSize() > 0.0) ? m_canvas->preferredFontSize() : 15.0;
+    m_canvas->insertMathLatex(latexToken, targetSize);
+    statusBar()->showMessage(
+        QStringLiteral("Símbolo %1 insertado (%2 pt). Arrástralo donde lo necesites.")
+            .arg(unicodeGlyph, QString::number(targetSize, 'g', 3)),
+        3000);
 }
 
 void MainWindow::syncToolButton(ToolKind kind) {

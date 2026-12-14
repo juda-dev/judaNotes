@@ -4542,14 +4542,34 @@ static void testAngleBracketsInTemplatesFreeformAndCanvas() {
     }
 
     // 3) FreeformFormulaDialog supports angle-bracket vectors, wrapping, cursor label, exit, and block-erase
+    //    AND keeps all Básico/Vectores + expression toolbar buttons unclipped (>= 24px tall, uncrushed width).
     {
         FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        QPixmap fakeSnap(900, 160);
+        fakeSnap.fill(Qt::white);
+        fdlg.setSheetSnapshot(fakeSnap);
+        fdlg.resize(1040, 680);
+        fdlg.show();
+        QApplication::processEvents();
+
         auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
         auto* btnVecAngles = fdlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorAngles"));
         auto* btnVecAngleFracs = fdlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorAngleFractions"));
         auto* btnWrapAngles = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformWrapAngles"));
+        auto* btnWrapAll = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformWrapAll"));
         auto* btnEraseBlock = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformEraseBlock"));
-        REQUIRE(edit && btnVecAngles && btnVecAngleFracs && btnWrapAngles && btnEraseBlock);
+        auto* btnUndo = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformUndo"));
+        REQUIRE(edit && btnVecAngles && btnVecAngleFracs && btnWrapAngles && btnWrapAll && btnEraseBlock && btnUndo);
+
+        for (QAbstractButton* b : QList<QAbstractButton*>{btnUndo, btnEraseBlock, btnWrapAll, btnWrapAngles, btnVecAngles, btnVecAngleFracs}) {
+            REQUIRE(b->height() >= 24);
+            REQUIRE(b->width() + 2 >= b->minimumSizeHint().width());
+        }
+        auto* paletteTabs = fdlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
+        REQUIRE(paletteTabs != nullptr);
+        for (auto* tb : paletteTabs->widget(0)->findChildren<QAbstractButton*>()) {
+            REQUIRE(tb->height() >= 24);
+        }
 
         btnVecAngles->click();
         QApplication::processEvents();

@@ -2703,7 +2703,7 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
                               initialLatex,
                               this);
     dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 820, 1080, 710, 580);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2760,7 +2760,7 @@ void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
     dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 820, 1080, 710, 580);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updateMathItem(pageIdx, mathId, dlg.resultLatex(), dlg.selectedFontSize());

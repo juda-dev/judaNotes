@@ -370,8 +370,8 @@ FreeformFormulaDialog::FreeformFormulaDialog(const QString& fontFamily,
       m_mathRecognizer(mathRecognizer) {
     setObjectName(QStringLiteral("FreeformFormulaDialog"));
     setWindowTitle(QStringLiteral("Constructor Libre de Ecuaciones (sin límites) — JuDa Notes"));
-    setMinimumSize(820, 560);
-    resize(1020, 680);
+    setMinimumSize(920, 600);
+    resize(1080, 700);
     setupUi(initialLatex);
     updatePreview();
 }
@@ -383,7 +383,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
         "QComboBox, QSpinBox, QPlainTextEdit { background: #10141c; color: #f8fafc; "
         "border: 1px solid #323c4e; border-radius: 5px; padding: 3px 6px; }"
         "QPushButton, QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
-        "border-radius: 5px; padding: 4px 8px; font-size: 11.5px; }"
+        "border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
         "QPushButton:hover, QToolButton:hover { background: #2d384d; border-color: #60a5fa; }"
         "QToolButton:checked { background: #1f4f9c; color: #ffffff; border-color: #60a5fa; }"
         "QTabWidget::pane { border: 1px solid #2e3748; border-radius: 6px; background: #1a202b; }"
@@ -529,10 +529,6 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     auto* exprTop = new QHBoxLayout();
     exprTop->setSpacing(4);
-    auto* lblExpr = new QLabel(QStringLiteral("Expresión:"), grpExpr);
-    lblExpr->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
-    exprTop->addWidget(lblExpr);
-    exprTop->addStretch(1);
 
     auto* btnUndoExpr = new QPushButton(QStringLiteral("↩ Deshacer"), grpExpr);
     btnUndoExpr->setObjectName(QStringLiteral("btnFreeformUndo"));
@@ -540,12 +536,12 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     btnUndoExpr->setEnabled(false);
     btnUndoExpr->setToolTip(QStringLiteral("Deshacer el último cambio (Ctrl+Z)"));
 
-    auto* btnEraseBlock = new QPushButton(QStringLiteral("⌫ Borrar bloque"), grpExpr);
+    auto* btnEraseBlock = new QPushButton(QStringLiteral("⌫ Bloque"), grpExpr);
     btnEraseBlock->setObjectName(QStringLiteral("btnFreeformEraseBlock"));
     btnEraseBlock->setFocusPolicy(Qt::NoFocus);
     btnEraseBlock->setToolTip(QStringLiteral("Borrar la parte seleccionada o el bloque anterior completo (fracción, raíz, paréntesis…)"));
     btnEraseBlock->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; padding: 4px 8px; }"
+        "QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; padding: 3px 7px; }"
         "QPushButton:hover { background: #502b36; }"));
 
     auto* btnExitBlock = new QPushButton(QStringLiteral("↪ Salir"), grpExpr);
@@ -553,7 +549,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     btnExitBlock->setFocusPolicy(Qt::NoFocus);
     btnExitBlock->setToolTip(QStringLiteral("Salir de la raíz, fracción o paréntesis actual para escribir después (Alt+→)"));
     btnExitBlock->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 4px 8px; }"
+        "QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 3px 7px; }"
         "QPushButton:hover { background: #2d4466; }"));
 
     auto* btnNextSlot = new QPushButton(QStringLiteral("⏭ Sig. [ ]"), grpExpr);
@@ -561,9 +557,10 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     btnNextSlot->setFocusPolicy(Qt::NoFocus);
     btnNextSlot->setToolTip(QStringLiteral("Ir al siguiente hueco [ ] o salir del bloque si ya no quedan huecos (Tab)"));
 
-    auto* btnWrapAll = new QPushButton(QStringLiteral("( … ) Envolver"), grpExpr);
+    auto* btnWrapAll = new QPushButton(QStringLiteral("( … ) Envol."), grpExpr);
     btnWrapAll->setObjectName(QStringLiteral("btnFreeformWrapAll"));
     btnWrapAll->setFocusPolicy(Qt::NoFocus);
+    btnWrapAll->setToolTip(QStringLiteral("Envolver la selección o toda la fórmula en paréntesis ( … )"));
 
     auto* btnWrapAngles = new QPushButton(QStringLiteral("⟨ … ⟩"), grpExpr);
     btnWrapAngles->setObjectName(QStringLiteral("btnFreeformWrapAngles"));
@@ -573,18 +570,24 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     auto* btnClearExpr = new QPushButton(QStringLiteral("Limpiar"), grpExpr);
     btnClearExpr->setFocusPolicy(Qt::NoFocus);
 
+    for (QPushButton* eb : {btnUndoExpr, btnEraseBlock, btnExitBlock, btnNextSlot, btnWrapAll, btnWrapAngles, btnClearExpr}) {
+        eb->setMinimumHeight(26);
+        eb->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    }
+
     exprTop->addWidget(btnUndoExpr);
     exprTop->addWidget(btnEraseBlock);
     exprTop->addWidget(btnExitBlock);
     exprTop->addWidget(btnNextSlot);
     exprTop->addWidget(btnWrapAll);
     exprTop->addWidget(btnWrapAngles);
+    exprTop->addStretch(1);
     exprTop->addWidget(btnClearExpr);
     exprLay->addLayout(exprTop);
 
     m_latexEdit = new QPlainTextEdit(grpExpr);
     m_latexEdit->setObjectName(QStringLiteral("freeformLatexEdit"));
-    m_latexEdit->setFixedHeight(78);
+    m_latexEdit->setFixedHeight(56);
     m_latexEdit->setPlaceholderText(
         QStringLiteral("Construye aquí libremente: ej. u_a = \\left(\\frac{1}{\\sqrt{6}}, \\frac{2}{\\sqrt{6}}, \\frac{-1}{\\sqrt{6}}\\right)"));
     QFont mono(QStringLiteral("DejaVu Sans Mono"));
@@ -659,7 +662,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({145, 455});
+    m_vSplitter->setSizes({118, 482});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -756,6 +759,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
             b->setObjectName(objName);
         }
         b->setFocusPolicy(Qt::NoFocus);
+        b->setMinimumHeight(26);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(b, &QToolButton::clicked, this, [this, latex]() {
             insertSnippet(latex);
@@ -766,20 +770,21 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     // Tab 1: Basic, Fractions, Delimiters, Operators, and N-component Vectors
     auto* tabBasic = new QWidget(tabs);
     auto* bLay = new QVBoxLayout(tabBasic);
-    bLay->setContentsMargins(8, 8, 8, 8);
-    bLay->setSpacing(7);
+    bLay->setContentsMargins(7, 7, 7, 7);
+    bLay->setSpacing(6);
 
     auto* gStruct = new QGridLayout();
-    gStruct->setSpacing(5);
+    gStruct->setSpacing(4);
     const QList<QPair<QString, QString>> basicPieces = {
-        {QStringLiteral("a/b Fracción"), QStringLiteral("\\frac{\\slot}{\\slot}")},
+        {QStringLiteral("a/b Fracc."), QStringLiteral("\\frac{\\slot}{\\slot}")},
         {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}")},
         {QStringLiteral("ⁿ√x Raíz n"), QStringLiteral("\\sqrt[\\slot]{\\slot}")},
         {QStringLiteral("xⁿ Potencia"), QStringLiteral("{\\slot}^{\\slot}")},
-        {QStringLiteral("xₙ Subíndice"), QStringLiteral("{\\slot}_{\\slot}")},
+        {QStringLiteral("xₙ Subínd."), QStringLiteral("{\\slot}_{\\slot}")},
+        {QStringLiteral("a = b"), QStringLiteral("\\slot = \\slot")},
         {QStringLiteral("( … ) Parént."), QStringLiteral("\\left(\\slot\\right)")},
         {QStringLiteral("[ … ] Corch."), QStringLiteral("\\left[\\slot\\right]")},
-        {QStringLiteral("⟨ … ⟩ Puntudas"), QStringLiteral("\\left\\langle\\slot\\right\\rangle")},
+        {QStringLiteral("⟨ … ⟩ Punt."), QStringLiteral("\\left\\langle\\slot\\right\\rangle")},
         {QStringLiteral("{ … } Llaves"), QStringLiteral("\\left\\{\\slot\\right\\}")},
         {QStringLiteral("|x| Abs."), QStringLiteral("\\left|\\slot\\right|")},
         {QStringLiteral("‖x‖ Norma"), QStringLiteral("\\left\\|\\slot\\right\\|")},
@@ -787,10 +792,9 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("v⃗ Vector"), QStringLiteral("\\vec{\\slot}")},
         {QStringLiteral("x̂ Unitario"), QStringLiteral("\\hat{\\slot}")},
         {QStringLiteral("x̄ Media"), QStringLiteral("\\bar{\\slot}")},
-        {QStringLiteral("a = b Igualdad"), QStringLiteral("\\slot = \\slot")},
     };
     for (int i = 0; i < basicPieces.size(); ++i) {
-        gStruct->addWidget(makeSnippetBtn(tabBasic, basicPieces[i].first, basicPieces[i].second), i / 4, i % 4);
+        gStruct->addWidget(makeSnippetBtn(tabBasic, basicPieces[i].first, basicPieces[i].second), i / 6, i % 6);
     }
     bLay->addLayout(gStruct);
 
@@ -844,7 +848,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     auto* btnVecBrk = new QPushButton(QStringLiteral("[□, …]"), tabBasic);
     btnVecBrk->setToolTip(QStringLiteral("Vector con corchetes [□, …, □]"));
     btnVecBrk->setFocusPolicy(Qt::NoFocus);
-    auto* btnVecAngSlots = new QPushButton(QStringLiteral("⟨□, …⟩ Puntudas"), tabBasic);
+    auto* btnVecAngSlots = new QPushButton(QStringLiteral("⟨□, …⟩"), tabBasic);
     btnVecAngSlots->setObjectName(QStringLiteral("btnInsertVectorAngles"));
     btnVecAngSlots->setToolTip(QStringLiteral("Vector con llaves puntudas ⟨□, …, □⟩"));
     btnVecAngSlots->setFocusPolicy(Qt::NoFocus);
@@ -852,6 +856,10 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     btnVecAngFracs->setObjectName(QStringLiteral("btnInsertVectorAngleFractions"));
     btnVecAngFracs->setToolTip(QStringLiteral("Vector de fracciones con llaves puntudas ⟨□/□, …, □/□⟩"));
     btnVecAngFracs->setFocusPolicy(Qt::NoFocus);
+
+    for (QPushButton* vb : {btnVecSlots, btnVecFracs, btnVecBrk, btnVecAngSlots, btnVecAngFracs}) {
+        vb->setMinimumHeight(26);
+    }
 
     vecRow->addWidget(m_spinVecCount);
     vecRow->addWidget(btnVecSlots);

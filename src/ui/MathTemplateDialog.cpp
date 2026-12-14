@@ -1993,67 +1993,102 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
 
     QDialog picker(this);
     picker.setObjectName(QStringLiteral("FormulaPickerDialog"));
-    picker.setWindowTitle(QStringLiteral("Elegir sub-fórmula — JuDa Notes"));
+    picker.setWindowTitle(QStringLiteral("Elegir fórmula — JuDa Notes"));
     picker.setStyleSheet(QStringLiteral("QDialog { background: #161b24; color: #f1f5f9; }"));
-    picker.resize(650, 470);
+    const QRect parentGeo = geometry();
+    const int dlgW = parentGeo.isValid() && !parentGeo.isEmpty() ? std::clamp(parentGeo.width() - 30, 780, 940) : 860;
+    const int dlgH = parentGeo.isValid() && !parentGeo.isEmpty() ? std::clamp(parentGeo.height() - 24, 540, 620) : 580;
+    picker.resize(dlgW, dlgH);
 
     auto* root = new QVBoxLayout(&picker);
-    root->setContentsMargins(14, 12, 14, 12);
-    root->setSpacing(8);
+    root->setContentsMargins(10, 8, 10, 8);
+    root->setSpacing(4);
 
     auto* headerRow = new QHBoxLayout();
-    auto* lblTitle = new QLabel(QStringLiteral("Selecciona una fórmula para insertar en el campo activo"), &picker);
-    lblTitle->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: bold; color: #f8fafc;"));
+    headerRow->setSpacing(8);
+    auto* lblTitle = new QLabel(QStringLiteral("Elige una fórmula (1 toque):"), &picker);
+    lblTitle->setStyleSheet(QStringLiteral("font-size: 12.5px; font-weight: bold; color: #f8fafc;"));
     auto* editFilter = new QLineEdit(&picker);
     editFilter->setObjectName(QStringLiteral("editFormulaPickerFilter"));
-    editFilter->setPlaceholderText(QStringLiteral("Filtrar fórmula (ej. magnitud, raíz, fracción, integral)..."));
+    editFilter->setPlaceholderText(QStringLiteral("Buscar (magnitud, raíz, fracción, integral)..."));
     editFilter->setClearButtonEnabled(true);
-    editFilter->setMinimumWidth(250);
+    editFilter->setMinimumWidth(220);
     headerRow->addWidget(lblTitle, 1);
     headerRow->addWidget(editFilter);
     root->addLayout(headerRow);
 
+    // Compact category pills so user can jump straight to a section without scrolling
+    auto* catRow = new QHBoxLayout();
+    catRow->setSpacing(4);
+    const QString catPillCss = QStringLiteral(
+        "QToolButton { background: #1f2633; color: #cbd5e1; border: 1px solid #323c4e; "
+        "border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+        "QToolButton:hover { background: #293346; border-color: #60a5fa; }"
+        "QToolButton:checked { background: #1f4f9c; color: #ffffff; border-color: #60a5fa; font-weight: bold; }");
+    QString selectedCat;
+    QVector<QPair<QToolButton*, QString>> catPills;
+
     auto* scroll = new QScrollArea(&picker);
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
     auto* content = new QWidget(scroll);
     auto* contentLay = new QVBoxLayout(content);
-    contentLay->setContentsMargins(2, 2, 6, 4);
-    contentLay->setSpacing(10);
+    contentLay->setContentsMargins(0, 1, 2, 1);
+    contentLay->setSpacing(4);
 
     QString chosenId;
     struct FormulaBtnEntry {
         QPushButton* btn = nullptr;
         QString searchKey;
+        QString categoryKey;
         QWidget* sectionBox = nullptr;
     };
     QVector<FormulaBtnEntry> entries;
 
     const QString btnCss = QStringLiteral(
         "QPushButton { background: #202736; color: #e2e8f0; border: 1px solid #354157; "
-        "border-radius: 6px; padding: 7px 10px; text-align: left; font-size: 12px; font-weight: 500; }"
+        "border-radius: 4px; padding: 2px 6px; text-align: left; font-size: 11px; font-weight: 500; }"
         "QPushButton:hover { background: #29344a; border-color: #60a5fa; color: #ffffff; }"
         "QPushButton:pressed { background: #1e4280; }");
 
-    auto addSection = [&](const QString& title, const QList<QPair<QString, QString>>& items, const QString& titleColor) {
+    auto compactFormulaText = [](QString name) {
+        name.replace(QStringLiteral(" adaptables"), QString());
+        name.replace(QStringLiteral(" de vector"), QString());
+        name.replace(QStringLiteral(" con límites completos"), QStringLiteral(" c/ lím."));
+        name.replace(QStringLiteral(" con límites"), QStringLiteral(" c/ lím."));
+        name.replace(QStringLiteral("  (-b ± √(b²-4ac) / 2a)"), QString());
+        return name.simplified();
+    };
+
+    const int cols = 4;
+    auto addSection = [&](const QString& title, const QString& catKey, const QList<QPair<QString, QString>>& items, const QString& titleColor) {
         auto* secWidget = new QWidget(content);
         auto* secLay = new QVBoxLayout(secWidget);
         secLay->setContentsMargins(0, 0, 0, 0);
-        secLay->setSpacing(5);
+        secLay->setSpacing(2);
         auto* lblSec = new QLabel(title, secWidget);
-        lblSec->setStyleSheet(QStringLiteral("font-size: 11.5px; font-weight: bold; color: %1;").arg(titleColor));
+        lblSec->setStyleSheet(QStringLiteral("font-size: 10px; font-weight: bold; color: %1;").arg(titleColor));
         secLay->addWidget(lblSec);
 
         auto* grid = new QGridLayout();
-        grid->setSpacing(6);
+        grid->setHorizontalSpacing(4);
+        grid->setVerticalSpacing(2);
+        for (int c = 0; c < cols; ++c) {
+            grid->setColumnStretch(c, 1);
+        }
         int col = 0;
         int row = 0;
         for (const auto& pair : items) {
-            auto* b = new QPushButton(pair.first, secWidget);
+            const QString shortTxt = compactFormulaText(pair.first);
+            auto* b = new QPushButton(shortTxt, secWidget);
             b->setObjectName(QStringLiteral("pickFormula_") + pair.second);
+            b->setToolTip(pair.first);
             b->setCursor(Qt::PointingHandCursor);
-            b->setMinimumHeight(34);
+            b->setMinimumSize(0, 21);
+            b->setMaximumHeight(22);
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             b->setStyleSheet(btnCss);
             const QString id = pair.second;
             connect(b, &QPushButton::clicked, &picker, [&picker, &chosenId, id]() {
@@ -2061,8 +2096,8 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
                 picker.accept();
             });
             grid->addWidget(b, row, col);
-            entries.push_back({b, (pair.first + QLatin1Char(' ') + pair.second).toLower(), secWidget});
-            if (++col >= 2) {
+            entries.push_back({b, (pair.first + QLatin1Char(' ') + pair.second).toLower(), catKey, secWidget});
+            if (++col >= cols) {
                 col = 0;
                 ++row;
             }
@@ -2082,7 +2117,7 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
         {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
         {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
     };
-    addSection(QStringLiteral("Acceso rápido"), quickNested, QStringLiteral("#93c5fd"));
+    addSection(QStringLiteral("Acceso rápido"), QStringLiteral("__quick__"), quickNested, QStringLiteral("#93c5fd"));
 
     for (const QString& cat : MathFormulaCatalog::categories()) {
         QList<QPair<QString, QString>> catItems;
@@ -2092,26 +2127,60 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
             }
         }
         if (!catItems.isEmpty()) {
-            addSection(cat, catItems, QStringLiteral("#cbd5e1"));
+            addSection(cat, cat, catItems, QStringLiteral("#cbd5e1"));
         }
     }
     contentLay->addStretch(1);
     scroll->setWidget(content);
-    root->addWidget(scroll, 1);
 
-    connect(editFilter, &QLineEdit::textChanged, &picker, [&entries](const QString& q) {
-        const QString needle = q.trimmed().toLower();
+    auto applyFilter = [&entries, &selectedCat, editFilter]() {
+        const QString needle = editFilter->text().trimmed().toLower();
         QHash<QWidget*, bool> secVisible;
         for (const auto& e : entries) {
-            const bool match = needle.isEmpty() || e.searchKey.contains(needle);
-            e.btn->setVisible(match);
-            if (match) {
+            const bool catMatch = selectedCat.isEmpty() || (e.categoryKey == selectedCat);
+            const bool txtMatch = needle.isEmpty() || e.searchKey.contains(needle);
+            const bool show = catMatch && txtMatch;
+            e.btn->setVisible(show);
+            if (show) {
                 secVisible[e.sectionBox] = true;
             }
         }
         for (const auto& e : entries) {
             e.sectionBox->setVisible(secVisible.value(e.sectionBox, false));
         }
+    };
+
+    auto addCatPill = [&](const QString& label, const QString& key, bool checked) {
+        auto* p = new QToolButton(&picker);
+        p->setText(label);
+        p->setCheckable(true);
+        p->setChecked(checked);
+        p->setFocusPolicy(Qt::NoFocus);
+        p->setStyleSheet(catPillCss);
+        catRow->addWidget(p);
+        catPills.push_back({p, key});
+        connect(p, &QToolButton::clicked, &picker, [p, key, &catPills, &selectedCat, &applyFilter]() {
+            selectedCat = key;
+            for (const auto& item : catPills) {
+                item.first->blockSignals(true);
+                item.first->setChecked(item.first == p);
+                item.first->blockSignals(false);
+            }
+            applyFilter();
+        });
+    };
+    addCatPill(QStringLiteral("Todas"), QString(), true);
+    addCatPill(QStringLiteral("Rápidas"), QStringLiteral("__quick__"), false);
+    for (const QString& cat : MathFormulaCatalog::categories()) {
+        const QString shortCat = cat.section(QLatin1Char('('), 0, 0).section(QLatin1Char(','), 0, 0).trimmed();
+        addCatPill(shortCat, cat, false);
+    }
+    catRow->addStretch(1);
+    root->addLayout(catRow);
+    root->addWidget(scroll, 1);
+
+    connect(editFilter, &QLineEdit::textChanged, &picker, [&applyFilter](const QString&) {
+        applyFilter();
     });
 
     auto* footer = new QHBoxLayout();
@@ -2121,7 +2190,6 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
     footer->addWidget(btnClose);
     root->addLayout(footer);
 
-    const QRect parentGeo = geometry();
     if (parentGeo.isValid() && !parentGeo.isEmpty()) {
         picker.move(parentGeo.center() - QPoint(picker.width() / 2, picker.height() / 2));
     }
@@ -2148,68 +2216,99 @@ void MathTemplateDialog::openSymbolPickerDialog() {
 
     QDialog picker(this);
     picker.setObjectName(QStringLiteral("SymbolPickerDialog"));
-    picker.setWindowTitle(QStringLiteral("Elegir símbolo matemático — JuDa Notes"));
+    picker.setWindowTitle(QStringLiteral("Elegir símbolo — JuDa Notes"));
     picker.setStyleSheet(QStringLiteral("QDialog { background: #161b24; color: #f1f5f9; }"));
-    picker.resize(670, 480);
+    const QRect parentGeo = geometry();
+    const int dlgW = parentGeo.isValid() && !parentGeo.isEmpty() ? std::clamp(parentGeo.width() - 30, 780, 940) : 860;
+    const int dlgH = parentGeo.isValid() && !parentGeo.isEmpty() ? std::clamp(parentGeo.height() - 24, 540, 620) : 580;
+    picker.resize(dlgW, dlgH);
 
     auto* root = new QVBoxLayout(&picker);
-    root->setContentsMargins(14, 12, 14, 12);
-    root->setSpacing(8);
+    root->setContentsMargins(10, 8, 10, 8);
+    root->setSpacing(4);
 
     auto* headerRow = new QHBoxLayout();
-    auto* lblTitle = new QLabel(QStringLiteral("Toca o haz clic en un símbolo para insertarlo en el campo"), &picker);
-    lblTitle->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: bold; color: #f8fafc;"));
+    headerRow->setSpacing(8);
+    auto* lblTitle = new QLabel(QStringLiteral("Toca un símbolo para insertarlo:"), &picker);
+    lblTitle->setStyleSheet(QStringLiteral("font-size: 12.5px; font-weight: bold; color: #f8fafc;"));
     auto* editFilter = new QLineEdit(&picker);
     editFilter->setObjectName(QStringLiteral("editSymbolPickerFilter"));
-    editFilter->setPlaceholderText(QStringLiteral("Filtrar símbolo (ej. theta, ángulo, alfa, grados, perpendicular)..."));
+    editFilter->setPlaceholderText(QStringLiteral("Buscar (theta, ángulo, alfa, grados, perpendicular)..."));
     editFilter->setClearButtonEnabled(true);
-    editFilter->setMinimumWidth(250);
+    editFilter->setMinimumWidth(220);
     headerRow->addWidget(lblTitle, 1);
     headerRow->addWidget(editFilter);
     root->addLayout(headerRow);
 
+    auto* catRow = new QHBoxLayout();
+    catRow->setSpacing(4);
+    const QString catPillCss = QStringLiteral(
+        "QToolButton { background: #1f2633; color: #cbd5e1; border: 1px solid #323c4e; "
+        "border-radius: 4px; padding: 3px 8px; font-size: 11px; }"
+        "QToolButton:hover { background: #293346; border-color: #60a5fa; }"
+        "QToolButton:checked { background: #1f4f9c; color: #ffffff; border-color: #60a5fa; font-weight: bold; }");
+    QString selectedCat;
+    QVector<QPair<QToolButton*, QString>> catPills;
+
     auto* scroll = new QScrollArea(&picker);
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
     auto* content = new QWidget(scroll);
     auto* contentLay = new QVBoxLayout(content);
-    contentLay->setContentsMargins(2, 2, 6, 4);
-    contentLay->setSpacing(10);
+    contentLay->setContentsMargins(0, 2, 4, 2);
+    contentLay->setSpacing(6);
 
     QString chosenGlyph;
     struct SymBtnEntry {
         QPushButton* btn = nullptr;
         QString searchKey;
+        QString categoryKey;
         QWidget* sectionBox = nullptr;
     };
     QVector<SymBtnEntry> entries;
 
     const QString symBtnCss = QStringLiteral(
         "QPushButton { background: #202736; color: #f1f5f9; border: 1px solid #354157; "
-        "border-radius: 6px; padding: 6px 8px; text-align: left; font-size: 12px; }"
+        "border-radius: 5px; padding: 3px 6px; text-align: left; font-size: 11px; }"
         "QPushButton:hover { background: #29344a; border-color: #60a5fa; color: #ffffff; }"
         "QPushButton:pressed { background: #1e4280; }");
 
-    auto addSymSection = [&](const QString& title, const QVector<MathSymbolItem>& items, const QString& titleColor, int cols) {
+    auto compactSymLabel = [](const QString& raw) {
+        const int parenIdx = raw.indexOf(QLatin1Char('('));
+        QString s = (parenIdx > 4) ? raw.left(parenIdx).trimmed() : raw;
+        s.replace(QStringLiteral("minúscula"), QStringLiteral("min."));
+        s.replace(QStringLiteral("mayúscula"), QStringLiteral("may."));
+        return s.simplified();
+    };
+
+    auto addSymSection = [&](const QString& title, const QString& catKey, const QVector<MathSymbolItem>& items, const QString& titleColor, int cols) {
         auto* secWidget = new QWidget(content);
         auto* secLay = new QVBoxLayout(secWidget);
         secLay->setContentsMargins(0, 0, 0, 0);
-        secLay->setSpacing(5);
+        secLay->setSpacing(2);
         auto* lblSec = new QLabel(title, secWidget);
-        lblSec->setStyleSheet(QStringLiteral("font-size: 11.5px; font-weight: bold; color: %1;").arg(titleColor));
+        lblSec->setStyleSheet(QStringLiteral("font-size: 10.5px; font-weight: bold; color: %1;").arg(titleColor));
         secLay->addWidget(lblSec);
 
         auto* grid = new QGridLayout();
-        grid->setSpacing(6);
+        grid->setHorizontalSpacing(4);
+        grid->setVerticalSpacing(3);
+        for (int c = 0; c < cols; ++c) {
+            grid->setColumnStretch(c, 1);
+        }
         int col = 0;
         int row = 0;
         for (const auto& sym : items) {
-            auto* b = new QPushButton(sym.label, secWidget);
+            auto* b = new QPushButton(compactSymLabel(sym.label), secWidget);
             b->setObjectName(QStringLiteral("pickSym_") + sym.glyph);
             b->setProperty("symGlyph", sym.glyph);
+            b->setToolTip(sym.label);
             b->setCursor(Qt::PointingHandCursor);
-            b->setMinimumHeight(34);
+            b->setMinimumSize(0, 23);
+            b->setMaximumHeight(24);
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             b->setStyleSheet(symBtnCss);
             const QString glyph = sym.glyph;
             connect(b, &QPushButton::clicked, &picker, [&picker, &chosenGlyph, glyph]() {
@@ -2217,7 +2316,7 @@ void MathTemplateDialog::openSymbolPickerDialog() {
                 picker.accept();
             });
             grid->addWidget(b, row, col);
-            entries.push_back({b, (sym.label + QLatin1Char(' ') + sym.glyph).toLower(), secWidget});
+            entries.push_back({b, (sym.label + QLatin1Char(' ') + sym.glyph).toLower(), catKey, secWidget});
             if (++col >= cols) {
                 col = 0;
                 ++row;
@@ -2227,27 +2326,61 @@ void MathTemplateDialog::openSymbolPickerDialog() {
         contentLay->addWidget(secWidget);
     };
 
-    addSymSection(QStringLiteral("Símbolos frecuentes"), MathFormulaCatalog::quickSymbols(), QStringLiteral("#93c5fd"), 3);
+    addSymSection(QStringLiteral("Símbolos frecuentes"), QStringLiteral("__quick__"), MathFormulaCatalog::quickSymbols(), QStringLiteral("#93c5fd"), 5);
     for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
-        addSymSection(cat.title, cat.items, QStringLiteral("#cbd5e1"), 3);
+        addSymSection(cat.title, cat.title, cat.items, QStringLiteral("#cbd5e1"), 5);
     }
     contentLay->addStretch(1);
     scroll->setWidget(content);
-    root->addWidget(scroll, 1);
 
-    connect(editFilter, &QLineEdit::textChanged, &picker, [&entries](const QString& q) {
-        const QString needle = q.trimmed().toLower();
+    auto applyFilter = [&entries, &selectedCat, editFilter]() {
+        const QString needle = editFilter->text().trimmed().toLower();
         QHash<QWidget*, bool> secVisible;
         for (const auto& e : entries) {
-            const bool match = needle.isEmpty() || e.searchKey.contains(needle);
-            e.btn->setVisible(match);
-            if (match) {
+            const bool catMatch = selectedCat.isEmpty() || (e.categoryKey == selectedCat);
+            const bool txtMatch = needle.isEmpty() || e.searchKey.contains(needle);
+            const bool show = catMatch && txtMatch;
+            e.btn->setVisible(show);
+            if (show) {
                 secVisible[e.sectionBox] = true;
             }
         }
         for (const auto& e : entries) {
             e.sectionBox->setVisible(secVisible.value(e.sectionBox, false));
         }
+    };
+
+    auto addCatPill = [&](const QString& label, const QString& key, bool checked) {
+        auto* p = new QToolButton(&picker);
+        p->setText(label);
+        p->setCheckable(true);
+        p->setChecked(checked);
+        p->setFocusPolicy(Qt::NoFocus);
+        p->setStyleSheet(catPillCss);
+        catRow->addWidget(p);
+        catPills.push_back({p, key});
+        connect(p, &QToolButton::clicked, &picker, [p, key, &catPills, &selectedCat, &applyFilter]() {
+            selectedCat = key;
+            for (const auto& item : catPills) {
+                item.first->blockSignals(true);
+                item.first->setChecked(item.first == p);
+                item.first->blockSignals(false);
+            }
+            applyFilter();
+        });
+    };
+    addCatPill(QStringLiteral("Todos"), QString(), true);
+    addCatPill(QStringLiteral("Frecuentes"), QStringLiteral("__quick__"), false);
+    for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+        const QString shortCat = cat.title.section(QLatin1Char(' '), 0, 1);
+        addCatPill(shortCat, cat.title, false);
+    }
+    catRow->addStretch(1);
+    root->addLayout(catRow);
+    root->addWidget(scroll, 1);
+
+    connect(editFilter, &QLineEdit::textChanged, &picker, [&applyFilter](const QString&) {
+        applyFilter();
     });
 
     auto* footer = new QHBoxLayout();
@@ -2257,7 +2390,6 @@ void MathTemplateDialog::openSymbolPickerDialog() {
     footer->addWidget(btnClose);
     root->addLayout(footer);
 
-    const QRect parentGeo = geometry();
     if (parentGeo.isValid() && !parentGeo.isEmpty()) {
         picker.move(parentGeo.center() - QPoint(picker.width() / 2, picker.height() / 2));
     }

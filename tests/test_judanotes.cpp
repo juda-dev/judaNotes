@@ -3443,9 +3443,26 @@ static void testMultiNotebookTabsPerformanceAndIsolation() {
         REQUIRE(win.tabCount() == 1);
         REQUIRE(!tabBar->tabsClosable());
         REQUIRE(tabBar->tabText(0) == QStringLiteral("Apuntes"));
+        REQUIRE(tabBar->height() >= 22);
+        REQUIRE(tabBar->width() >= 70);
+        REQUIRE(tabBar->tabRect(0).x() >= 0);
 
-        // Open Calculo (same title -> disambiguated) and Algebra in bottom tabs
+        // Clicking '+' opens 'Nueva pestaña' launcher page cleanly (NO forced notebook-creation modal!)
+        btnNewTab->click();
+        QApplication::processEvents();
+        REQUIRE(win.tabCount() == 2);
+        REQUIRE(tabBar->tabText(1) == QStringLiteral("Nueva pestaña"));
+        REQUIRE(canvas->notebook() == nullptr);
+        auto* hubPage = win.findChild<QWidget*>(QStringLiteral("newTabLauncherPage"));
+        REQUIRE(hubPage != nullptr && hubPage->isVisible());
+
+        // Choosing an existing notebook while on 'Nueva pestaña' loads it directly into that tab!
         REQUIRE(win.openNotebookFile(pathCal));
+        REQUIRE(win.tabCount() == 2);
+        REQUIRE(tabBar->tabText(1).contains(QStringLiteral("Calculo")));
+        REQUIRE(canvas->notebook() != nullptr);
+
+        // Open Algebra as a 3rd tab directly
         REQUIRE(win.openNotebookFile(pathAlg));
         REQUIRE(win.tabCount() == 3);
         REQUIRE(tabBar->count() == 3);
@@ -3454,6 +3471,14 @@ static void testMultiNotebookTabsPerformanceAndIsolation() {
         REQUIRE(tabBar->tabText(0).contains(QStringLiteral("Fisica")));
         REQUIRE(tabBar->tabText(1).contains(QStringLiteral("Calculo")));
         REQUIRE(tabBar->tabText(2) == QStringLiteral("Vectores"));
+
+        // Opening '+' and selecting an ALREADY open file focuses its existing tab and closes empty launcher
+        btnNewTab->click();
+        QApplication::processEvents();
+        REQUIRE(win.tabCount() == 4);
+        REQUIRE(win.openNotebookFile(pathFis));
+        REQUIRE(win.tabCount() == 3);
+        REQUIRE(win.activeTabIndex() == 0);
 
         // Re-opening pathCal focuses existing tab instead of opening duplicate
         REQUIRE(win.openNotebookFile(pathCal));
@@ -3566,7 +3591,7 @@ static void testStylusSafeFormulaAndSymbolPickers() {
     {
         MathTemplateDialog dlg(QStringLiteral("fraccion"), QStringLiteral("Coming Soon"),
                                QColor(18, 22, 32), 15.0, nullptr, nullptr);
-        dlg.resize(820, 560);
+        dlg.resize(900, 620);
         dlg.show();
         QApplication::processEvents();
 
@@ -3578,14 +3603,20 @@ static void testStylusSafeFormulaAndSymbolPickers() {
         REQUIRE(btnNest->menu() != nullptr);
         REQUIRE(btnSym->menu() != nullptr);
 
-        // Tap θ Símbolo via click/stylus -> SymbolPickerDialog opens, filters cleanly, inserts glyph into numerator!
+        // Tap θ Símbolo via click/stylus -> SymbolPickerDialog opens, ZERO horizontal scroll, filters cleanly, inserts glyph!
         bool sawSymbolPicker = false;
+        int symHBarMax = -1;
+        int symVBarMax = -1;
         QTimer::singleShot(30, [&]() {
             auto* symDlg = dlg.findChild<QDialog*>(QStringLiteral("SymbolPickerDialog"));
             if (!symDlg || !symDlg->isVisible()) {
                 return;
             }
             sawSymbolPicker = true;
+            if (auto* sa = symDlg->findChild<QScrollArea*>()) {
+                symHBarMax = sa->horizontalScrollBar()->maximum();
+                symVBarMax = sa->verticalScrollBar()->maximum();
+            }
             auto* filterEd = symDlg->findChild<QLineEdit*>(QStringLiteral("editSymbolPickerFilter"));
             auto* btnTheta = symDlg->findChild<QPushButton*>(QStringLiteral("pickSym_θ"));
             if (filterEd) {
@@ -3600,17 +3631,25 @@ static void testStylusSafeFormulaAndSymbolPickers() {
         });
         sendSynthesizedStylusTap(btnSym);
         REQUIRE(sawSymbolPicker);
+        REQUIRE(symHBarMax == 0);
+        REQUIRE(symVBarMax <= 40);
         REQUIRE(dlg.fieldValues().first() == QStringLiteral("θ"));
 
-        // Tap + Fórmula via stylus -> FormulaPickerDialog opens -> picks magnitud_norma -> opens NestedMathTemplateDialog
+        // Tap + Fórmula via stylus -> FormulaPickerDialog opens, ZERO horizontal scroll -> picks magnitud_norma -> NestedMathTemplateDialog
         bool sawFormulaPicker = false;
         bool sawNestedDlg = false;
+        int formHBarMax = -1;
+        int formVBarMax = -1;
         QTimer::singleShot(30, [&]() {
             auto* fpDlg = dlg.findChild<QDialog*>(QStringLiteral("FormulaPickerDialog"));
             if (!fpDlg || !fpDlg->isVisible()) {
                 return;
             }
             sawFormulaPicker = true;
+            if (auto* sa = fpDlg->findChild<QScrollArea*>()) {
+                formHBarMax = sa->horizontalScrollBar()->maximum();
+                formVBarMax = sa->verticalScrollBar()->maximum();
+            }
             QTimer::singleShot(45, [&]() {
                 auto* nested = dlg.findChild<QDialog*>(QStringLiteral("NestedMathTemplateDialog"));
                 if (!nested || !nested->isVisible()) {
@@ -3636,6 +3675,8 @@ static void testStylusSafeFormulaAndSymbolPickers() {
         });
         sendSynthesizedStylusTap(btnNest);
         REQUIRE(sawFormulaPicker);
+        REQUIRE(formHBarMax == 0);
+        REQUIRE(formVBarMax <= 40);
         REQUIRE(sawNestedDlg);
         REQUIRE(dlg.fieldValues().first().contains(QStringLiteral("\\left\\|v\\right\\|")));
     }

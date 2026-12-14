@@ -27,6 +27,7 @@ class QListWidget;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
+class QStackedWidget;
 class QTabBar;
 class QTabWidget;
 class QToolButton;
@@ -43,6 +44,7 @@ public:
     ~MainWindow() override;
 
     bool openNotebookFile(const QString& path);
+    void openNewLauncherTab();
     void switchToTab(int index);
     bool closeTab(int index);
     int tabCount() const { return static_cast<int>(m_tabs.size()); }
@@ -81,10 +83,14 @@ private:
         QVector<QPixmap> cachedThumbnails;
         bool thumbsValid = false;
         bool dirty = false;
+        bool isLauncher = false;
     };
 
     void initRecognizer();
     void setupUi();
+    void setupNewTabHub();
+    void rebuildNewTabLauncherList();
+    void syncTabBarSizing();
     void setupMenuAndToolbars();
     void setupSidebar();
     void loadOrCreateInitialNotebook(const QString& initialFile);
@@ -130,11 +136,16 @@ private:
     bool m_switchingTabs = false;
 
     QUndoGroup* m_undoGroup = nullptr;
+    QStackedWidget* m_centralStack = nullptr;
     CanvasWidget* m_canvas = nullptr;
     QScrollArea* m_scrollArea = nullptr;
+    QWidget* m_newTabHub = nullptr;
+    QLineEdit* m_editHubFilter = nullptr;
+    QWidget* m_hubListContainer = nullptr;
     QDockWidget* m_dock = nullptr;
     QAction* m_actToggleSidebar = nullptr;
 
+    QWidget* m_bottomTabHost = nullptr;
     QTabBar* m_tabBar = nullptr;
     QToolButton* m_btnNewTab = nullptr;
     QLabel* m_lblStatusPill = nullptr;

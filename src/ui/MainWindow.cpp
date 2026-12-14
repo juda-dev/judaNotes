@@ -3,6 +3,7 @@
 #include "io/NotebookIO.h"
 #include "ui/CanvasWidget.h"
 #include "ui/MathTemplateDialog.h"
+#include "ui/StylusPopupHelper.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -630,6 +631,7 @@ void MainWindow::setupMenuAndToolbars() {
     mFilePop->addSeparator();
     mFilePop->addAction(actExportPdf);
     btnFileMenu->setMenu(mFilePop);
+    installStylusSafeMenuButton(btnFileMenu);
     tbMain->addWidget(btnFileMenu);
 
     auto* actQuickSave = tbMain->addAction(QStringLiteral("Guardar"), this, &MainWindow::onSaveNotebook);
@@ -805,6 +807,7 @@ void MainWindow::setupMenuAndToolbars() {
         }
     }
     btnFormulaMenu->setMenu(mFormulas);
+    installStylusSafeMenuButton(btnFormulaMenu);
     tbTools->addWidget(btnFormulaMenu);
 
     // Math Symbols quick dropdown (Greek angles, operators, geometry, relations, sets)
@@ -835,6 +838,7 @@ void MainWindow::setupMenuAndToolbars() {
         }
     }
     btnMathSymbols->setMenu(mSymbols);
+    installStylusSafeMenuButton(btnMathSymbols);
     tbTools->addWidget(btnMathSymbols);
 
     tbTools->addSeparator();
@@ -980,6 +984,7 @@ void MainWindow::setupMenuAndToolbars() {
     actSnap->setCheckable(true);
     connect(actSnap, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
     btnPlanes->setMenu(mPlanes);
+    installStylusSafeMenuButton(btnPlanes);
     tbTools->addWidget(btnPlanes);
 
     tbTools->addSeparator();
@@ -1133,6 +1138,7 @@ void MainWindow::setupMenuAndToolbars() {
     wa->setDefaultWidget(popHost);
     mColorMenu->addAction(wa);
     m_btnActiveColor->setMenu(mColorMenu);
+    installStylusSafeMenuButton(m_btnActiveColor);
     tbTools->addWidget(m_btnActiveColor);
 
     // 4 instant 1-tap quick ink/highlighter swatches right inline beside [■ ▾]

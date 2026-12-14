@@ -117,6 +117,8 @@ private:
     void rebuildFieldEditors(const MathFormulaTemplate* tmpl);
     void updatePreview();
     void insertSnippetIntoActiveField(const QString& text, int cursorBackOffset = 0);
+    void openNestedFormulaPickerDialog();
+    void openSymbolPickerDialog();
     void openNestedFormulaDialog(const QString& initialSubTemplateId);
     const MathFormulaTemplate* currentTemplate() const;
 

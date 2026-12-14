@@ -3541,6 +3541,149 @@ static void testMultiNotebookTabsPerformanceAndIsolation() {
         REQUIRE(restoredWin.activeTabIndex() == 1);
         REQUIRE(restoredWin.windowTitle().contains(QStringLiteral("Apuntes")));
     }
+
+    std::cout << "[PASS] testMultiNotebookTabsPerformanceAndIsolation\n";
+}
+
+static void testStylusSafeFormulaAndSymbolPickers() {
+    auto sendSynthesizedStylusTap = [](QWidget* target) {
+        REQUIRE(target != nullptr);
+        const QPointF localPos(target->width() * 0.5, target->height() * 0.5);
+        const QPointF globalPos = target->mapToGlobal(localPos.toPoint());
+        QMouseEvent pressEv(QEvent::MouseButtonPress, localPos, localPos, globalPos,
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier,
+                            Qt::MouseEventSynthesizedByQt);
+        QApplication::sendEvent(target, &pressEv);
+        QApplication::processEvents();
+        QMouseEvent releaseEv(QEvent::MouseButtonRelease, localPos, localPos, globalPos,
+                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier,
+                              Qt::MouseEventSynthesizedByQt);
+        QApplication::sendEvent(target, &releaseEv);
+        QApplication::processEvents();
+    };
+
+    // 1) In MathTemplateDialog: + Fórmula and θ Símbolo open stylus-safe QDialogs (never ephemeral xdg_popup menus)
+    {
+        MathTemplateDialog dlg(QStringLiteral("fraccion"), QStringLiteral("Coming Soon"),
+                               QColor(18, 22, 32), 15.0, nullptr, nullptr);
+        dlg.resize(820, 560);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* btnNest = dlg.findChild<QToolButton*>(QStringLiteral("btnNestFormula"));
+        auto* btnSym = dlg.findChild<QToolButton*>(QStringLiteral("btnFieldSymbol"));
+        REQUIRE(btnNest && btnSym);
+        REQUIRE(btnNest->popupMode() == QToolButton::DelayedPopup);
+        REQUIRE(btnSym->popupMode() == QToolButton::DelayedPopup);
+        REQUIRE(btnNest->menu() != nullptr);
+        REQUIRE(btnSym->menu() != nullptr);
+
+        // Tap θ Símbolo via click/stylus -> SymbolPickerDialog opens, filters cleanly, inserts glyph into numerator!
+        bool sawSymbolPicker = false;
+        QTimer::singleShot(30, [&]() {
+            auto* symDlg = dlg.findChild<QDialog*>(QStringLiteral("SymbolPickerDialog"));
+            if (!symDlg || !symDlg->isVisible()) {
+                return;
+            }
+            sawSymbolPicker = true;
+            auto* filterEd = symDlg->findChild<QLineEdit*>(QStringLiteral("editSymbolPickerFilter"));
+            auto* btnTheta = symDlg->findChild<QPushButton*>(QStringLiteral("pickSym_θ"));
+            if (filterEd) {
+                filterEd->setText(QStringLiteral("theta"));
+                QApplication::processEvents();
+            }
+            if (btnTheta && btnTheta->isVisible()) {
+                btnTheta->click();
+            } else {
+                symDlg->reject();
+            }
+        });
+        sendSynthesizedStylusTap(btnSym);
+        REQUIRE(sawSymbolPicker);
+        REQUIRE(dlg.fieldValues().first() == QStringLiteral("θ"));
+
+        // Tap + Fórmula via stylus -> FormulaPickerDialog opens -> picks magnitud_norma -> opens NestedMathTemplateDialog
+        bool sawFormulaPicker = false;
+        bool sawNestedDlg = false;
+        QTimer::singleShot(30, [&]() {
+            auto* fpDlg = dlg.findChild<QDialog*>(QStringLiteral("FormulaPickerDialog"));
+            if (!fpDlg || !fpDlg->isVisible()) {
+                return;
+            }
+            sawFormulaPicker = true;
+            QTimer::singleShot(45, [&]() {
+                auto* nested = dlg.findChild<QDialog*>(QStringLiteral("NestedMathTemplateDialog"));
+                if (!nested || !nested->isVisible()) {
+                    return;
+                }
+                sawNestedDlg = true;
+                auto* nd = qobject_cast<MathTemplateDialog*>(nested);
+                REQUIRE(nd != nullptr);
+                nd->setFieldValues({QStringLiteral("v")});
+                nd->accept();
+            });
+            auto* filterEd = fpDlg->findChild<QLineEdit*>(QStringLiteral("editFormulaPickerFilter"));
+            auto* btnMag = fpDlg->findChild<QPushButton*>(QStringLiteral("pickFormula_magnitud_norma"));
+            if (filterEd) {
+                filterEd->setText(QStringLiteral("magnitud"));
+                QApplication::processEvents();
+            }
+            if (btnMag && btnMag->isVisible()) {
+                btnMag->click();
+            } else {
+                fpDlg->reject();
+            }
+        });
+        sendSynthesizedStylusTap(btnNest);
+        REQUIRE(sawFormulaPicker);
+        REQUIRE(sawNestedDlg);
+        REQUIRE(dlg.fieldValues().first().contains(QStringLiteral("\\left\\|v\\right\\|")));
+    }
+
+    // 2) Synthesized stylus tap on MainWindow InstantPopup toolbar buttons MUST NOT open prematurely on Press
+    // and stays open cleanly after Release (surviving immediate stray synthesized release).
+    {
+        MainWindow win;
+        win.resize(1280, 740);
+        win.show();
+        QApplication::processEvents();
+
+        auto* btnSymbols = win.findChild<QToolButton*>(QStringLiteral("btnMathSymbols"));
+        auto* btnFormulas = win.findChild<QToolButton*>(QStringLiteral("btnFormulaMenu"));
+        REQUIRE(btnSymbols && btnSymbols->menu());
+        REQUIRE(btnFormulas && btnFormulas->menu());
+
+        const QPointF lp(btnSymbols->width() * 0.5, btnSymbols->height() * 0.5);
+        const QPointF gp = btnSymbols->mapToGlobal(lp.toPoint());
+        QMouseEvent pressOnly(QEvent::MouseButtonPress, lp, lp, gp,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier,
+                              Qt::MouseEventSynthesizedByQt);
+        QApplication::sendEvent(btnSymbols, &pressOnly);
+        QApplication::processEvents();
+        REQUIRE(!btnSymbols->menu()->isVisible());  // Must NOT open while stylus is still pressed!
+
+        QMouseEvent releaseAfter(QEvent::MouseButtonRelease, lp, lp, gp,
+                                 Qt::LeftButton, Qt::NoButton, Qt::NoModifier,
+                                 Qt::MouseEventSynthesizedByQt);
+        QApplication::sendEvent(btnSymbols, &releaseAfter);
+        QApplication::processEvents();
+
+        QEventLoop waitOpen;
+        QTimer::singleShot(50, &waitOpen, &QEventLoop::quit);
+        waitOpen.exec();
+        REQUIRE(btnSymbols->menu()->isVisible());
+
+        // An accidental synthesized release within <180ms of show MUST be absorbed, keeping menu open!
+        QMouseEvent strayRel(QEvent::MouseButtonRelease, QPointF(2, 2), QPointF(2, 2), gp + QPointF(2, 2),
+                             Qt::LeftButton, Qt::NoButton, Qt::NoModifier,
+                             Qt::MouseEventSynthesizedByQt);
+        QApplication::sendEvent(btnSymbols->menu(), &strayRel);
+        QApplication::processEvents();
+        REQUIRE(btnSymbols->menu()->isVisible());
+        btnSymbols->menu()->close();
+    }
+
+    std::cout << "[PASS] testStylusSafeFormulaAndSymbolPickers\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -3576,6 +3719,7 @@ int main(int argc, char* argv[]) {
     testStartupFitWidthAndHuionExpressActions();
     testScaledFormulaParenthesesWrapping();
     testMultiNotebookTabsPerformanceAndIsolation();
+    testStylusSafeFormulaAndSymbolPickers();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

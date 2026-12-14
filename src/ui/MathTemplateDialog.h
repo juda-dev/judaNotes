@@ -40,11 +40,24 @@ struct MathFormulaTemplate {
     int gridColumns = 1;
 };
 
+struct MathSymbolItem {
+    QString glyph;
+    QString label;
+    QString latex;
+};
+
+struct MathSymbolCategory {
+    QString title;
+    QVector<MathSymbolItem> items;
+};
+
 class MathFormulaCatalog {
 public:
     static const QVector<QString>& categories();
     static const QVector<MathFormulaTemplate>& templates();
     static const MathFormulaTemplate* findById(const QString& id);
+    static const QVector<MathSymbolItem>& quickSymbols();
+    static const QVector<MathSymbolCategory>& symbolCategories();
 
     /// Converts everyday math text (e.g. "pi", "inf", "sqrt(x)", "theta", "->") into MathLayout LaTeX.
     static QString normalizeHumanFieldInput(const QString& raw);
@@ -79,6 +92,10 @@ public:
     QRect sheetInkCropRect() const;
     double previewScale() const;
 
+    /// Configures a lighter nested dialog to build a sub-formula inside an active parent field.
+    void setNestedInsertMode(bool nested, const QString& targetFieldLabel = QString());
+    bool isNestedInsertMode() const { return m_nestedMode; }
+
     // Accessors helpful for testing and inspection
     void setFieldValues(const QStringList& values);
     QStringList fieldValues() const;
@@ -100,6 +117,7 @@ private:
     void rebuildFieldEditors(const MathFormulaTemplate* tmpl);
     void updatePreview();
     void insertSnippetIntoActiveField(const QString& text, int cursorBackOffset = 0);
+    void openNestedFormulaDialog(const QString& initialSubTemplateId);
     const MathFormulaTemplate* currentTemplate() const;
 
     QString m_fontFamily;
@@ -107,13 +125,17 @@ private:
     double m_fontSizePt = 15.0;
     HandwritingRecognizer* m_recognizer = nullptr;
     QString m_resultLatex;
+    bool m_nestedMode = false;
 
     QComboBox* m_cmbTemplate = nullptr;
+    QLabel* m_lblSize = nullptr;
     QComboBox* m_cmbFontSize = nullptr;
     QLabel* m_lblDescription = nullptr;
     QScrollArea* m_fieldsScroll = nullptr;
     QVector<QLineEdit*> m_fieldEdits;
+    QStringList m_fieldLabels;
     int m_activeFieldIndex = 0;
+    QPushButton* m_btnAccept = nullptr;
 
     MiniInkPadWidget* m_inkPad = nullptr;
     QPushButton* m_btnRecognizeInk = nullptr;

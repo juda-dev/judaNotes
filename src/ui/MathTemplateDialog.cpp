@@ -3,6 +3,7 @@
 #include "ml/HandwritingRecognizer.h"
 #include "model/MathLayout.h"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QEvent>
@@ -11,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -678,6 +680,104 @@ const MathFormulaTemplate* MathFormulaCatalog::findById(const QString& id) {
     return nullptr;
 }
 
+const QVector<MathSymbolItem>& MathFormulaCatalog::quickSymbols() {
+    static const QVector<MathSymbolItem> quick = {
+        {QStringLiteral("θ"), QStringLiteral("θ   Theta (ángulo)"), QStringLiteral("\\theta")},
+        {QStringLiteral("α"), QStringLiteral("α   Alfa (ángulo)"), QStringLiteral("\\alpha")},
+        {QStringLiteral("β"), QStringLiteral("β   Beta (ángulo)"), QStringLiteral("\\beta")},
+        {QStringLiteral("°"), QStringLiteral("°   Grado sexagesimal"), QStringLiteral("\\degree")},
+        {QStringLiteral("π"), QStringLiteral("π   Pi (3.1416…)"), QStringLiteral("\\pi")},
+        {QStringLiteral("Δ"), QStringLiteral("Δ   Delta (cambio / incremento)"), QStringLiteral("\\Delta")},
+        {QStringLiteral("∞"), QStringLiteral("∞   Infinito"), QStringLiteral("\\infty")},
+        {QStringLiteral("·"), QStringLiteral("·   Producto punto (escalar)"), QStringLiteral("\\cdot")},
+        {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
+    };
+    return quick;
+}
+
+const QVector<MathSymbolCategory>& MathFormulaCatalog::symbolCategories() {
+    static const QVector<MathSymbolCategory> cats = {
+        {
+            QStringLiteral("Ángulos y Letras griegas"),
+            {
+                {QStringLiteral("θ"), QStringLiteral("θ   Theta (ángulo principal)"), QStringLiteral("\\theta")},
+                {QStringLiteral("α"), QStringLiteral("α   Alfa (ángulo / aceleración)"), QStringLiteral("\\alpha")},
+                {QStringLiteral("β"), QStringLiteral("β   Beta (ángulo / plano)"), QStringLiteral("\\beta")},
+                {QStringLiteral("γ"), QStringLiteral("γ   Gamma (ángulo / factor)"), QStringLiteral("\\gamma")},
+                {QStringLiteral("δ"), QStringLiteral("δ   Delta minúscula (variación)"), QStringLiteral("\\delta")},
+                {QStringLiteral("ε"), QStringLiteral("ε   Épsilon (límite / permitividad)"), QStringLiteral("\\varepsilon")},
+                {QStringLiteral("λ"), QStringLiteral("λ   Lambda (autovalor / long. onda)"), QStringLiteral("\\lambda")},
+                {QStringLiteral("μ"), QStringLiteral("μ   Mu (fricción / permeabilidad)"), QStringLiteral("\\mu")},
+                {QStringLiteral("π"), QStringLiteral("π   Pi"), QStringLiteral("\\pi")},
+                {QStringLiteral("ρ"), QStringLiteral("ρ   Rho (densidad / radio)"), QStringLiteral("\\rho")},
+                {QStringLiteral("σ"), QStringLiteral("σ   Sigma minúscula (esfuerzo / desvío)"), QStringLiteral("\\sigma")},
+                {QStringLiteral("φ"), QStringLiteral("φ   Phi (ángulo azimutal / potencial)"), QStringLiteral("\\phi")},
+                {QStringLiteral("ω"), QStringLiteral("ω   Omega minúscula (vel. angular)"), QStringLiteral("\\omega")},
+            },
+        },
+        {
+            QStringLiteral("Mayúsculas griegas y Cálculo"),
+            {
+                {QStringLiteral("Δ"), QStringLiteral("Δ   Delta mayúscula (incremento)"), QStringLiteral("\\Delta")},
+                {QStringLiteral("Σ"), QStringLiteral("Σ   Sigma mayúscula (sumatoria)"), QStringLiteral("\\Sigma")},
+                {QStringLiteral("Ω"), QStringLiteral("Ω   Omega mayúscula (ohmios / región)"), QStringLiteral("\\Omega")},
+                {QStringLiteral("Φ"), QStringLiteral("Φ   Phi mayúscula (flujo eléctrico/mag.)"), QStringLiteral("\\Phi")},
+                {QStringLiteral("Θ"), QStringLiteral("Θ   Theta mayúscula"), QStringLiteral("\\Theta")},
+                {QStringLiteral("∂"), QStringLiteral("∂   Derivada parcial"), QStringLiteral("\\partial")},
+                {QStringLiteral("∇"), QStringLiteral("∇   Nabla (gradiente / rotacional)"), QStringLiteral("\\nabla")},
+                {QStringLiteral("∞"), QStringLiteral("∞   Infinito"), QStringLiteral("\\infty")},
+                {QStringLiteral("′"), QStringLiteral("′   Prima (derivada f′)"), QStringLiteral("\\prime")},
+            },
+        },
+        {
+            QStringLiteral("Geometría, Vectores y Operadores"),
+            {
+                {QStringLiteral("°"), QStringLiteral("°   Grado sexagesimal"), QStringLiteral("\\degree")},
+                {QStringLiteral("∠"), QStringLiteral("∠   Símbolo de ángulo"), QStringLiteral("\\angle")},
+                {QStringLiteral("⊥"), QStringLiteral("⊥   Perpendicular (ortogonal)"), QStringLiteral("\\perp")},
+                {QStringLiteral("∥"), QStringLiteral("∥   Paralelo"), QStringLiteral("\\parallel")},
+                {QStringLiteral("△"), QStringLiteral("△   Triángulo"), QStringLiteral("\\triangle")},
+                {QStringLiteral("·"), QStringLiteral("·   Producto punto (escalar)"), QStringLiteral("\\cdot")},
+                {QStringLiteral("×"), QStringLiteral("×   Producto cruz (vectorial)"), QStringLiteral("\\times")},
+                {QStringLiteral("∘"), QStringLiteral("∘   Composición de funciones"), QStringLiteral("\\circ")},
+                {QStringLiteral("±"), QStringLiteral("±   Más o menos"), QStringLiteral("\\pm")},
+            },
+        },
+        {
+            QStringLiteral("Relaciones y Desigualdades"),
+            {
+                {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
+                {QStringLiteral("≠"), QStringLiteral("≠   Distinto de (no igual)"), QStringLiteral("\\neq")},
+                {QStringLiteral("≤"), QStringLiteral("≤   Menor o igual que"), QStringLiteral("\\le")},
+                {QStringLiteral("≥"), QStringLiteral("≥   Mayor o igual que"), QStringLiteral("\\ge")},
+                {QStringLiteral("≡"), QStringLiteral("≡   Idéntico / Congruente"), QStringLiteral("\\equiv")},
+                {QStringLiteral("∝"), QStringLiteral("∝   Proporcional a"), QStringLiteral("\\propto")},
+                {QStringLiteral("≪"), QStringLiteral("≪   Mucho menor que"), QStringLiteral("\\ll")},
+                {QStringLiteral("≫"), QStringLiteral("≫   Mucho mayor que"), QStringLiteral("\\gg")},
+            },
+        },
+        {
+            QStringLiteral("Flechas, Lógica y Conjuntos"),
+            {
+                {QStringLiteral("→"), QStringLiteral("→   Tiende a / Flecha simple"), QStringLiteral("\\to")},
+                {QStringLiteral("⇒"), QStringLiteral("⇒   Entonces / Implica"), QStringLiteral("\\Rightarrow")},
+                {QStringLiteral("⇔"), QStringLiteral("⇔   Si y solo si (equivalencia)"), QStringLiteral("\\Leftrightarrow")},
+                {QStringLiteral("∈"), QStringLiteral("∈   Pertenece a"), QStringLiteral("\\in")},
+                {QStringLiteral("∉"), QStringLiteral("∉   No pertenece a"), QStringLiteral("\\notin")},
+                {QStringLiteral("⊂"), QStringLiteral("⊂   Subconjunto propio"), QStringLiteral("\\subset")},
+                {QStringLiteral("⊆"), QStringLiteral("⊆   Subconjunto o igual"), QStringLiteral("\\subseteq")},
+                {QStringLiteral("∪"), QStringLiteral("∪   Unión de conjuntos"), QStringLiteral("\\cup")},
+                {QStringLiteral("∩"), QStringLiteral("∩   Intersección de conjuntos"), QStringLiteral("\\cap")},
+                {QStringLiteral("∅"), QStringLiteral("∅   Conjunto vacío"), QStringLiteral("\\emptyset")},
+                {QStringLiteral("∀"), QStringLiteral("∀   Para todo (cuantificador)"), QStringLiteral("\\forall")},
+                {QStringLiteral("∃"), QStringLiteral("∃   Existe"), QStringLiteral("\\exists")},
+                {QStringLiteral("∴"), QStringLiteral("∴   Por lo tanto"), QStringLiteral("\\therefore")},
+            },
+        },
+    };
+    return cats;
+}
+
 QString MathFormulaCatalog::normalizeHumanFieldInput(const QString& raw) {
     QString s = raw.trimmed();
     if (s.isEmpty()) {
@@ -1262,9 +1362,9 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     }
     topBar->addWidget(m_cmbTemplate, 1);
 
-    auto* lblSize = new QLabel(QStringLiteral("Tamaño en hoja:"), this);
-    lblSize->setFont(boldFont);
-    topBar->addWidget(lblSize);
+    m_lblSize = new QLabel(QStringLiteral("Tamaño en hoja:"), this);
+    m_lblSize->setFont(boldFont);
+    topBar->addWidget(m_lblSize);
 
     m_cmbFontSize = new QComboBox(this);
     const QList<QPair<QString, double>> sizePresets = {
@@ -1377,9 +1477,87 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     grpFieldsLay->setSpacing(6);
 
     auto* fieldsHeader = new QHBoxLayout();
-    fieldsHeader->setSpacing(6);
-    auto* lblFieldsTitle = new QLabel(QStringLiteral("Campos (vacío = cuadro [ ] editable en hoja)"), grpFields);
+    fieldsHeader->setSpacing(5);
+    auto* lblFieldsTitle = new QLabel(QStringLiteral("Campos ([ ] si vacío):"), grpFields);
     lblFieldsTitle->setStyleSheet(secTitleStyle);
+
+    const QString fieldActionBtnCss = QStringLiteral(
+        "QToolButton { background: #273042; color: #dbeafe; border: 1px solid #3b4b68; "
+        "border-radius: 4px; padding: 3px 7px; font-size: 11px; font-weight: 600; }"
+        "QToolButton::menu-indicator { width: 10px; right: 2px; }"
+        "QToolButton[popupMode=\"2\"] { padding: 3px 16px 3px 7px; }"
+        "QToolButton:hover { background: #313d54; border-color: #60a5fa; }"
+        "QToolButton:checked { background: #26416b; border-color: #60a5fa; color: #ffffff; }");
+
+    auto* btnNestFormula = new QToolButton(grpFields);
+    btnNestFormula->setObjectName(QStringLiteral("btnNestFormula"));
+    btnNestFormula->setText(QStringLiteral("+ Fórmula"));
+    btnNestFormula->setToolTip(QStringLiteral("Construir e insertar otra fórmula (ej. magnitud ‖a‖, raíz, fracción) dentro del campo activo"));
+    btnNestFormula->setPopupMode(QToolButton::InstantPopup);
+    btnNestFormula->setFocusPolicy(Qt::NoFocus);
+    btnNestFormula->setStyleSheet(fieldActionBtnCss);
+
+    auto* mNestFormulas = new QMenu(btnNestFormula);
+    const QList<QPair<QString, QString>> quickNested = {
+        {QStringLiteral("‖x‖  Magnitud / Norma de vector"), QStringLiteral("magnitud_norma")},
+        {QStringLiteral("‖x‖² Magnitud al cuadrado"), QStringLiteral("magnitud_cuadrada")},
+        {QStringLiteral("v⃗    Vector con flecha"), QStringLiteral("vector")},
+        {QStringLiteral("√x   Raíz cuadrada"), QStringLiteral("raiz_cuadrada")},
+        {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
+        {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
+        {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
+    };
+    for (const auto& qn : quickNested) {
+        QAction* qa = mNestFormulas->addAction(qn.first);
+        const QString tmplId = qn.second;
+        connect(qa, &QAction::triggered, this, [this, tmplId]() {
+            openNestedFormulaDialog(tmplId);
+        });
+    }
+    mNestFormulas->addSeparator();
+    for (const QString& cat : MathFormulaCatalog::categories()) {
+        QMenu* sub = mNestFormulas->addMenu(cat);
+        for (const auto& tmpl : MathFormulaCatalog::templates()) {
+            if (tmpl.category != cat) {
+                continue;
+            }
+            QAction* sa = sub->addAction(tmpl.name);
+            const QString tmplId = tmpl.id;
+            connect(sa, &QAction::triggered, this, [this, tmplId]() {
+                openNestedFormulaDialog(tmplId);
+            });
+        }
+    }
+    btnNestFormula->setMenu(mNestFormulas);
+
+    auto* btnFieldSymbol = new QToolButton(grpFields);
+    btnFieldSymbol->setObjectName(QStringLiteral("btnFieldSymbol"));
+    btnFieldSymbol->setText(QStringLiteral("θ Símbolo"));
+    btnFieldSymbol->setToolTip(QStringLiteral("Insertar símbolo matemático o letra griega con nombre en el campo activo"));
+    btnFieldSymbol->setPopupMode(QToolButton::InstantPopup);
+    btnFieldSymbol->setFocusPolicy(Qt::NoFocus);
+    btnFieldSymbol->setStyleSheet(fieldActionBtnCss);
+
+    auto* mFieldSymbols = new QMenu(btnFieldSymbol);
+    auto addFieldSymAct = [&](QMenu* menu, const MathSymbolItem& sym) {
+        QAction* act = menu->addAction(sym.label);
+        act->setData(sym.glyph);
+        connect(act, &QAction::triggered, this, [this, glyph = sym.glyph]() {
+            insertSnippetIntoActiveField(glyph, 0);
+        });
+    };
+    for (const auto& qs : MathFormulaCatalog::quickSymbols()) {
+        addFieldSymAct(mFieldSymbols, qs);
+    }
+    mFieldSymbols->addSeparator();
+    for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+        QMenu* sub = mFieldSymbols->addMenu(cat.title);
+        for (const auto& sym : cat.items) {
+            addFieldSymAct(sub, sym);
+        }
+    }
+    btnFieldSymbol->setMenu(mFieldSymbols);
+
     m_btnToggleInk = new QToolButton(grpFields);
     m_btnToggleInk->setObjectName(QStringLiteral("btnToggleInk"));
     m_btnToggleInk->setText(QStringLiteral("✍ Lápiz"));
@@ -1387,7 +1565,10 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     m_btnToggleInk->setCheckable(true);
     m_btnToggleInk->setChecked(true);
     m_btnToggleInk->setFocusPolicy(Qt::NoFocus);
+    m_btnToggleInk->setStyleSheet(fieldActionBtnCss);
     fieldsHeader->addWidget(lblFieldsTitle, 1);
+    fieldsHeader->addWidget(btnNestFormula);
+    fieldsHeader->addWidget(btnFieldSymbol);
     fieldsHeader->addWidget(m_btnToggleInk);
     grpFieldsLay->addLayout(fieldsHeader);
 
@@ -1473,9 +1654,9 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     btnExample->setToolTip(QStringLiteral("Llenar con un ejemplo guía para ver cómo escribir"));
 
     auto* btnCancel = new QPushButton(QStringLiteral("Cancelar"), this);
-    auto* btnAccept = new QPushButton(QStringLiteral("Insertar en la hoja"), this);
-    btnAccept->setDefault(true);
-    btnAccept->setStyleSheet(
+    m_btnAccept = new QPushButton(QStringLiteral("Insertar en la hoja"), this);
+    m_btnAccept->setDefault(true);
+    m_btnAccept->setStyleSheet(
         QStringLiteral("QPushButton { background: #2d6cdf; color: white; font-weight: bold; "
                        "padding: 7px 16px; border-radius: 5px; }"
                        "QPushButton:hover { background: #3b7cf2; }"));
@@ -1483,7 +1664,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     connect(btnSlots, &QPushButton::clicked, this, &MathTemplateDialog::onClearToSlots);
     connect(btnExample, &QPushButton::clicked, this, &MathTemplateDialog::onFillExample);
     connect(btnCancel, &QPushButton::clicked, this, &QDialog::reject);
-    connect(btnAccept, &QPushButton::clicked, this, [this]() {
+    connect(m_btnAccept, &QPushButton::clicked, this, [this]() {
         updatePreview();
         accept();
     });
@@ -1492,7 +1673,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     bottomBar->addWidget(btnExample);
     bottomBar->addStretch(1);
     bottomBar->addWidget(btnCancel);
-    bottomBar->addWidget(btnAccept);
+    bottomBar->addWidget(m_btnAccept);
     rootLayout->addLayout(bottomBar);
 
     connect(m_cmbTemplate, qOverload<int>(&QComboBox::currentIndexChanged),
@@ -1588,6 +1769,7 @@ bool MathTemplateDialog::eventFilter(QObject* watched, QEvent* event) {
 
 void MathTemplateDialog::rebuildFieldEditors(const MathFormulaTemplate* tmpl) {
     m_fieldEdits.clear();
+    m_fieldLabels.clear();
     m_activeFieldIndex = 0;
     auto* container = new QWidget(m_fieldsScroll);
     if (!tmpl) {
@@ -1628,8 +1810,15 @@ void MathTemplateDialog::rebuildFieldEditors(const MathFormulaTemplate* tmpl) {
         edit->installEventFilter(this);
 
         connect(edit, &QLineEdit::textChanged, this, &MathTemplateDialog::onFieldsEdited);
+        connect(edit, &QLineEdit::textEdited, this, [this, i]() { m_activeFieldIndex = i; });
+        connect(edit, &QLineEdit::cursorPositionChanged, this, [this, i](int, int) { m_activeFieldIndex = i; });
 
         m_fieldEdits.push_back(edit);
+        QString cleanLabel = f.label.trimmed();
+        if (cleanLabel.endsWith(QLatin1Char(':'))) {
+            cleanLabel.chop(1);
+        }
+        m_fieldLabels.push_back(cleanLabel);
         cellLayout->addWidget(lbl);
         cellLayout->addWidget(edit);
 
@@ -1679,6 +1868,12 @@ void MathTemplateDialog::insertSnippetIntoActiveField(const QString& text, int c
     if (m_fieldEdits.isEmpty()) {
         return;
     }
+    if (auto* fw = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
+        const int fi = m_fieldEdits.indexOf(fw);
+        if (fi >= 0) {
+            m_activeFieldIndex = fi;
+        }
+    }
     const int idx = std::clamp(m_activeFieldIndex, 0, int(m_fieldEdits.size()) - 1);
     QLineEdit* ed = m_fieldEdits[idx];
     const int cur = ed->cursorPosition();
@@ -1702,6 +1897,86 @@ void MathTemplateDialog::onRecognizeInkClicked() {
     insertSnippetIntoActiveField(text, 0);
     m_inkPad->clear();
     m_lblInkHint->setText(QStringLiteral("Insertado: \"%1\". Puedes seguir escribiendo.").arg(text));
+}
+
+void MathTemplateDialog::setNestedInsertMode(bool nested, const QString& targetFieldLabel) {
+    m_nestedMode = nested;
+    if (nested) {
+        const QString title = targetFieldLabel.isEmpty()
+            ? QStringLiteral("Insertar sub-fórmula en el campo — JuDa Notes")
+            : QStringLiteral("Insertar en «%1» — JuDa Notes").arg(targetFieldLabel);
+        setWindowTitle(title);
+        if (m_btnAccept) {
+            m_btnAccept->setText(QStringLiteral("Insertar en el campo"));
+        }
+        if (m_lblSize) {
+            m_lblSize->setVisible(false);
+        }
+        if (m_cmbFontSize) {
+            m_cmbFontSize->setVisible(false);
+        }
+        if (m_btnToggleSheet) {
+            m_btnToggleSheet->setVisible(false);
+            m_btnToggleSheet->setChecked(false);
+        }
+        if (m_grpSheet) {
+            m_grpSheet->setVisible(false);
+        }
+        setMinimumSize(640, 420);
+        resize(760, 470);
+    } else {
+        setWindowTitle(QStringLiteral("Constructor de Fórmulas — JuDa Notes"));
+        if (m_btnAccept) {
+            m_btnAccept->setText(QStringLiteral("Insertar en la hoja"));
+        }
+        if (m_lblSize) {
+            m_lblSize->setVisible(true);
+        }
+        if (m_cmbFontSize) {
+            m_cmbFontSize->setVisible(true);
+        }
+    }
+}
+
+void MathTemplateDialog::openNestedFormulaDialog(const QString& initialSubTemplateId) {
+    if (m_fieldEdits.isEmpty()) {
+        return;
+    }
+    const int targetIdx = std::clamp(m_activeFieldIndex, 0, int(m_fieldEdits.size()) - 1);
+    QLineEdit* targetEdit = m_fieldEdits[targetIdx];
+    const int savedCursor = targetEdit->cursorPosition();
+    const QString fieldLabel = (targetIdx < m_fieldLabels.size()) ? m_fieldLabels[targetIdx] : QString();
+
+    MathTemplateDialog subDlg(initialSubTemplateId,
+                              m_fontFamily,
+                              m_inkColor,
+                              m_fontSizePt,
+                              m_recognizer,
+                              this);
+    subDlg.setObjectName(QStringLiteral("NestedMathTemplateDialog"));
+    subDlg.setNestedInsertMode(true, fieldLabel);
+
+    const QRect parentGeo = geometry();
+    if (parentGeo.isValid() && !parentGeo.isEmpty()) {
+        const int w = std::clamp(parentGeo.width() - 90, 640, 820);
+        const int h = std::clamp(parentGeo.height() - 100, 420, 500);
+        subDlg.resize(w, h);
+        subDlg.move(parentGeo.center() - QPoint(w / 2, h / 2));
+    }
+
+    if (subDlg.exec() != QDialog::Accepted) {
+        targetEdit->setFocus();
+        targetEdit->setCursorPosition(savedCursor);
+        return;
+    }
+
+    const QString subLatex = subDlg.resultLatex().trimmed();
+    if (!subLatex.isEmpty()) {
+        m_activeFieldIndex = targetIdx;
+        targetEdit->setFocus();
+        targetEdit->setCursorPosition(savedCursor);
+        insertSnippetIntoActiveField(subLatex, 0);
+    }
 }
 
 void MathTemplateDialog::setSheetSnapshot(const QPixmap& snapshot) {

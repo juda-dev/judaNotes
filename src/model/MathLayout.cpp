@@ -580,7 +580,12 @@ private:
         auto tn = std::make_shared<Node>();
         tn->kind = Node::Kind::Text;
         if (ch == QLatin1Char('+') || ch == QLatin1Char('-') || ch == QLatin1Char('=') ||
-            ch == QLatin1Char('<') || ch == QLatin1Char('>') || ch == QLatin1Char(',')) {
+            ch == QLatin1Char('<') || ch == QLatin1Char('>') || ch == QLatin1Char(',') ||
+            ch == QChar(0x00B1) /* ± */ || ch == QChar(0x00D7) /* × */ || ch == QChar(0x00F7) /* ÷ */ ||
+            ch == QChar(0x00B7) /* · */ || ch == QChar(0x2264) /* ≤ */ || ch == QChar(0x2265) /* ≥ */ ||
+            ch == QChar(0x2260) /* ≠ */ || ch == QChar(0x2248) /* ≈ */ || ch == QChar(0x2192) /* → */ ||
+            ch == QChar(0x21D2) /* ⇒ */ || ch == QChar(0x21D4) /* ⇔ */ || ch == QChar(0x2208) /* ∈ */ ||
+            ch == QChar(0x2209) /* ∉ */ || ch == QChar(0x22A5) /* ⊥ */ || ch == QChar(0x2225) /* ∥ */) {
             tn->text = QString(ch);
             tn->spacedOperator = true;
             ++m_pos;

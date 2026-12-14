@@ -2512,6 +2512,93 @@ static void testMathTemplateCatalogDialogAndSizePresets() {
         dlg.setFieldValues({QStringLiteral("0"), QStringLiteral("1"), QStringLiteral("0"), QStringLiteral("1-x"),
                             QStringLiteral("0"), QStringLiteral("x+y"), QStringLiteral("x y z"), QStringLiteral("dz\\,dy\\,dx")});
         REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\int_{0}^{1} \\int_{0}^{1-x} \\int_{0}^{x+y}")));
+
+        // Nested sub-formula + named field symbol workflow: (a · b) / (||a|| · ||b||) + cos(θ)
+        dlg.setTemplateById(QStringLiteral("fraccion"));
+        QApplication::processEvents();
+        auto* btnNest = dlg.findChild<QToolButton*>(QStringLiteral("btnNestFormula"));
+        auto* btnSym = dlg.findChild<QToolButton*>(QStringLiteral("btnFieldSymbol"));
+        REQUIRE(btnNest && btnNest->isVisible() && btnNest->menu());
+        REQUIRE(btnSym && btnSym->isVisible() && btnSym->menu());
+        REQUIRE(!btnNest->geometry().intersects(btnSym->geometry()));
+
+        auto* fieldsScroll = dlg.findChild<QScrollArea*>();
+        const auto fracEdits = fieldsScroll->widget()->findChildren<QLineEdit*>();
+        REQUIRE(fracEdits.size() == 2);
+
+        // Field 0: "a·b" using field symbol '·'
+        fracEdits[0]->setFocus();
+        fracEdits[0]->setText(QStringLiteral("a"));
+        fracEdits[0]->setCursorPosition(1);
+        QApplication::processEvents();
+        QAction* actDot = nullptr;
+        QAction* actThetaField = nullptr;
+        for (QAction* a : btnSym->menu()->actions()) {
+            if (a->data().toString() == QStringLiteral("·")) actDot = a;
+            if (a->data().toString() == QStringLiteral("θ")) actThetaField = a;
+        }
+        REQUIRE(actDot != nullptr && actThetaField != nullptr);
+        actDot->trigger();
+        fracEdits[0]->insert(QStringLiteral("b"));
+
+        // Field 1: insert ||a|| via NestedMathTemplateDialog, then '·', then ||b||
+        fracEdits[1]->setFocus();
+        fracEdits[1]->clear();
+        QApplication::processEvents();
+
+        QAction* actNestNorm = nullptr;
+        for (QAction* a : btnNest->menu()->actions()) {
+            if (a->text().contains(QStringLiteral("Magnitud"), Qt::CaseInsensitive) && !a->menu()) {
+                actNestNorm = a;
+                break;
+            }
+        }
+        REQUIRE(actNestNorm != nullptr);
+
+        auto triggerNestedNorm = [&](const QString& vecSym) {
+            bool sawSub = false;
+            QTimer::singleShot(35, [&]() {
+                auto* sub = dlg.findChild<MathTemplateDialog*>(QStringLiteral("NestedMathTemplateDialog"));
+                if (!sub || !sub->isVisible()) return;
+                sawSub = true;
+                if (sub->isNestedInsertMode()) {
+                    sub->setFieldValues({vecSym});
+                    for (QPushButton* pb : sub->findChildren<QPushButton*>()) {
+                        if (pb->text().contains(QStringLiteral("Insertar en el campo"))) {
+                            pb->click();
+                            return;
+                        }
+                    }
+                }
+                sub->reject();
+            });
+            actNestNorm->trigger();
+            REQUIRE(sawSub);
+        };
+
+        triggerNestedNorm(QStringLiteral("a"));
+        actDot->trigger();
+        triggerNestedNorm(QStringLiteral("b"));
+
+        REQUIRE(fracEdits[1]->text().contains(QStringLiteral("\\left\\|")));
+        REQUIRE(fracEdits[1]->text().contains(QStringLiteral("·")));
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\frac{")));
+        MathItem nestedPreview;
+        nestedPreview.id = nextItemId();
+        nestedPreview.latex = dlg.resultLatex();
+        nestedPreview.fontFamily = QStringLiteral("Coming Soon");
+        nestedPreview.fontSize = 15.0;
+        const QRectF nbNested = MathLayout::bounds(nestedPreview);
+        REQUIRE(nbNested.width() > 20.0 && nbNested.height() > 20.0);
+
+        // Also test inserting θ directly into a field renders cleanly in MathLayout
+        fracEdits[0]->setFocus();
+        fracEdits[0]->clear();
+        fracEdits[0]->setText(QStringLiteral("cos "));
+        fracEdits[0]->setCursorPosition(4);
+        QApplication::processEvents();
+        actThetaField->trigger();
+        REQUIRE(fracEdits[0]->text() == QStringLiteral("cos θ"));
     }
 
     dlg.setTemplateById(QStringLiteral("integral_def"));

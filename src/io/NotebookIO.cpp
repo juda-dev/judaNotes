@@ -522,7 +522,7 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             pl.id = nextItemId();
             pl.originPage = QPointF(plObj.value(QStringLiteral("ox")).toDouble(306.0),
                                     plObj.value(QStringLiteral("oy")).toDouble(396.0));
-            pl.pixelsPerUnit = std::clamp(plObj.value(QStringLiteral("ppu")).toDouble(22.0), 4.0, 120.0);
+            pl.pixelsPerUnit = std::clamp(plObj.value(QStringLiteral("ppu")).toDouble(13.0), 0.005, 240.0);
             pl.is3D = plObj.value(QStringLiteral("is3D")).toBool(false);
             pl.showPosX = plObj.value(QStringLiteral("showPosX")).toBool(true);
             pl.showNegX = plObj.value(QStringLiteral("showNegX")).toBool(true);

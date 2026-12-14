@@ -17,6 +17,8 @@ class PlaneRenderer {
 public:
     static PlaneItem makeDefaultPlane(bool is3D, QPointF originPage, const QColor& color, double strokeWidth, const QString& fontFamily);
     static QVector<PlaneTick> generateUniformTicks(double minVal, double maxVal, double step);
+    static double niceStepForRange(double minVal, double maxVal, int targetIntervals = 8);
+    static double maxSpanUnits(const PlaneItem& plane);
     static QString formatNumber(double v);
     static QString formatTickLabel(const PlaneTick& tick, const QString& unit, bool appendUnit);
 

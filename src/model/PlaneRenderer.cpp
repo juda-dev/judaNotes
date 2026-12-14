@@ -58,17 +58,26 @@ QFont makeSlenderPlaneFont(double ptSize) {
 
 void computePlaneMetrics(const PlaneItem& plane,
                          double& sOut,
+                         double& padUnitsOut,
+                         double& gridPadUnitsOut,
                          double& lwOut,
                          double& tickHalfOut,
                          double& headLenOut,
+                         double& dotROut,
                          double& tickPtOut,
                          double& lblPtOut) {
-    sOut = std::clamp(plane.pixelsPerUnit, 4.0, 120.0);
-    lwOut = std::clamp(std::min(plane.strokeWidth, sOut * 0.088), 0.72, 1.45);
-    tickHalfOut = std::clamp(sOut * 0.135, 1.8, 3.6);
-    headLenOut = std::clamp(sOut * 0.25, 4.2, 8.2);
-    tickPtOut = std::clamp(std::min(plane.fontSize * 0.72, sOut * 0.43), 4.0, 8.2);
-    lblPtOut = std::clamp(std::min(plane.fontSize * 0.88, sOut * 0.56), 4.8, 10.2);
+    sOut = std::clamp(plane.pixelsPerUnit, 0.005, 240.0);
+    const double physSpan = std::clamp(PlaneRenderer::maxSpanUnits(plane) * sOut, 48.0, 560.0);
+    // Normalize visual weight & typography to physical size on sheet so huge ranges (-1000..1000) keep legible labels & crisp arrows.
+    const double effUnitPt = physSpan / 8.0;
+    padUnitsOut = std::clamp(effUnitPt * 0.60, 6.5, 11.0) / sOut;
+    gridPadUnitsOut = std::clamp(effUnitPt * 0.18, 2.0, 4.0) / sOut;
+    lwOut = std::clamp(std::min(plane.strokeWidth, effUnitPt * 0.088), 0.72, 1.45);
+    tickHalfOut = std::clamp(effUnitPt * 0.145, 1.8, 3.6);
+    headLenOut = std::clamp(effUnitPt * 0.27, 4.4, 8.2);
+    dotROut = std::clamp(effUnitPt * 0.15, 2.2, 4.2);
+    tickPtOut = std::clamp(std::min(plane.fontSize * 0.72, effUnitPt * 0.43), 4.0, 8.2);
+    lblPtOut = std::clamp(std::min(plane.fontSize * 0.88, effUnitPt * 0.56), 4.8, 10.2);
 }
 
 QString axisTitleWithUnitText(const QString& rawName, const QString& unit, bool appendUnitToTicks) {
@@ -141,6 +150,33 @@ QVector<PlaneTick> PlaneRenderer::generateUniformTicks(double minVal, double max
     return out;
 }
 
+double PlaneRenderer::niceStepForRange(double minVal, double maxVal, int targetIntervals) {
+    const double span = std::max(1.0, std::abs(maxVal - minVal));
+    const double rawStep = span / std::max(2, targetIntervals);
+    const double mag = std::pow(10.0, std::floor(std::log10(rawStep)));
+    const double norm = rawStep / mag;
+    double stepMul = 1.0;
+    if (norm <= 1.35) {
+        stepMul = 1.0;
+    } else if (norm <= 2.75) {
+        stepMul = 2.0;
+    } else if (norm <= 6.5) {
+        stepMul = 5.0;
+    } else {
+        stepMul = 10.0;
+    }
+    return std::max(0.1, stepMul * mag);
+}
+
+double PlaneRenderer::maxSpanUnits(const PlaneItem& plane) {
+    double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0, minZ = 0.0, maxZ = 0.0;
+    effectiveExtents(plane, minX, maxX, minY, maxY, minZ, maxZ);
+    const double spanX = maxX - minX;
+    const double spanY = maxY - minY;
+    const double spanZ = plane.is3D ? (maxZ - minZ) : 0.0;
+    return std::max({2.0, spanX, spanY, spanZ});
+}
+
 QString PlaneRenderer::formatNumber(double v) {
     const double clean = (std::abs(v) < 1e-9) ? 0.0 : v;
     return QString::number(clean, 'g', 4);
@@ -196,7 +232,7 @@ void PlaneRenderer::effectiveExtents(const PlaneItem& plane,
 }
 
 QPointF PlaneRenderer::mapMathToOffset(const PlaneItem& plane, double x, double y, double z) {
-    const double s = std::clamp(plane.pixelsPerUnit, 4.0, 120.0);
+    const double s = std::clamp(plane.pixelsPerUnit, 0.005, 240.0);
     if (!plane.is3D) {
         return QPointF(x * s, -y * s);
     }
@@ -214,12 +250,11 @@ QRectF PlaneRenderer::bounds(const PlaneItem& plane) {
     double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0, minZ = 0.0, maxZ = 0.0;
     effectiveExtents(plane, minX, maxX, minY, maxY, minZ, maxZ);
 
-    double s = 13.0, lw = 1.0, tickHalf = 2.0, headLen = 5.0, tickPt = 5.0, lblPt = 6.0;
-    computePlaneMetrics(plane, s, lw, tickHalf, headLen, tickPt, lblPt);
+    double s = 13.0, padUnits = 0.55, gridPadUnits = 0.15, lw = 1.0, tickHalf = 2.0, headLen = 5.0, dotR = 2.8, tickPt = 5.0, lblPt = 6.0;
+    computePlaneMetrics(plane, s, padUnits, gridPadUnits, lw, tickHalf, headLen, dotR, tickPt, lblPt);
     const QFontMetricsF fm(makeSlenderPlaneFont(lblPt));
     const QFontMetricsF tfm(makeSlenderPlaneFont(tickPt));
 
-    const double padUnits = 0.55;
     double minPx = plane.originPage.x();
     double maxPx = plane.originPage.x();
     double minPy = plane.originPage.y();
@@ -251,12 +286,14 @@ QRectF PlaneRenderer::bounds(const PlaneItem& plane) {
 
     QRectF box(QPointF(minPx, minPy), QPointF(maxPx, maxPy));
 
+    const double physSpan = std::clamp(maxSpanUnits(plane) * s, 48.0, 560.0);
+    const double effUnitPt = physSpan / 8.0;
     const double leftLblW = plane.showNegX ? (fm.horizontalAdvance(QStringLiteral("−") + plane.axisLabelX.trimmed()) + 6.0) : tfm.horizontalAdvance(QStringLiteral("-99"));
     const double rightLblW = plane.showPosX ? (fm.horizontalAdvance(axisTitleWithUnitText(plane.axisLabelX, plane.unitX, plane.appendUnitToTicks)) + 6.0) : 8.0;
-    const double padLeft = std::max(leftLblW, std::clamp(s * 0.72, 9.0, 22.0));
-    const double padRight = std::max(rightLblW, std::clamp(s * 0.72, 9.0, 22.0));
-    const double padTop = std::max(fm.height() + 4.0, std::clamp(s * 0.62, 8.0, 18.0));
-    const double padBot = std::max(tfm.height() + 6.0, std::clamp(s * 0.68, 9.0, 20.0));
+    const double padLeft = std::max(leftLblW, std::clamp(effUnitPt * 0.68, 8.5, 18.0));
+    const double padRight = std::max(rightLblW, std::clamp(effUnitPt * 0.68, 8.5, 18.0));
+    const double padTop = std::max(fm.height() + 3.5, std::clamp(effUnitPt * 0.58, 7.5, 15.0));
+    const double padBot = std::max(tfm.height() + 5.0, std::clamp(effUnitPt * 0.64, 8.5, 16.5));
     box = box.adjusted(-padLeft, -padTop, padRight, padBot);
 
     for (const auto& pt : plane.points) {
@@ -277,9 +314,8 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0, minZ = 0.0, maxZ = 0.0;
     effectiveExtents(plane, minX, maxX, minY, maxY, minZ, maxZ);
 
-    const double padUnits = 0.55;
-    double s = 13.0, lw = 1.0, tickHalf = 2.0, headLen = 5.0, tickPt = 5.0, lblPt = 6.0;
-    computePlaneMetrics(plane, s, lw, tickHalf, headLen, tickPt, lblPt);
+    double s = 13.0, padUnits = 0.55, gridPadUnits = 0.15, lw = 1.0, tickHalf = 2.0, headLen = 5.0, dotR = 2.8, tickPt = 5.0, lblPt = 6.0;
+    computePlaneMetrics(plane, s, padUnits, gridPadUnits, lw, tickHalf, headLen, dotR, tickPt, lblPt);
 
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -296,10 +332,10 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     QPen gridPen(gridCol, std::max(0.45, lw * 0.45), Qt::DashLine, Qt::FlatCap);
 
     if (!plane.is3D && plane.showGridLines) {
-        const double gridLoY = plane.showNegY ? (minY - 0.15) : 0.0;
-        const double gridHiY = plane.showPosY ? (maxY + 0.15) : 0.0;
-        const double gridLoX = plane.showNegX ? (minX - 0.15) : 0.0;
-        const double gridHiX = plane.showPosX ? (maxX + 0.15) : 0.0;
+        const double gridLoY = plane.showNegY ? (minY - gridPadUnits) : 0.0;
+        const double gridHiY = plane.showPosY ? (maxY + gridPadUnits) : 0.0;
+        const double gridLoX = plane.showNegX ? (minX - gridPadUnits) : 0.0;
+        const double gridHiX = plane.showPosX ? (maxX + gridPadUnits) : 0.0;
         p.setPen(gridPen);
         for (const auto& t : plane.ticksX) {
             if (std::abs(t.value) < 1e-6) continue;
@@ -519,7 +555,6 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     }
 
     // 5) Plotted coordinates / points (and optional vectors from origin)
-    const double dotR = std::clamp(s * 0.14, 2.2, 4.2);
     p.setFont(tickFont);
     for (const auto& pt : plane.points) {
         const QPointF pPt = mapMathToPage(plane, pt.x, pt.y, plane.is3D ? pt.z : 0.0);

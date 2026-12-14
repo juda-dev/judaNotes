@@ -17,6 +17,7 @@
 #include <QTableWidget>
 #include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -3827,6 +3828,50 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(res.showNegX);  // Auto-enabled because (-1, 1) has negative X!
         REQUIRE(!res.showNegY); // Remained off from Q1 preset
         REQUIRE(tblPts->rowCount() == 2);
+        // Verify huge ranges (-100..100 and -1000..1000) keep compact sheet size by auto-adjusting scale & step!
+        PlaneEditorDialog hugeDlg(PlaneRenderer::makeDefaultPlane(false, QPointF(280.0, 400.0),
+                                                                QColor(18, 22, 32), 1.2, QStringLiteral("Coming Soon")),
+                                  false);
+        hugeDlg.resize(940, 600);
+        hugeDlg.show();
+        QApplication::processEvents();
+        auto* spinMinX = hugeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMin_0"));
+        auto* spinMaxX = hugeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMax_0"));
+        auto* spinMinY = hugeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMin_1"));
+        auto* spinMaxY = hugeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMax_1"));
+        auto* spinTarget = hugeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinPlaneScale"));
+        REQUIRE(spinMinX && spinMaxX && spinMinY && spinMaxY && spinTarget);
+
+        spinMinX->setValue(-500.0);
+        spinMaxX->setValue(500.0);
+        spinMinY->setValue(-500.0);
+        spinMaxY->setValue(500.0);
+        QApplication::processEvents();
+        hugeDlg.findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
+        const PlaneItem hugeDefault = hugeDlg.resultPlane();
+        const QRectF hugeDefaultBounds = PlaneRenderer::bounds(hugeDefault);
+        REQUIRE(hugeDefaultBounds.width() <= 170.0);
+        REQUIRE(hugeDefaultBounds.height() <= 170.0);
+        REQUIRE(hugeDefault.ticksX.size() <= 16);
+        REQUIRE(hugeDefault.pixelsPerUnit < 0.25);
+
+        // If the user chooses a custom target physical size (e.g. 220 pt) and increases range to -2000..2000, plane preserves ~220 pt size!
+        PlaneEditorDialog customSizeDlg(hugeDefault, true);
+        customSizeDlg.show();
+        QApplication::processEvents();
+        auto* spinTarget2 = customSizeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinPlaneScale"));
+        auto* spinMinX2 = customSizeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMin_0"));
+        auto* spinMaxX2 = customSizeDlg.findChild<QDoubleSpinBox*>(QStringLiteral("spinAxisMax_0"));
+        spinTarget2->setValue(220.0);
+        spinMinX2->setValue(-2000.0);
+        spinMaxX2->setValue(2000.0);
+        QApplication::processEvents();
+        customSizeDlg.findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
+        const PlaneItem hugeCustom = customSizeDlg.resultPlane();
+        const QRectF hugeCustomBounds = PlaneRenderer::bounds(hugeCustom);
+        REQUIRE(hugeCustomBounds.width() >= 210.0);
+        REQUIRE(hugeCustomBounds.width() <= 295.0);
+        REQUIRE(hugeCustom.pixelsPerUnit < 0.1);
     }
 
     // 3) Single cohesive object on Canvas + center click-selection + 4-corner 1:1 scaling + accurate box alignment + save/load/PDF
@@ -3923,14 +3968,18 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
 
-        // Verify round-trip save/reload/PDF export
-        canvas->notebook()->pages[0].planes[0].pixelsPerUnit = 32.0;
+        // Verify round-trip save/reload/PDF export (including low ppu < 1.0 for huge math ranges!)
+        canvas->notebook()->pages[0].planes[0].minX = -500.0;
+        canvas->notebook()->pages[0].planes[0].maxX = 500.0;
+        canvas->notebook()->pages[0].planes[0].minY = -500.0;
+        canvas->notebook()->pages[0].planes[0].maxY = 500.0;
+        canvas->notebook()->pages[0].planes[0].pixelsPerUnit = 0.12;
         REQUIRE(NotebookIO::saveNotebook(jdPath, *canvas->notebook()));
         Notebook reloaded;
         REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded));
         REQUIRE(reloaded.pages[0].planes.size() == 1);
         REQUIRE(reloaded.pages[0].planes[0].points.size() == 2);
-        REQUIRE(std::abs(reloaded.pages[0].planes[0].pixelsPerUnit - 32.0) < 0.01);
+        REQUIRE(std::abs(reloaded.pages[0].planes[0].pixelsPerUnit - 0.12) < 0.005);
         REQUIRE(NotebookIO::exportPdf(pdfPath, reloaded));
         REQUIRE(QFileInfo(pdfPath).size() > 1000);
 

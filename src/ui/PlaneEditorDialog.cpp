@@ -92,7 +92,9 @@ private:
 PlaneEditorDialog::PlaneEditorDialog(const PlaneItem& initialPlane,
                                      bool editingExisting,
                                      QWidget* parent)
-    : QDialog(parent), m_plane(initialPlane) {
+    : QDialog(parent),
+      m_plane(initialPlane),
+      m_targetSpanPt(std::clamp(PlaneRenderer::maxSpanUnits(initialPlane) * initialPlane.pixelsPerUnit, 56.0, 420.0)) {
     setObjectName(QStringLiteral("PlaneEditorDialog"));
     setWindowTitle(editingExisting ? QStringLiteral("Editar plano cartesiano — JuDa Notes")
                                    : QStringLiteral("Personalizar plano cartesiano — JuDa Notes"));
@@ -151,12 +153,15 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     m_btnMode3D->setCheckable(true);
     m_btnMode3D->setStyleSheet(modeBtnCss);
 
-    auto* lblScale = new QLabel(QStringLiteral("Escala 1:1 (pt/u):"), grpTop);
+    auto* lblScale = new QLabel(QStringLiteral("Tamaño plano:"), grpTop);
     m_spinScale = new QDoubleSpinBox(grpTop);
     m_spinScale->setObjectName(QStringLiteral("spinPlaneScale"));
-    m_spinScale->setRange(6.0, 72.0);
-    m_spinScale->setSingleStep(1.0);
-    m_spinScale->setFixedWidth(68);
+    m_spinScale->setRange(56.0, 420.0);
+    m_spinScale->setSingleStep(10.0);
+    m_spinScale->setDecimals(0);
+    m_spinScale->setSuffix(QStringLiteral(" pt"));
+    m_spinScale->setFixedWidth(74);
+    m_spinScale->setToolTip(QStringLiteral("Tamaño físico en la hoja: si cambias el rango a valores grandes, las unidades se reescalan solas para mantener este tamaño."));
 
     m_chkGrid = new QCheckBox(QStringLiteral("Cuadrícula"), grpTop);
     m_chkZero = new QCheckBox(QStringLiteral("Mostrar 0"), grpTop);
@@ -227,17 +232,17 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     ptForm1->setSpacing(5);
     m_spinPtX = new QDoubleSpinBox(tabPts);
     m_spinPtX->setObjectName(QStringLiteral("spinPointX"));
-    m_spinPtX->setRange(-500.0, 500.0);
+    m_spinPtX->setRange(-100000.0, 100000.0);
     m_spinPtX->setDecimals(2);
     m_spinPtX->setFixedWidth(68);
     m_spinPtY = new QDoubleSpinBox(tabPts);
     m_spinPtY->setObjectName(QStringLiteral("spinPointY"));
-    m_spinPtY->setRange(-500.0, 500.0);
+    m_spinPtY->setRange(-100000.0, 100000.0);
     m_spinPtY->setDecimals(2);
     m_spinPtY->setFixedWidth(68);
     m_spinPtZ = new QDoubleSpinBox(tabPts);
     m_spinPtZ->setObjectName(QStringLiteral("spinPointZ"));
-    m_spinPtZ->setRange(-500.0, 500.0);
+    m_spinPtZ->setRange(-100000.0, 100000.0);
     m_spinPtZ->setDecimals(2);
     m_spinPtZ->setFixedWidth(62);
 
@@ -451,18 +456,20 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
     auto* rowGen = new QHBoxLayout();
     rowGen->setSpacing(5);
     ed.spinMin = new QDoubleSpinBox(page);
-    ed.spinMin->setRange(-500.0, 0.0);
+    ed.spinMin->setObjectName(QStringLiteral("spinAxisMin_%1").arg(axisIdx));
+    ed.spinMin->setRange(-100000.0, 0.0);
     ed.spinMin->setDecimals(1);
-    ed.spinMin->setFixedWidth(62);
+    ed.spinMin->setFixedWidth(68);
     ed.spinMax = new QDoubleSpinBox(page);
-    ed.spinMax->setRange(0.0, 500.0);
+    ed.spinMax->setObjectName(QStringLiteral("spinAxisMax_%1").arg(axisIdx));
+    ed.spinMax->setRange(0.0, 100000.0);
     ed.spinMax->setDecimals(1);
-    ed.spinMax->setFixedWidth(62);
+    ed.spinMax->setFixedWidth(68);
     ed.spinStep = new QDoubleSpinBox(page);
-    ed.spinStep->setRange(0.1, 100.0);
+    ed.spinStep->setRange(0.05, 50000.0);
     ed.spinStep->setValue(1.0);
     ed.spinStep->setDecimals(1);
-    ed.spinStep->setFixedWidth(56);
+    ed.spinStep->setFixedWidth(58);
     auto* btnGen = new QPushButton(QStringLiteral("Generar rango"), page);
 
     rowGen->addWidget(new QLabel(QStringLiteral("De:"), page));
@@ -503,33 +510,41 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
     connect(ed.editName, &QLineEdit::textChanged, this, [this](const QString&) { syncUiToPlane(); });
     connect(ed.cmbUnit, &QComboBox::currentTextChanged, this, [this](const QString&) { syncUiToPlane(); });
     connect(ed.chkUnitOnTicks, &QCheckBox::toggled, this, [this](bool) { syncUiToPlane(); });
-    connect(ed.spinMin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) { syncUiToPlane(); });
-    connect(ed.spinMax, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) { syncUiToPlane(); });
+    connect(ed.spinMin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, axisIdx](double) { onAxisRangeEdited(axisIdx); });
+    connect(ed.spinMax, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, axisIdx](double) { onAxisRangeEdited(axisIdx); });
 
     connect(btnGen, &QPushButton::clicked, this, [this, axisIdx]() {
+        m_customTicks[axisIdx] = false;
         const AxisEditor& a = m_axes[axisIdx];
         QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
-        vec = PlaneRenderer::generateUniformTicks(a.spinMin->value(), a.spinMax->value(), a.spinStep->value());
+        const double step = (a.spinStep->value() > 0.0) ? a.spinStep->value() : PlaneRenderer::niceStepForRange(a.spinMin->value(), a.spinMax->value());
+        vec = PlaneRenderer::generateUniformTicks(a.spinMin->value(), a.spinMax->value(), step);
         rebuildTicksTable(axisIdx);
+        recomputeScaleFromTargetSize();
         updateLivePreview();
     });
     connect(btnApplyQuick, &QPushButton::clicked, this, [this, axisIdx]() {
+        m_customTicks[axisIdx] = true;
         applyQuickTickList(axisIdx, m_axes[axisIdx].editQuickList->text());
     });
     connect(btnAddTick, &QPushButton::clicked, this, [this, axisIdx]() {
+        m_customTicks[axisIdx] = true;
         QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
-        const double nextV = vec.isEmpty() ? 1.0 : (vec.last().value + 1.0);
+        const double nextV = vec.isEmpty() ? 1.0 : (vec.last().value + m_axes[axisIdx].spinStep->value());
         vec.push_back({nextV, QString()});
         refreshAxisBoundsFromTicks(axisIdx);
         rebuildTicksTable(axisIdx);
+        recomputeScaleFromTargetSize();
         updateLivePreview();
     });
     connect(btnDelTick, &QPushButton::clicked, this, [this, axisIdx]() {
+        m_customTicks[axisIdx] = true;
         QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
         const int r = m_axes[axisIdx].tblTicks->currentRow();
         if (r >= 0 && r < vec.size()) {
             vec.removeAt(r);
             rebuildTicksTable(axisIdx);
+            recomputeScaleFromTargetSize();
             updateLivePreview();
         }
     });
@@ -537,6 +552,7 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
         if (m_updatingUi) {
             return;
         }
+        m_customTicks[axisIdx] = true;
         QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
         if (row < 0 || row >= vec.size()) {
             return;
@@ -547,6 +563,7 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
             if (ok) {
                 vec[row].value = val;
                 refreshAxisBoundsFromTicks(axisIdx);
+                recomputeScaleFromTargetSize();
             }
         } else if (col == 1) {
             vec[row].label = m_axes[axisIdx].tblTicks->item(row, 1)->text();
@@ -571,6 +588,36 @@ void PlaneEditorDialog::refreshAxisBoundsFromTicks(int axisIdx) {
     m_axes[axisIdx].spinMax->setValue(maxRef);
 }
 
+void PlaneEditorDialog::recomputeScaleFromTargetSize() {
+    const double span = PlaneRenderer::maxSpanUnits(m_plane);
+    m_plane.pixelsPerUnit = std::clamp(m_targetSpanPt / span, 0.005, 240.0);
+}
+
+void PlaneEditorDialog::onAxisRangeEdited(int axisIdx) {
+    if (m_updatingUi) {
+        return;
+    }
+    syncUiToPlane();
+    if (axisIdx < 0 || axisIdx > 2 || m_customTicks[axisIdx]) {
+        recomputeScaleFromTargetSize();
+        updateLivePreview();
+        return;
+    }
+    AxisEditor& a = m_axes[axisIdx];
+    const double lo = a.spinMin->value();
+    const double hi = a.spinMax->value();
+    const double step = PlaneRenderer::niceStepForRange(lo, hi, 8);
+    {
+        const QSignalBlocker b(a.spinStep);
+        a.spinStep->setValue(step);
+    }
+    QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
+    vec = PlaneRenderer::generateUniformTicks(lo, hi, step);
+    rebuildTicksTable(axisIdx);
+    recomputeScaleFromTargetSize();
+    updateLivePreview();
+}
+
 void PlaneEditorDialog::applyQuickTickList(int axisIdx, const QString& csvValues) {
     QVector<PlaneTick> parsed;
     for (const QString& raw : csvValues.split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts)) {
@@ -583,10 +630,12 @@ void PlaneEditorDialog::applyQuickTickList(int axisIdx, const QString& csvValues
     if (parsed.isEmpty()) {
         return;
     }
+    m_customTicks[axisIdx] = true;
     QVector<PlaneTick>& vec = (axisIdx == 0) ? m_plane.ticksX : ((axisIdx == 1) ? m_plane.ticksY : m_plane.ticksZ);
     vec = parsed;
     refreshAxisBoundsFromTicks(axisIdx);
     rebuildTicksTable(axisIdx);
+    recomputeScaleFromTargetSize();
     updateLivePreview();
 }
 
@@ -606,6 +655,7 @@ void PlaneEditorDialog::addCoordinatePoint(double x, double y, double z,
     if (pt.y < 0.0 && !m_plane.showNegY) { m_plane.showNegY = true; m_chkNegY->setChecked(true); }
     if (pt.y > 0.0 && !m_plane.showPosY) { m_plane.showPosY = true; m_chkPosY->setChecked(true); }
 
+    recomputeScaleFromTargetSize();
     rebuildPointsTable();
     updateLivePreview();
 }
@@ -630,7 +680,7 @@ void PlaneEditorDialog::loadPlaneIntoUi() {
     m_updatingUi = true;
     m_btnMode2D->setChecked(!m_plane.is3D);
     m_btnMode3D->setChecked(m_plane.is3D);
-    m_spinScale->setValue(m_plane.pixelsPerUnit);
+    m_spinScale->setValue(m_targetSpanPt);
     m_chkGrid->setChecked(m_plane.showGridLines);
     m_chkZero->setChecked(m_plane.showOriginZero);
 
@@ -678,7 +728,7 @@ void PlaneEditorDialog::syncUiToPlane() {
         return;
     }
     m_plane.is3D = m_btnMode3D->isChecked();
-    m_plane.pixelsPerUnit = m_spinScale->value();
+    m_targetSpanPt = m_spinScale->value();
     m_plane.showGridLines = m_chkGrid->isChecked();
     m_plane.showOriginZero = m_chkZero->isChecked();
 
@@ -717,6 +767,7 @@ void PlaneEditorDialog::syncUiToPlane() {
     m_plane.maxY = m_axes[1].spinMax->value();
     m_plane.minZ = m_axes[2].spinMin->value();
     m_plane.maxZ = m_axes[2].spinMax->value();
+    recomputeScaleFromTargetSize();
     updateLivePreview();
 }
 
@@ -758,7 +809,7 @@ void PlaneEditorDialog::updateLivePreview() {
             QStringLiteral("Tamaño en hoja: %1 × %2 pt  ·  Escala 1:1: %3 pt/u")
                 .arg(qRound(b.width()))
                 .arg(qRound(b.height()))
-                .arg(m_plane.pixelsPerUnit, 0, 'f', 1));
+                .arg(m_plane.pixelsPerUnit, 0, 'f', m_plane.pixelsPerUnit < 2.0 ? 2 : 1));
     }
 }
 

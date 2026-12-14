@@ -58,9 +58,13 @@ private:
     void rebuildTicksTable(int axisIdx);
     void rebuildPointsTable();
     void refreshAxisBoundsFromTicks(int axisIdx);
+    void recomputeScaleFromTargetSize();
+    void onAxisRangeEdited(int axisIdx);
     void updateLivePreview();
 
     PlaneItem m_plane;
+    double m_targetSpanPt = 104.0;
+    bool m_customTicks[3] = {false, false, false};
     bool m_updatingUi = false;
 
     QToolButton* m_btnMode2D = nullptr;

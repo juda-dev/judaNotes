@@ -2656,8 +2656,11 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     // Always preserve uniform 1:1 geometric scale on coordinate planes (zero aspect deformation!).
                     const double domScale = (std::abs(sx - 1.0) >= std::abs(sy - 1.0)) ? sx : sy;
                     const double uniScale = soloPlaneSelected ? domScale : std::min(sx, sy);
-                    const double newPpu = std::clamp(origPl.pixelsPerUnit * uniScale, 6.0, 96.0);
-                    const double actualScale = newPpu / std::max(1.0, origPl.pixelsPerUnit);
+                    const double maxSpan = PlaneRenderer::maxSpanUnits(origPl);
+                    const double minPpu = 44.0 / maxSpan;
+                    const double maxPpu = 540.0 / maxSpan;
+                    const double newPpu = std::clamp(origPl.pixelsPerUnit * uniScale, minPpu, maxPpu);
+                    const double actualScale = newPpu / std::max(0.001, origPl.pixelsPerUnit);
                     pg.planes[i] = origPl;
                     pg.planes[i].pixelsPerUnit = newPpu;
                     pg.planes[i].fontSize = std::clamp(origPl.fontSize * std::clamp(actualScale, 0.65, 1.45), 5.0, 14.0);

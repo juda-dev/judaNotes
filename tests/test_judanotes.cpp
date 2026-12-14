@@ -3732,10 +3732,15 @@ static void testStylusSafeFormulaAndSymbolPickers() {
 }
 
 static void testCustomEditablePlanesScaleAndPoints() {
-    // 1) Parametric PlaneRenderer: custom ticks (1, 3, 6 with units), +X/+Y vs 4-quadrant, exact (-1,1) & (2,5) mapping
+    // 1) Parametric PlaneRenderer: compact default dimensions, slender typography, custom ticks (1, 3, 6 with units), and (-1,1) & (2,5)
     {
         PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(260.0, 420.0),
                                                        QColor(18, 22, 32), 1.45, QStringLiteral("Coming Soon"));
+        REQUIRE(pl.pixelsPerUnit <= 14.0);
+        const QRectF compactBounds = PlaneRenderer::bounds(pl);
+        REQUIRE(compactBounds.width() <= 165.0);
+        REQUIRE(compactBounds.height() <= 165.0);
+
         pl.pixelsPerUnit = 24.0;
         pl.showNegX = false;
         pl.showNegY = false;
@@ -3769,14 +3774,32 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(canvasImg.pixelColor(qRound(p2.x()), qRound(p2.y())) == QColor(43, 76, 126));
     }
 
-    // 2) PlaneEditorDialog UI: toggles (+X,+Y), units ("cm"), quick tick list "1, 3, 6", and batch points "(-1,1), (2,5)"
+    // 2) PlaneEditorDialog UI & PlanePreviewWidget: live visibility + toggles (+X,+Y), units ("cm"), quick ticks "1, 3, 6", points "(-1,1), (2,5)"
     {
         PlaneItem init = PlaneRenderer::makeDefaultPlane(false, QPointF(280.0, 400.0),
-                                                         QColor(18, 22, 32), 1.4, QStringLiteral("Coming Soon"));
+                                                         QColor(245, 245, 245), 1.4, QStringLiteral("Coming Soon"));
         PlaneEditorDialog dlg(init, false);
         dlg.resize(940, 600);
         dlg.show();
         QApplication::processEvents();
+
+        auto* preview = dlg.findChild<QWidget*>(QStringLiteral("planePreviewCanvas"));
+        REQUIRE(preview && preview->width() >= 250 && preview->height() >= 250);
+        const QImage prevImg = preview->grab().toImage();
+        int darkPreviewPixels = 0;
+        const int cx0 = prevImg.width() / 4;
+        const int cx1 = (prevImg.width() * 3) / 4;
+        const int cy0 = prevImg.height() / 4;
+        const int cy1 = (prevImg.height() * 3) / 4;
+        for (int py = cy0; py < cy1; ++py) {
+            for (int px = cx0; px < cx1; ++px) {
+                const QColor c = prevImg.pixelColor(px, py);
+                if (c.red() < 110 && c.green() < 110 && c.blue() < 110) {
+                    ++darkPreviewPixels;
+                }
+            }
+        }
+        REQUIRE(darkPreviewPixels >= 120);
 
         auto* btnQ1 = dlg.findChild<QPushButton*>(QStringLiteral("btnPlaneFirstQuad"));
         auto* chkUnitTicks = dlg.findChild<QCheckBox*>(QStringLiteral("chkUnitOnTicks_0"));
@@ -3806,7 +3829,7 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(tblPts->rowCount() == 2);
     }
 
-    // 3) Single cohesive object on Canvas + uniform 1:1 non-deforming scaling + edit from Menu + save/load/PDF
+    // 3) Single cohesive object on Canvas + center click-selection + 4-corner 1:1 scaling + accurate box alignment + save/load/PDF
     {
         QTemporaryDir tmpDir;
         REQUIRE(tmpDir.isValid());
@@ -3837,15 +3860,54 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->hasSelectedPlane());
 
-        // Drag bottom-right corner asymmetrically (far horizontally, little vertically) -> MUST NOT deform!
-        const QRectF beforeBox = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
-        const double beforeDx = PlaneRenderer::mapMathToOffset(canvas->notebook()->pages[0].planes[0], 1.0, 0.0).x();
-        const double beforeDy = std::abs(PlaneRenderer::mapMathToOffset(canvas->notebook()->pages[0].planes[0], 0.0, 1.0).y());
-        REQUIRE(std::abs(beforeDx - beforeDy) < 0.01);
+        auto sendMouse = [canvas](QEvent::Type t, QPointF pt, Qt::MouseButton btn, Qt::MouseButtons btns) {
+            QMouseEvent ev(t, pt, canvas->mapToGlobal(pt), btn, btns, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &ev);
+        };
 
-        const QPointF cornerWidget = canvas->mapFromParent(QPoint(0, 0)); // unused, compute page-to-widget via viewport
-        Q_UNUSED(cornerWidget);
-        // Directly verify scaling invariance and re-edit action from Planos dropdown
+        // Deselect via clicking empty page area, then re-select from plane center with slight stylus jitter (4px)
+        const QPointF emptyPt = canvas->pageRectToWidgetRect(0, QRectF(40.0, 40.0, 2.0, 2.0)).center();
+        sendMouse(QEvent::MouseButtonPress, emptyPt, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, emptyPt, Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        REQUIRE(!canvas->hasSelectedPlane());
+
+        const QRectF initBounds = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
+        const QPointF centerW = canvas->pageRectToWidgetRect(0, initBounds).center();
+        sendMouse(QEvent::MouseButtonPress, centerW, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, centerW + QPointF(4.0, 3.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, centerW + QPointF(4.0, 3.0), Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        REQUIRE(canvas->hasSelectedPlane());
+
+        // Drag TOP-LEFT corner outward/inward asymmetrically -> must scale 1:1 without offset drift!
+        const QRectF wBoxBefore = canvas->pageRectToWidgetRect(0, canvas->cachedSelectionBounds(0));
+        const QPointF tlHandle = wBoxBefore.topLeft();
+        sendMouse(QEvent::MouseButtonPress, tlHandle, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, tlHandle + QPointF(35.0, 10.0), Qt::NoButton, Qt::LeftButton);
+        QApplication::processEvents();
+        const QRectF liveSel = canvas->cachedSelectionBounds(0);
+        const QRectF livePlaneBounds = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
+        REQUIRE(std::abs(liveSel.left() - livePlaneBounds.left()) < 0.05);
+        REQUIRE(std::abs(liveSel.top() - livePlaneBounds.top()) < 0.05);
+        REQUIRE(std::abs(liveSel.right() - livePlaneBounds.right()) < 0.05);
+        REQUIRE(std::abs(liveSel.bottom() - livePlaneBounds.bottom()) < 0.05);
+        sendMouse(QEvent::MouseButtonRelease, tlHandle + QPointF(35.0, 10.0), Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+
+        // Also drag BOTTOM-RIGHT corner -> preserves 1:1 unit aspect ratio
+        const QRectF wBoxMid = canvas->pageRectToWidgetRect(0, canvas->cachedSelectionBounds(0));
+        const QPointF brHandle = wBoxMid.bottomRight();
+        sendMouse(QEvent::MouseButtonPress, brHandle, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseMove, brHandle + QPointF(45.0, 12.0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease, brHandle + QPointF(45.0, 12.0), Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        const PlaneItem& resizedPl = canvas->notebook()->pages[0].planes[0];
+        const QPointF unitX = PlaneRenderer::mapMathToOffset(resizedPl, 1.0, 0.0);
+        const QPointF unitY = PlaneRenderer::mapMathToOffset(resizedPl, 0.0, 1.0);
+        REQUIRE(std::abs(std::abs(unitX.x()) - std::abs(unitY.y())) < 0.001);
+
+        // Directly verify re-edit action from Planos dropdown
         bool sawEditDlg = false;
         QTimer::singleShot(35, [&]() {
             auto* dlg = win.findChild<PlaneEditorDialog*>(QStringLiteral("PlaneEditorDialog"));
@@ -3861,21 +3923,8 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
 
-        // Simulate real mouse corner-drag scaling on canvas (asymmetric drag -> pixelsPerUnit scales identically for X & Y)
-        // Update page plane through non-uniform resize drag in widget coordinates using select+drag on handle:
-        const QRectF boxAfterEdit = PlaneRenderer::bounds(canvas->notebook()->pages[0].planes[0]);
-        const double z = canvas->zoom();
-        // Verify ratio equality invariant across any scale & round-trip save/reload/PDF export
-        PlaneItem& livePl = canvas->notebook()->pages[0].planes[0];
-        livePl.pixelsPerUnit = 32.0;
-        const QPointF unitX = PlaneRenderer::mapMathToOffset(livePl, 1.0, 0.0);
-        const QPointF unitY = PlaneRenderer::mapMathToOffset(livePl, 0.0, 1.0);
-        REQUIRE(std::abs(std::abs(unitX.x()) - std::abs(unitY.y())) < 0.001);
-        Q_UNUSED(z);
-        Q_UNUSED(beforeBox);
-        Q_UNUSED(boxAfterEdit);
-
-        // Save .jdnote, reload into fresh Notebook, verify points & custom ticks preserved, export PDF cleanly!
+        // Verify round-trip save/reload/PDF export
+        canvas->notebook()->pages[0].planes[0].pixelsPerUnit = 32.0;
         REQUIRE(NotebookIO::saveNotebook(jdPath, *canvas->notebook()));
         Notebook reloaded;
         REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded));

@@ -26,11 +26,12 @@
 
 namespace judanotes {
 
-class PlanePreviewWidget final : public QFrame {
+class PlanePreviewWidget final : public QWidget {
 public:
-    explicit PlanePreviewWidget(QWidget* parent = nullptr) : QFrame(parent) {
-        setMinimumSize(300, 320);
-        setStyleSheet(QStringLiteral("QFrame { background: #ffffff; border: 1px solid #475569; border-radius: 7px; }"));
+    explicit PlanePreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setObjectName(QStringLiteral("planePreviewCanvas"));
+        setMinimumSize(320, 320);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
     void setPlane(const PlaneItem& pl) {
@@ -39,33 +40,48 @@ public:
     }
 
 protected:
-    void paintEvent(QPaintEvent* ev) override {
-        QFrame::paintEvent(ev);
+    void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.fillRect(rect().adjusted(2, 2, -2, -2), Qt::white);
+
+        const QRectF outer = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        p.setPen(QPen(QColor(71, 85, 105), 1.2));
+        p.setBrush(Qt::white);
+        p.drawRoundedRect(outer, 7.0, 7.0);
+
+        p.save();
+        p.setClipRect(rect().adjusted(2, 2, -2, -2));
 
         // Subtle engineering notebook background grid
-        p.setPen(QPen(QColor(226, 232, 240), 0.75));
+        p.setPen(QPen(QColor(236, 241, 247), 0.7));
         for (int x = 18; x < width() - 4; x += 18) {
-            p.drawLine(x, 4, x, height() - 4);
+            p.drawLine(x, 3, x, height() - 3);
         }
         for (int y = 18; y < height() - 4; y += 18) {
-            p.drawLine(4, y, width() - 4, y);
+            p.drawLine(3, y, width() - 3, y);
         }
 
-        const QRectF b = PlaneRenderer::bounds(m_plane);
+        PlaneItem previewPlane = m_plane;
+        // Guarantee high-contrast visibility on white preview paper even if pen ink is light.
+        if (!previewPlane.color.isValid() || previewPlane.color.lightness() > 170) {
+            previewPlane.color = QColor(20, 24, 34);
+        }
+        previewPlane.strokeWidth = std::max(1.0, previewPlane.strokeWidth);
+
+        const QRectF b = PlaneRenderer::bounds(previewPlane);
         if (b.width() < 2.0 || b.height() < 2.0) {
+            p.restore();
             return;
         }
-        const double pad = 14.0;
-        const double scale = std::min((width() - 2.0 * pad) / b.width(),
-                                      (height() - 2.0 * pad) / b.height());
-        p.save();
+        const double pad = 16.0;
+        const double scale = std::clamp(
+            std::min((width() - 2.0 * pad) / b.width(),
+                     (height() - 2.0 * pad) / b.height()),
+            0.25, 4.5);
         p.translate(width() * 0.5, height() * 0.5);
         p.scale(scale, scale);
         p.translate(-b.center());
-        PlaneRenderer::render(p, m_plane);
+        PlaneRenderer::render(p, previewPlane);
         p.restore();
     }
 
@@ -138,8 +154,8 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     auto* lblScale = new QLabel(QStringLiteral("Escala 1:1 (pt/u):"), grpTop);
     m_spinScale = new QDoubleSpinBox(grpTop);
     m_spinScale->setObjectName(QStringLiteral("spinPlaneScale"));
-    m_spinScale->setRange(8.0, 72.0);
-    m_spinScale->setSingleStep(2.0);
+    m_spinScale->setRange(6.0, 72.0);
+    m_spinScale->setSingleStep(1.0);
     m_spinScale->setFixedWidth(68);
 
     m_chkGrid = new QCheckBox(QStringLiteral("Cuadrícula"), grpTop);
@@ -304,8 +320,11 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     auto* lblPrev = new QLabel(QStringLiteral("Vista previa (mantiene escala 1:1 sin deformarse)"), this);
     lblPrev->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 12px; color: #dbe4f3;"));
     m_preview = new PlanePreviewWidget(this);
+    m_lblPreviewInfo = new QLabel(this);
+    m_lblPreviewInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 11px;"));
     rightCol->addWidget(lblPrev);
     rightCol->addWidget(m_preview, 1);
+    rightCol->addWidget(m_lblPreviewInfo);
     body->addLayout(rightCol, 5);
     root->addLayout(body, 1);
 
@@ -732,6 +751,14 @@ void PlaneEditorDialog::rebuildPointsTable() {
 void PlaneEditorDialog::updateLivePreview() {
     if (m_preview) {
         m_preview->setPlane(m_plane);
+    }
+    if (m_lblPreviewInfo) {
+        const QRectF b = PlaneRenderer::bounds(m_plane);
+        m_lblPreviewInfo->setText(
+            QStringLiteral("Tamaño en hoja: %1 × %2 pt  ·  Escala 1:1: %3 pt/u")
+                .arg(qRound(b.width()))
+                .arg(qRound(b.height()))
+                .arg(m_plane.pixelsPerUnit, 0, 'f', 1));
     }
 }
 

@@ -8,6 +8,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTabWidget;
@@ -90,6 +91,7 @@ private:
     QTableWidget* m_tblPoints = nullptr;
 
     PlanePreviewWidget* m_preview = nullptr;
+    QLabel* m_lblPreviewInfo = nullptr;
     QPushButton* m_btnAccept = nullptr;
 };
 

@@ -26,6 +26,7 @@
 #include <QWheelEvent>
 #include <poppler/qt6/poppler-qt6.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <thread>
 
@@ -1026,6 +1027,31 @@ void CanvasWidget::updateHoverCursor(const QPointF& widgetPos, bool isEraser) {
                 setCursor(m_guides[gi].orientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
             } else {
                 setCursor(m_tool == ToolKind::Hand ? Qt::OpenHandCursor : Qt::CrossCursor);
+            }
+        }
+    }
+    if (m_tool == ToolKind::Lasso && !m_drawing && !m_draggingGuide &&
+        m_selectionPage >= 0 && m_selectionPage < m_layouts.size() && hasSelection()) {
+        const QRectF sbox = cachedSelectionBounds(m_selectionPage);
+        if (!sbox.isEmpty()) {
+            const QPointF pPos = widgetToPage(m_selectionPage, widgetPos);
+            const double hitR = std::clamp(9.0 / std::max(0.35, m_zoom), 4.0, std::min(sbox.width(), sbox.height()) * 0.28);
+            const std::array<QPointF, 4> corners = {sbox.bottomRight(), sbox.bottomLeft(), sbox.topRight(), sbox.topLeft()};
+            int hoverCorner = -1;
+            for (int c = 0; c < 4; ++c) {
+                if (QRectF(corners[c].x() - hitR, corners[c].y() - hitR, hitR * 2.0, hitR * 2.0).contains(pPos)) {
+                    hoverCorner = c;
+                    break;
+                }
+            }
+            if (hoverCorner == 0 || hoverCorner == 3) {
+                setCursor(Qt::SizeFDiagCursor);
+            } else if (hoverCorner == 1 || hoverCorner == 2) {
+                setCursor(Qt::SizeBDiagCursor);
+            } else if (sbox.contains(pPos)) {
+                setCursor(Qt::SizeAllCursor);
+            } else {
+                setCursor(Qt::CrossCursor);
             }
         }
     }
@@ -2110,8 +2136,13 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
                 p.setPen(QPen(QColor(37, 134, 246), 1.2 / m_zoom, Qt::DashLine));
                 p.setBrush(Qt::NoBrush);
                 p.drawRect(box);
-                const double hs = 8.0 / m_zoom;
-                p.fillRect(QRectF(box.right() - hs * 0.5, box.bottom() - hs * 0.5, hs, hs), QColor(37, 134, 246));
+                const double hs = std::min(8.0 / m_zoom, std::max(3.5, std::min(box.width(), box.height()) * 0.22));
+                const QPen handlePen(Qt::white, 1.0 / m_zoom);
+                p.setPen(handlePen);
+                p.setBrush(QColor(37, 134, 246));
+                for (const QPointF& corner : {box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight()}) {
+                    p.drawRect(QRectF(corner.x() - hs * 0.5, corner.y() - hs * 0.5, hs, hs));
+                }
                 p.restore();
             }
         }
@@ -2386,10 +2417,19 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
     if (effectiveTool == ToolKind::Lasso) {
         if (m_selectionPage == pageIdx && hasSelection()) {
             const QRectF box = cachedSelectionBounds(pageIdx);
-            const QRectF handle(box.right() - 10.0 / m_zoom, box.bottom() - 10.0 / m_zoom, 20.0 / m_zoom, 20.0 / m_zoom);
-            if (handle.contains(pagePos)) {
+            const double hitR = std::clamp(9.5 / std::max(0.35, m_zoom), 4.0, std::min(box.width(), box.height()) * 0.28);
+            const std::array<QPointF, 4> corners = {box.bottomRight(), box.bottomLeft(), box.topRight(), box.topLeft()};
+            int hitCorner = -1;
+            for (int c = 0; c < 4; ++c) {
+                if (QRectF(corners[c].x() - hitR, corners[c].y() - hitR, hitR * 2.0, hitR * 2.0).contains(pagePos)) {
+                    hitCorner = c;
+                    break;
+                }
+            }
+            if (hitCorner >= 0) {
                 m_drawing = true;
                 m_scalingSelection = true;
+                m_scaleCorner = hitCorner;
                 m_draggingSelection = false;
                 m_dragStartPage = pagePos;
                 m_origSelBox = box;
@@ -2512,15 +2552,46 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
         }
         if (m_scalingSelection) {
             const QRectF oldBox = m_cachedSelBox;
-            const QPointF anchor = m_origSelBox.topLeft();
             const double origW = std::max(12.0, m_origSelBox.width());
             const double origH = std::max(12.0, m_origSelBox.height());
-            const double newW = std::max(12.0, pagePos.x() - anchor.x());
-            const double newH = std::max(12.0, pagePos.y() - anchor.y());
+            const bool symmetric = (QApplication::keyboardModifiers() & Qt::ControlModifier) != 0;
+
+            QPointF anchor = m_origSelBox.topLeft();
+            double newW = origW;
+            double newH = origH;
+            if (symmetric) {
+                anchor = m_origSelBox.center();
+                newW = std::max(12.0, 2.0 * std::abs(pagePos.x() - anchor.x()));
+                newH = std::max(12.0, 2.0 * std::abs(pagePos.y() - anchor.y()));
+            } else {
+                switch (m_scaleCorner) {
+                    case 0:  // Dragging BottomRight -> anchor TopLeft
+                        anchor = m_origSelBox.topLeft();
+                        newW = std::max(12.0, pagePos.x() - anchor.x());
+                        newH = std::max(12.0, pagePos.y() - anchor.y());
+                        break;
+                    case 1:  // Dragging BottomLeft -> anchor TopRight
+                        anchor = m_origSelBox.topRight();
+                        newW = std::max(12.0, anchor.x() - pagePos.x());
+                        newH = std::max(12.0, pagePos.y() - anchor.y());
+                        break;
+                    case 2:  // Dragging TopRight -> anchor BottomLeft
+                        anchor = m_origSelBox.bottomLeft();
+                        newW = std::max(12.0, pagePos.x() - anchor.x());
+                        newH = std::max(12.0, anchor.y() - pagePos.y());
+                        break;
+                    case 3:  // Dragging TopLeft -> anchor BottomRight
+                    default:
+                        anchor = m_origSelBox.bottomRight();
+                        newW = std::max(12.0, anchor.x() - pagePos.x());
+                        newH = std::max(12.0, anchor.y() - pagePos.y());
+                        break;
+                }
+            }
             double sx = newW / origW;
             double sy = newH / origH;
             if (QApplication::keyboardModifiers() & Qt::ShiftModifier) {
-                sx = sy = std::max(sx, sy);
+                sx = sy = (std::abs(sx - 1.0) >= std::abs(sy - 1.0)) ? sx : sy;
             }
             for (int i = 0; i < pg.strokes.size() && i < m_beforeEditSnapshot.strokes.size(); ++i) {
                 if (m_selectedStrokeIds.contains(pg.strokes[i].id)) {
@@ -2556,8 +2627,6 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     pg.maths[i].fontSize = std::clamp(m_beforeEditSnapshot.maths[i].fontSize * sy, 6.5, 64.0);
                 }
             }
-            double liveSx = sx;
-            double liveSy = sy;
             const bool soloImageSelected =
                 !m_selectedImageIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
                 m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() &&
@@ -2573,8 +2642,6 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     double imgSy = sy;
                     if (soloImageSelected && !(QApplication::keyboardModifiers() & Qt::AltModifier)) {
                         imgSx = imgSy = std::max(sx, sy);
-                        liveSx = imgSx;
-                        liveSy = imgSy;
                     }
                     pg.images[i].rect = QRectF(
                         anchor.x() + (origR.x() - anchor.x()) * imgSx,
@@ -2587,23 +2654,19 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                 if (m_selectedPlaneIds.contains(pg.planes[i].id)) {
                     const PlaneItem& origPl = m_beforeEditSnapshot.planes[i];
                     // Always preserve uniform 1:1 geometric scale on coordinate planes (zero aspect deformation!).
-                    const double uniScale = soloPlaneSelected ? std::max(sx, sy) : std::min(sx, sy);
+                    const double domScale = (std::abs(sx - 1.0) >= std::abs(sy - 1.0)) ? sx : sy;
+                    const double uniScale = soloPlaneSelected ? domScale : std::min(sx, sy);
                     const double newPpu = std::clamp(origPl.pixelsPerUnit * uniScale, 6.0, 96.0);
                     const double actualScale = newPpu / std::max(1.0, origPl.pixelsPerUnit);
                     pg.planes[i] = origPl;
                     pg.planes[i].pixelsPerUnit = newPpu;
-                    pg.planes[i].fontSize = std::clamp(origPl.fontSize * std::clamp(actualScale, 0.72, 1.35), 7.0, 16.0);
+                    pg.planes[i].fontSize = std::clamp(origPl.fontSize * std::clamp(actualScale, 0.65, 1.45), 5.0, 14.0);
                     pg.planes[i].originPage = QPointF(
                         anchor.x() + (origPl.originPage.x() - anchor.x()) * actualScale,
                         anchor.y() + (origPl.originPage.y() - anchor.y()) * actualScale);
-                    if (soloPlaneSelected) {
-                        liveSx = liveSy = actualScale;
-                    }
                 }
             }
-            m_cachedSelBox = QRectF(anchor.x(), anchor.y(),
-                                    std::max(12.0, m_origSelBox.width() * liveSx),
-                                    std::max(12.0, m_origSelBox.height() * liveSy));
+            m_cachedSelBox = selectionBounds(m_activePage);
             m_selBoxDirty = false;
             const QRectF dirtyPage = oldBox.united(m_cachedSelBox).adjusted(-24.0, -24.0, 24.0, 24.0);
             update(pageRectToWidgetRect(m_activePage, dirtyPage).toAlignedRect());
@@ -2761,8 +2824,9 @@ void CanvasWidget::endPointer() {
         }
         if (m_selectionMode == SelectionMode::Rect) {
             const QRectF rawBox = QRectF(m_selRectStart, m_selRectEnd).normalized();
-            const bool clickOnly = (rawBox.width() < 4.0 / m_zoom && rawBox.height() < 4.0 / m_zoom);
-            const QPointF clickPt = m_selRectStart;
+            const double tapTol = 7.5 / std::clamp(m_zoom, 0.35, 3.0);
+            const bool clickOnly = (rawBox.width() < tapTol && rawBox.height() < tapTol);
+            const QPointF clickPt = clickOnly ? rawBox.center() : m_selRectStart;
             m_lassoPoly.clear();
             m_lassoBoundsPage = QRectF();
             selectItemsByShape(pgIdx, rawBox, {}, /*isRectMode=*/true, clickOnly, clickPt);
@@ -2773,9 +2837,10 @@ void CanvasWidget::endPointer() {
                 poly << pt;
             }
             const QRectF polyBounds = poly.boundingRect();
+            const double tapTol = 7.5 / std::clamp(m_zoom, 0.35, 3.0);
             const bool clickOnly = (m_lassoPoly.size() < 4) ||
-                                   (polyBounds.width() < 4.0 / m_zoom && polyBounds.height() < 4.0 / m_zoom);
-            const QPointF clickPt = m_lassoPoly.isEmpty() ? m_selRectStart : m_lassoPoly.first();
+                                   (polyBounds.width() < tapTol && polyBounds.height() < tapTol);
+            const QPointF clickPt = m_lassoPoly.isEmpty() ? m_selRectStart : polyBounds.center();
             m_lassoPoly.clear();
             m_lassoBoundsPage = QRectF();
             selectItemsByShape(pgIdx, polyBounds, poly, /*isRectMode=*/false, clickOnly, clickPt);
@@ -4318,6 +4383,7 @@ void CanvasWidget::insertPlane(PlaneItem plane) {
     clearSelection(false);
     m_selectionPage = pgIdx;
     m_selectedPlaneIds.insert(plane.id);
+    m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, plane.is3D ? QStringLiteral("Insertar plano 3D") : QStringLiteral("Insertar plano 2D"), before);
     setTool(ToolKind::Lasso);
     emit toolChangedExternally(ToolKind::Lasso);

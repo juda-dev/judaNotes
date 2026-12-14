@@ -143,6 +143,8 @@ public:
     bool hasSelectedPlane() const;
     bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
     QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;
+    QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
+    QRectF cachedSelectionBounds(int pageIdx) const;
 
     void eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages = false);
 
@@ -197,8 +199,6 @@ private:
     void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected,
                          const QRectF* clipPageRect = nullptr) const;
     void prepareSelectionDragCache(int pageIdx);
-    QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
-    QRectF cachedSelectionBounds(int pageIdx) const;
     void renderStroke(QPainter& p, const Stroke& s) const;
     void renderTextItem(QPainter& p, const TextItem& t, double pageWidth) const;
     QRectF textItemBounds(const TextItem& t, double pageWidth) const;
@@ -314,6 +314,7 @@ private:
     QPointF m_selRectEnd;
     bool m_draggingSelection = false;
     bool m_scalingSelection = false;
+    int m_scaleCorner = 0;  // 0=BottomRight, 1=BottomLeft, 2=TopRight, 3=TopLeft
     bool m_excludeSelectionFromCache = false;
     QPointF m_dragStartPage;
     QPointF m_dragTotalDelta;

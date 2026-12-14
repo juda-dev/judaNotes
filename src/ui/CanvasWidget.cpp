@@ -3246,23 +3246,34 @@ void CanvasWidget::editMathItem(int pageIdx, int mathIdx, const QPointF& pagePos
         }
     }
 
-    bool ok = false;
-    const QString edited = QInputDialog::getMultiLineText(
-        this, QStringLiteral("Editar fórmula matemática (LaTeX)"),
-        QStringLiteral("Edita la expresión matemática (ej. \\int_{a}^{b} x^{2} dx, \\frac{a}{b}, \\sqrt{x}):"),
-        pg.maths[mathIdx].latex, &ok);
-    if (!ok) {
-        return;
+    emit editMathRequested(pageIdx, pg.maths[mathIdx].id);
+}
+
+bool CanvasWidget::updateMathItem(int pageIdx, uint64_t mathId, const QString& newLatex, double fontSize) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return false;
     }
-    Page before = pg;
-    const QString norm = MathLayout::normalizeLatex(edited);
-    if (norm.isEmpty()) {
-        pg.maths.removeAt(mathIdx);
-    } else {
-        pg.maths[mathIdx].latex = norm;
-        pg.maths[mathIdx].fontFamily = m_textFontFamily;
+    Page& pg = m_notebook->pages[pageIdx];
+    for (int i = 0; i < pg.maths.size(); ++i) {
+        if (pg.maths[i].id == mathId) {
+            Page before = pg;
+            const QString norm = MathLayout::normalizeLatex(newLatex);
+            if (norm.isEmpty()) {
+                pg.maths.removeAt(i);
+            } else {
+                pg.maths[i].latex = norm;
+                pg.maths[i].fontFamily = m_textFontFamily;
+                if (fontSize > 0.0) {
+                    pg.maths[i].fontSize = fontSize;
+                }
+            }
+            m_selBoxDirty = true;
+            pushPageSnapshot(pageIdx, QStringLiteral("Editar fórmula"), before);
+            emit selectionChanged(hasSelection());
+            return true;
+        }
     }
-    pushPageSnapshot(pageIdx, QStringLiteral("Editar fórmula"), before);
+    return false;
 }
 
 void CanvasWidget::insertImage(const QImage& img) {
@@ -4265,31 +4276,81 @@ bool CanvasWidget::wrapSelectedMathInDelimiters(const QString& openDelim, const 
     }
     Page& pg = m_notebook->pages[m_selectionPage];
     Page before = pg;
-    int touched = 0;
-    int updatedCount = 0;
-    for (auto& m : pg.maths) {
-        if (!m_selectedMathIds.contains(m.id)) {
-            continue;
+    QVector<int> selIndices;
+    for (int i = 0; i < pg.maths.size(); ++i) {
+        if (m_selectedMathIds.contains(pg.maths[i].id)) {
+            selIndices.push_back(i);
         }
-        ++touched;
+    }
+    if (selIndices.isEmpty()) {
+        return false;
+    }
+
+    if (selIndices.size() == 1) {
+        MathItem& m = pg.maths[selIndices.first()];
         const QString prev = MathLayout::normalizeLatex(m.latex);
         const QString wrapped = MathLayout::wrapInScaledDelimiters(prev, openDelim, closeDelim);
         if (!wrapped.isEmpty() && wrapped != prev) {
             m.latex = wrapped;
-            ++updatedCount;
+            m_selBoxDirty = true;
+            pushPageSnapshot(m_selectionPage, QStringLiteral("Envolver fórmula en paréntesis"), before);
+            emit selectionChanged(true);
+            emit statusMessage(QStringLiteral("Fórmula envuelta con paréntesis adaptables."));
+        } else {
+            emit statusMessage(QStringLiteral("La fórmula seleccionada ya tiene paréntesis adaptables completos."));
         }
+        return true;
     }
-    if (touched == 0) {
+
+    // Multiple selected math items: combine left-to-right into ONE single unified expression
+    // wrapped in outer full-height delimiters, preserving distinct item colors cleanly!
+    std::sort(selIndices.begin(), selIndices.end(), [&pg](int ia, int ib) {
+        return pg.maths[ia].pos.x() < pg.maths[ib].pos.x();
+    });
+    const MathItem& firstItem = pg.maths[selIndices.first()];
+    const QColor baseColor = firstItem.color;
+    QStringList parts;
+    for (int idx : selIndices) {
+        const MathItem& it = pg.maths[idx];
+        QString term = MathLayout::normalizeLatex(it.latex).trimmed();
+        if (term.isEmpty()) {
+            continue;
+        }
+        if (it.color.isValid() && it.color != baseColor && !term.startsWith(QStringLiteral("\\color{"))) {
+            term = QStringLiteral("\\color{%1}{%2}").arg(it.color.name(), term);
+        }
+        parts << term;
+    }
+    const QString joined = parts.join(QLatin1Char(' '));
+    const QString wrapped = MathLayout::wrapInScaledDelimiters(joined, openDelim, closeDelim);
+    if (wrapped.isEmpty()) {
         return false;
     }
-    if (updatedCount > 0) {
-        m_selBoxDirty = true;
-        pushPageSnapshot(m_selectionPage, QStringLiteral("Envolver fórmula en paréntesis"), before);
-        emit selectionChanged(true);
-        emit statusMessage(QStringLiteral("Fórmula(s) envuelta(s) con paréntesis adaptables (%1).").arg(updatedCount));
-    } else {
-        emit statusMessage(QStringLiteral("La fórmula seleccionada ya tiene paréntesis adaptables completos."));
+
+    MathItem combined = firstItem;
+    combined.id = nextItemId();
+    combined.latex = wrapped;
+
+    QVector<MathItem> remaining;
+    remaining.reserve(pg.maths.size() - selIndices.size() + 1);
+    bool insertedCombined = false;
+    for (int i = 0; i < pg.maths.size(); ++i) {
+        if (m_selectedMathIds.contains(pg.maths[i].id)) {
+            if (!insertedCombined) {
+                remaining.push_back(combined);
+                insertedCombined = true;
+            }
+        } else {
+            remaining.push_back(pg.maths[i]);
+        }
     }
+    pg.maths = std::move(remaining);
+    m_selectedMathIds.clear();
+    m_selectedMathIds.insert(combined.id);
+    m_selBoxDirty = true;
+    pushPageSnapshot(m_selectionPage, QStringLiteral("Agrupar y envolver fórmulas"), before);
+    emit selectionChanged(true);
+    emit statusMessage(QStringLiteral("Fórmulas unidas y envueltas en un solo paréntesis adaptable."));
     return true;
 }
 

@@ -140,6 +140,7 @@ public:
     void insertCartesian3D();
     void insertPlane(PlaneItem plane);
     bool updatePlane(int pageIdx, uint64_t planeId, const PlaneItem& updated);
+    bool updateMathItem(int pageIdx, uint64_t mathId, const QString& newLatex, double fontSize);
     bool hasSelectedPlane() const;
     bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
     QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;
@@ -165,6 +166,7 @@ signals:
     void statusMessage(const QString& msg);
     void toolChangedExternally(ToolKind newTool);
     void editPlaneRequested(int pageIdx, uint64_t planeId);
+    void editMathRequested(int pageIdx, uint64_t mathId);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

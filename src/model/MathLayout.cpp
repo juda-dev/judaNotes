@@ -1,5 +1,6 @@
 #include "model/MathLayout.h"
 
+#include <QColor>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QHash>
@@ -219,6 +220,7 @@ struct Node {
         Accent,
         Delimited,
         Matrix,
+        Color,
     };
 
     Kind kind = Kind::Row;
@@ -226,6 +228,7 @@ struct Node {
     QString op;          // BigOp cmd or Accent cmd
     QString leftDelim;
     QString rightDelim;
+    QColor color;
     bool spacedOperator = false;
 
     QVector<NodePtr> children;
@@ -535,6 +538,26 @@ private:
                 cmd == QStringLiteral("mathit") || cmd == QStringLiteral("operatorname") ||
                 cmd == QStringLiteral("mathcal")) {
                 return parseRequiredArg();
+            }
+            if (cmd == QStringLiteral("color") || cmd == QStringLiteral("textcolor")) {
+                const QString rawCol = readRawGroup().trimmed();
+                QColor parsedCol(rawCol);
+                if (!parsedCol.isValid()) {
+                    const QString lc = rawCol.toLower();
+                    if (lc == QStringLiteral("rojo") || lc == QStringLiteral("red")) parsedCol = QColor(220, 38, 38);
+                    else if (lc == QStringLiteral("azul") || lc == QStringLiteral("blue")) parsedCol = QColor(37, 99, 235);
+                    else if (lc == QStringLiteral("verde") || lc == QStringLiteral("green")) parsedCol = QColor(21, 128, 61);
+                    else if (lc == QStringLiteral("naranja") || lc == QStringLiteral("orange")) parsedCol = QColor(234, 88, 12);
+                    else if (lc == QStringLiteral("morado") || lc == QStringLiteral("purple")) parsedCol = QColor(126, 34, 206);
+                    else if (lc == QStringLiteral("negro") || lc == QStringLiteral("black")) parsedCol = QColor(18, 22, 32);
+                }
+                auto cn = std::make_shared<Node>();
+                cn->kind = Node::Kind::Color;
+                cn->color = parsedCol;
+                cn->a = parseRequiredArg();
+                cn->srcStart = atomStart;
+                cn->srcEnd = m_pos;
+                return cn;
             }
             if (cmd == QStringLiteral("limits") || cmd == QStringLiteral("nolimits") ||
                 cmd == QStringLiteral(",") || cmd == QStringLiteral(";") ||
@@ -905,6 +928,14 @@ void measureNode(const NodePtr& node, const QString& family, double ptSize) {
             node->width = w;
             node->ascent = node->mathAxis + totalH * 0.5 + 2.0;
             node->descent = std::max(0.0, totalH * 0.5 - node->mathAxis + 2.0);
+            return;
+        }
+
+        case Node::Kind::Color: {
+            measureNode(node->a, family, ptSize);
+            node->width = node->a->width;
+            node->ascent = node->a->ascent;
+            node->descent = node->a->descent;
             return;
         }
     }
@@ -1300,6 +1331,18 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             }
             return;
         }
+
+        case Node::Kind::Color: {
+            p.save();
+            if (node->color.isValid()) {
+                QPen cpen = p.pen();
+                cpen.setColor(node->color);
+                p.setPen(cpen);
+            }
+            drawNode(p, node->a, family, ptSize, leftX, baselineY, showSlots);
+            p.restore();
+            return;
+        }
     }
 }
 
@@ -1530,6 +1573,11 @@ void collectTargets(const NodePtr& node,
                 }
                 curY += rowAsc[r] + rowDesc[r] + rowGap;
             }
+            return;
+        }
+
+        case Node::Kind::Color: {
+            collectTargets(node->a, leftX, baselineY, ptSize, out);
             return;
         }
     }
@@ -2439,6 +2487,8 @@ QString MathLayout::wrapInScaledDelimiters(const QString& latex,
 
 QString MathLayout::toSearchableText(const QString& latex) {
     QString s = normalizeLatex(latex);
+    static const QRegularExpression reColorTag(QStringLiteral("\\\\(?:text)?color\\{[^{}]*\\}"));
+    s.remove(reColorTag);
     s.replace(QStringLiteral("\\slot"), QString());
     s.remove(QLatin1Char('{'));
     s.remove(QLatin1Char('}'));

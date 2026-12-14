@@ -6,6 +6,7 @@
 #include "model/NoteTypes.h"
 #include "model/PlaneRenderer.h"
 #include "ui/CanvasWidget.h"
+#include "ui/FreeformFormulaDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
@@ -27,7 +28,9 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTextEdit>
 #include <QTextLayout>
 #include <QPainterPath>
@@ -4022,6 +4025,170 @@ static void testCustomEditablePlanesScaleAndPoints() {
     std::cout << "[PASS] testCustomEditablePlanesScaleAndPoints\n";
 }
 
+static void testFreeformFormulaBuilderColorsAndMultiWrap() {
+    // 1) MathLayout inline per-part colors (\color{#hex}{...}) + commas + search stripping
+    {
+        MathItem mi;
+        mi.id = nextItemId();
+        mi.pos = QPointF(40.0, 120.0);
+        mi.fontSize = 18.0;
+        mi.color = QColor(18, 22, 32);
+        mi.latex = QStringLiteral("\\color{#1e3a8a}{u_a =} \\left(\\frac{1}{\\sqrt{6}}, \\color{#dc2626}{\\frac{2}{\\sqrt{6}}}, \\frac{-1}{\\sqrt{6}}\\right)");
+
+        const QRectF b = MathLayout::bounds(mi);
+        REQUIRE(b.width() > 90.0 && b.height() > 35.0);
+        const QString search = MathLayout::toSearchableText(mi.latex);
+        REQUIRE(!search.contains(QStringLiteral("#1e3a8a")));
+        REQUIRE(!search.contains(QStringLiteral("#dc2626")));
+        REQUIRE(search.contains(QStringLiteral("u_a")));
+
+        QImage img(420, 220, QImage::Format_ARGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        MathLayout::render(p, mi, true);
+        p.end();
+
+        int bluePx = 0;
+        int redPx = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.blue() > 100 && c.red() < 60) ++bluePx;
+                if (c.red() > 160 && c.blue() < 80 && c.green() < 80) ++redPx;
+            }
+        }
+        REQUIRE(bluePx >= 15);
+        REQUIRE(redPx >= 15);
+    }
+
+    // 2) FreeformFormulaDialog: sheet preview, unlimited N-member vectors with fractions/commas, inline part colors
+    {
+        QPixmap fakeSheet(480, 240);
+        fakeSheet.fill(Qt::white);
+        {
+            QPainter sp(&fakeSheet);
+            sp.setPen(QPen(QColor(24, 30, 44), 3.0));
+            sp.drawText(QPoint(80, 95), QStringLiteral("a = i + 2j - k, ||a|| = sqrt(6)"));
+        }
+
+        FreeformFormulaDialog dlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        dlg.setSheetSnapshot(fakeSheet);
+        dlg.resize(1000, 690);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* sheetCard = dlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* preview = dlg.findChild<QWidget*>(QStringLiteral("mathPreviewCanvas"));
+        auto* spinVec = dlg.findChild<QSpinBox*>(QStringLiteral("spinVectorMembers"));
+        auto* btnVecFracs = dlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorFractions"));
+        auto* btnNextSlot = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformNextSlot"));
+        auto* btnComma = dlg.findChild<QToolButton*>(QStringLiteral("btnFreeformComma"));
+        auto* edit = dlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
+        auto* btnToggleSheet = dlg.findChild<QToolButton*>(QStringLiteral("btnFreeformToggleSheet"));
+        REQUIRE(dlg.hasSheetSnapshot());
+        REQUIRE(sheetCard && sheetCard->isVisible() && sheetCard->height() >= 105);
+        REQUIRE(preview && preview->width() >= 250 && preview->height() >= 170);
+        REQUIRE(spinVec && btnVecFracs && btnNextSlot && btnComma && edit && btnToggleSheet);
+
+        // Color part 'u_a = ' in navy blue, then insert 4-component vector of fractions with commas!
+        dlg.insertSnippet(QStringLiteral("u_a = "));
+        QTextCursor sel = edit->textCursor();
+        sel.select(QTextCursor::Document);
+        edit->setTextCursor(sel);
+        dlg.applyPartColor(QColor(30, 58, 138));
+        QTextCursor endCur = edit->textCursor();
+        endCur.movePosition(QTextCursor::End);
+        edit->setTextCursor(endCur);
+
+        spinVec->setValue(4);
+        btnVecFracs->click();
+        QApplication::processEvents();
+
+        // Fill first slot, jump via Tab/NextSlot, also test comma insertion
+        edit->insertPlainText(QStringLiteral("1"));
+        btnNextSlot->click();
+        edit->insertPlainText(QStringLiteral("\\sqrt{6}"));
+        btnComma->click();
+        edit->insertPlainText(QStringLiteral("x"));
+        QApplication::processEvents();
+
+        const QString built = dlg.resultLatex();
+        REQUIRE(built.contains(QStringLiteral("\\color{#1e3a8a}{u_a =}")));
+        REQUIRE(built.contains(QStringLiteral("\\left(")));
+        REQUIRE(built.count(QStringLiteral("\\frac{")) == 4);
+        REQUIRE(built.count(QLatin1Char(',')) >= 4);
+
+        // Sheet reference toggle hides & shows cleanly
+        btnToggleSheet->click();
+        QApplication::processEvents();
+        REQUIRE(!sheetCard->isVisible());
+        btnToggleSheet->click();
+        QApplication::processEvents();
+        REQUIRE(sheetCard->isVisible());
+    }
+
+    // 3) Multi-formula unified parentheses wrap + MainWindow openFreeformFormula + editMathRequested
+    {
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("freeform_test.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("FreeformTest");
+        nb.pages.push_back(Page{});
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        MainWindow win(jdPath);
+        win.resize(1280, 820);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* actOpenFreeform = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormula"));
+        REQUIRE(canvas && actOpenFreeform);
+
+        // Insert 3 separate fraction MathItems, select all 3, wrap in ONE outer parentheses pair!
+        canvas->insertMathLatex(QStringLiteral("\\frac{1}{\\sqrt{6}}"), 15.0);
+        canvas->insertMathLatex(QStringLiteral("\\frac{2}{\\sqrt{6}}"), 15.0);
+        canvas->insertMathLatex(QStringLiteral("\\frac{-1}{\\sqrt{6}}"), 15.0);
+        canvas->notebook()->pages[0].maths[0].pos = QPointF(100.0, 220.0);
+        canvas->notebook()->pages[0].maths[1].pos = QPointF(160.0, 220.0);
+        canvas->notebook()->pages[0].maths[2].pos = QPointF(220.0, 220.0);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 3);
+
+        canvas->selectAllOnCurrentPage();
+        REQUIRE(canvas->wrapSelectedMathInDelimiters());
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+        const QString groupedLatex = canvas->notebook()->pages[0].maths[0].latex;
+        REQUIRE(groupedLatex.startsWith(QStringLiteral("\\left(")));
+        REQUIRE(groupedLatex.endsWith(QStringLiteral("\\right)")));
+        REQUIRE(groupedLatex.count(QStringLiteral("\\frac{")) == 3);
+        REQUIRE(groupedLatex.count(QStringLiteral("\\left(")) == 1);
+
+        // Undo separates back into the 3 items cleanly
+        canvas->undoStack()->undo();
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 3);
+
+        // Launch FreeformFormulaDialog from MainWindow toolbar action and insert multi-color vector
+        bool sawFreeform = false;
+        QTimer::singleShot(40, [&]() {
+            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
+            if (!fdlg || !fdlg->isVisible()) {
+                return;
+            }
+            sawFreeform = true;
+            REQUIRE(fdlg->hasSheetSnapshot());
+            fdlg->setLatexText(QStringLiteral("\\color{#dc2626}{f(x) =} x^{2} + \\frac{1}{2}"));
+            fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
+        });
+        actOpenFreeform->trigger();
+        REQUIRE(sawFreeform);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 4);
+        REQUIRE(canvas->notebook()->pages[0].maths.last().latex.contains(QStringLiteral("\\color{#dc2626}")));
+    }
+
+    std::cout << "[PASS] testFreeformFormulaBuilderColorsAndMultiWrap\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4057,6 +4224,7 @@ int main(int argc, char* argv[]) {
     testMultiNotebookTabsPerformanceAndIsolation();
     testStylusSafeFormulaAndSymbolPickers();
     testCustomEditablePlanesScaleAndPoints();
+    testFreeformFormulaBuilderColorsAndMultiWrap();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

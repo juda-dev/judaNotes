@@ -3,6 +3,7 @@
 #include "io/NotebookIO.h"
 #include "model/PlaneRenderer.h"
 #include "ui/CanvasWidget.h"
+#include "ui/FreeformFormulaDialog.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
 #include "ui/StylusPopupHelper.h"
@@ -239,6 +240,7 @@ void MainWindow::setupUi() {
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
     connect(m_canvas, &CanvasWidget::editPlaneRequested, this, &MainWindow::openEditPlaneDialog);
+    connect(m_canvas, &CanvasWidget::editMathRequested, this, &MainWindow::openEditMathDialog);
     connect(m_canvas, &CanvasWidget::statusMessage, this, [this](const QString& msg) {
         showFooterMessage(msg, 4500);
     });
@@ -780,6 +782,11 @@ void MainWindow::setupMenuAndToolbars() {
     btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto* mFormulas = new QMenu(btnFormulaMenu);
     mFormulas->addAction(actWrapMathParens);
+    auto* actFreeformFormula = mFormulas->addAction(QStringLiteral("∞ Constructor libre (varias fracciones, vectores, colores)…"));
+    actFreeformFormula->setObjectName(QStringLiteral("actOpenFreeformFormula"));
+    connect(actFreeformFormula, &QAction::triggered, this, [this]() {
+        openFreeformFormulaDialog();
+    });
     mFormulas->addSeparator();
 
     const QList<QPair<QString, QString>> quickFormulas = {
@@ -2768,6 +2775,90 @@ void MainWindow::presentSheetAnchoredDialog(QDialog& dlg,
     dlg.resize(targetW, targetH);
     dlg.move(winGeo.center().x() - targetW / 2,
              std::max(winGeo.top() + 34, winGeo.bottom() - targetH - 18));
+}
+
+void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
+    if (!m_canvas) {
+        return;
+    }
+    double initialSize = m_canvas->preferredFontSize();
+    if (initialSize <= 0.0) {
+        initialSize = 15.0;
+    }
+
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
+    FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
+                              m_canvas->color(),
+                              initialSize,
+                              &m_recognizer,
+                              &m_mathRecognizer,
+                              initialLatex,
+                              this);
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 820, 1080, 710, 580);
+
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString expr = dlg.resultLatex();
+    if (expr.isEmpty()) {
+        return;
+    }
+    const double chosenSize = dlg.selectedFontSize();
+    if (m_cmbFontSize && m_canvas->preferredFontSize() > 0.0) {
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (std::abs(m_cmbFontSize->itemData(i).toDouble() - chosenSize) < 0.25) {
+                m_cmbFontSize->blockSignals(true);
+                m_cmbFontSize->setCurrentIndex(i);
+                m_cmbFontSize->blockSignals(false);
+                m_canvas->setPreferredFontSize(chosenSize);
+                break;
+            }
+        }
+    }
+    m_canvas->insertMathLatex(expr, chosenSize);
+    showFooterMessage(
+        QStringLiteral("Ecuación libre insertada (%1 pt).").arg(QString::number(chosenSize, 'g', 3)),
+        3500);
+}
+
+void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
+    Notebook* nb = currentNotebookPtr();
+    if (!m_canvas || !nb || pageIdx < 0 || pageIdx >= nb->pages.size()) {
+        return;
+    }
+    MathItem existing;
+    bool found = false;
+    for (const auto& m : nb->pages[pageIdx].maths) {
+        if (m.id == mathId) {
+            existing = m;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return;
+    }
+
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
+    FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
+                              existing.color.isValid() ? existing.color : m_canvas->color(),
+                              existing.fontSize > 0.0 ? existing.fontSize : 15.0,
+                              &m_recognizer,
+                              &m_mathRecognizer,
+                              existing.latex,
+                              this);
+    dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 820, 1080, 710, 580);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        m_canvas->updateMathItem(pageIdx, mathId, dlg.resultLatex(), dlg.selectedFontSize());
+    }
 }
 
 void MainWindow::openMathTemplateDialog(const QString& templateId) {

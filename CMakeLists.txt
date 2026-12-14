@@ -44,6 +44,10 @@ add_library(judanotes_core STATIC
     src/ui/CanvasWidget.cpp
     src/ui/MathTemplateDialog.h
     src/ui/MathTemplateDialog.cpp
+    src/ui/FreeformFormulaDialog.h
+    src/ui/FreeformFormulaDialog.cpp
+    src/ui/MathEditorWidgets.h
+    src/ui/MathEditorWidgets.cpp
     src/ui/PlaneEditorDialog.h
     src/ui/PlaneEditorDialog.cpp
     src/ui/SheetReferenceWidget.h

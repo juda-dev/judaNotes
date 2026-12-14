@@ -55,6 +55,11 @@ public:
     void setNotebookSession(Notebook* nb, QUndoStack* externalUndoStack, const NotebookViewState& viewState);
     NotebookViewState captureViewState() const;
     void flushPendingEdits();
+    bool hasActiveInputInProgress() const {
+        return m_drawing || m_inlineEditor != nullptr ||
+               m_writingConvertTimer.isActive() || m_mathConvertTimer.isActive() ||
+               m_draggingSelection || m_scalingSelection || m_draggingGuide;
+    }
     Notebook* notebook() const { return m_notebook; }
     QUndoStack* undoStack() { return m_activeUndoStack ? m_activeUndoStack : &m_undoStack; }
     void setRecognizer(HandwritingRecognizer* recognizer) { m_recognizer = recognizer; }
@@ -269,7 +274,7 @@ private:
     ToolKind m_activeEffectiveTool = ToolKind::WritingPen;
     QColor m_color = QColor(18, 22, 32);
     double m_strokeWidth = 1.55;
-    double m_eraserRadius = 10.0;
+    double m_eraserRadius = 1.5;
     QString m_textFontFamily = QStringLiteral("Coming Soon");
     double m_preferredFontSize = 15.0;  // <= 0 enables proportional auto-sizing; > 0 enforces chosen preset
     double m_zoom = 1.05;

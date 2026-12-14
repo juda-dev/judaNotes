@@ -4325,6 +4325,85 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
     std::cout << "[PASS] testFreeformFormulaBuilderColorsAndMultiWrap\n";
 }
 
+static void testDefaultDiminutoEraserAndAutosave() {
+    // 1) Standalone CanvasWidget must default to Diminuto (1.5 pt).
+    {
+        CanvasWidget bareCanvas;
+        REQUIRE(std::abs(bareCanvas.eraserRadius() - 1.5) < 0.01);
+    }
+
+    // 2) MainWindow defaults to Diminuto eraser checked in toolbar AND autosaves edits automatically.
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString jdPath = tmpDir.filePath(QStringLiteral("autosave_test.jdnote"));
+    {
+        Notebook initNb;
+        initNb.title = QStringLiteral("AutosaveTest");
+        initNb.pages.push_back(Page{});
+        REQUIRE(NotebookIO::saveNotebook(jdPath, initNb));
+    }
+
+    MainWindow win(jdPath);
+    win.resize(1280, 820);
+    win.show();
+    QApplication::processEvents();
+
+    auto* canvas = win.findChild<CanvasWidget*>();
+    auto* actDiminuto = win.findChild<QAction*>(QStringLiteral("actEraserSize_0"));
+    auto* actMedio = win.findChild<QAction*>(QStringLiteral("actEraserSize_2"));
+    REQUIRE(canvas && actDiminuto && actMedio);
+    REQUIRE(std::abs(canvas->eraserRadius() - 1.5) < 0.01);
+    REQUIRE(actDiminuto->isChecked());
+    REQUIRE(!actMedio->isChecked());
+
+    // Add a formula item without saving manually -> title initially shows dirty '*' then clears via autosave.
+    canvas->insertMathLatex(QStringLiteral("\\frac{x}{2}"), 15.0);
+    QApplication::processEvents();
+    REQUIRE(win.windowTitle().contains(QStringLiteral("*")));
+
+    QElapsedTimer waitTimer;
+    waitTimer.start();
+    while (win.windowTitle().contains(QStringLiteral("*")) && waitTimer.elapsed() < 3500) {
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+    }
+    REQUIRE(!win.windowTitle().contains(QStringLiteral("*")));
+
+    Notebook reloaded;
+    QString err;
+    REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded, &err));
+    REQUIRE(reloaded.pages.size() == 1);
+    REQUIRE(reloaded.pages[0].maths.size() == 1);
+    REQUIRE(reloaded.pages[0].maths[0].latex == QStringLiteral("\\frac{x}{2}"));
+
+    // 3) Adding a page via UI also triggers autosave without losing changes.
+    auto* actAddPg = win.findChild<QAction*>();
+    Q_UNUSED(actAddPg);
+    const auto toolBtns = win.findChildren<QToolButton*>();
+    QAction* addPageAction = nullptr;
+    for (QAction* act : win.findChildren<QAction*>()) {
+        if (act->text() == QStringLiteral("+ Hoja")) {
+            addPageAction = act;
+            break;
+        }
+    }
+    REQUIRE(addPageAction != nullptr);
+    addPageAction->trigger();
+    QApplication::processEvents();
+    REQUIRE(win.windowTitle().contains(QStringLiteral("*")));
+
+    waitTimer.restart();
+    while (win.windowTitle().contains(QStringLiteral("*")) && waitTimer.elapsed() < 3500) {
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+    }
+    REQUIRE(!win.windowTitle().contains(QStringLiteral("*")));
+
+    Notebook reloaded2;
+    REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded2, &err));
+    REQUIRE(reloaded2.pages.size() == 2);
+
+    std::cout << "[PASS] testDefaultDiminutoEraserAndAutosave\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4361,6 +4440,7 @@ int main(int argc, char* argv[]) {
     testStylusSafeFormulaAndSymbolPickers();
     testCustomEditablePlanesScaleAndPoints();
     testFreeformFormulaBuilderColorsAndMultiWrap();
+    testDefaultDiminutoEraserAndAutosave();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

@@ -118,15 +118,25 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindo
         }
     });
 
-    m_autosaveTimer.setInterval(30000);
+    m_autosaveDebounceTimer.setSingleShot(true);
+    m_autosaveDebounceTimer.setInterval(1800);
+    connect(&m_autosaveDebounceTimer, &QTimer::timeout, this, [this]() {
+        autosaveDirtyTabs(false);
+    });
+
+    m_autosaveTimer.setInterval(15000);
     connect(&m_autosaveTimer, &QTimer::timeout, this, [this]() {
-        for (int i = 0; i < m_tabs.size(); ++i) {
-            if (m_tabs[i].dirty && !m_tabs[i].filePath.isEmpty()) {
-                saveTab(i, false);
-            }
-        }
+        autosaveDirtyTabs(false);
     });
     m_autosaveTimer.start();
+
+    if (qApp) {
+        connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationInactive) {
+                autosaveDirtyTabs(false);
+            }
+        });
+    }
 
     m_thumbRefreshTimer.setSingleShot(true);
     m_thumbRefreshTimer.setInterval(450);
@@ -188,16 +198,7 @@ void MainWindow::setupUi() {
     connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
 
-    connect(m_canvas, &CanvasWidget::documentModified, this, [this]() {
-        if (auto* tab = activeTab()) {
-            tab->dirty = true;
-            tab->thumbsValid = false;
-            updateTabPresentation(m_activeTab);
-        } else {
-            updateWindowTitle();
-        }
-        m_thumbRefreshTimer.start();
-    });
+    connect(m_canvas, &CanvasWidget::documentModified, this, &MainWindow::markActiveTabModified);
     connect(m_canvas, &CanvasWidget::currentPageChanged, this, [this](int) { syncPageInspector(); });
     connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
         if (auto* tab = activeTab()) {
@@ -654,7 +655,7 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addWidget(btnFileMenu);
 
     auto* actQuickSave = tbMain->addAction(QStringLiteral("Guardar"), this, &MainWindow::onSaveNotebook);
-    actQuickSave->setToolTip(QStringLiteral("Guardar cuaderno (.jdnote) (Ctrl+S)"));
+    actQuickSave->setToolTip(QStringLiteral("Guardar cuaderno (.jdnote) (Ctrl+S). El autoguardado guarda tus cambios automáticamente."));
 
     tbMain->addSeparator();
     auto* actQuickImg = tbMain->addAction(QStringLiteral("+ Imagen"), this, &MainWindow::onInsertImageFromFile);
@@ -910,8 +911,9 @@ void MainWindow::setupMenuAndToolbars() {
     for (int idx = 0; idx < eraserSizes.size(); ++idx) {
         const auto& es = eraserSizes[idx];
         auto* aSize = mEraserMenu->addAction(es.first);
+        aSize->setObjectName(QStringLiteral("actEraserSize_%1").arg(idx));
         aSize->setCheckable(true);
-        if (idx == 2) {
+        if (idx == 0) {
             aSize->setChecked(true);
         }
         eraserSizeGroup->addAction(aSize);
@@ -1960,6 +1962,9 @@ void MainWindow::switchToTab(int index) {
     if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_activeTab != index && !m_tabs[m_activeTab].isLauncher) {
         m_canvas->flushPendingEdits();
         captureActiveTabViewState();
+        if (m_tabs[m_activeTab].dirty && !m_tabs[m_activeTab].filePath.isEmpty()) {
+            saveTab(m_activeTab, false, false);
+        }
     }
 
     m_activeTab = index;
@@ -1999,11 +2004,42 @@ void MainWindow::switchToTab(int index) {
     m_switchingTabs = false;
 }
 
-bool MainWindow::saveTab(int index, bool showFeedback) {
+void MainWindow::markActiveTabModified() {
+    if (auto* tab = activeTab()) {
+        tab->dirty = true;
+        tab->thumbsValid = false;
+        updateTabPresentation(m_activeTab);
+    } else {
+        updateWindowTitle();
+    }
+    m_thumbRefreshTimer.start();
+    m_autosaveDebounceTimer.start();
+}
+
+void MainWindow::autosaveDirtyTabs(bool flushActive) {
+    int savedCount = 0;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (!m_tabs[i].dirty || m_tabs[i].isLauncher || m_tabs[i].filePath.isEmpty()) {
+            continue;
+        }
+        if (i == m_activeTab && !flushActive && m_canvas && m_canvas->hasActiveInputInProgress()) {
+            m_autosaveDebounceTimer.start();
+            continue;
+        }
+        if (saveTab(i, false, flushActive)) {
+            ++savedCount;
+        }
+    }
+    if (savedCount > 0) {
+        showFooterMessage(QStringLiteral("✓ Guardado automático"), 1800);
+    }
+}
+
+bool MainWindow::saveTab(int index, bool showFeedback, bool flushActive) {
     if (index < 0 || index >= m_tabs.size()) {
         return false;
     }
-    if (index == m_activeTab && m_canvas) {
+    if (flushActive && index == m_activeTab && m_canvas) {
         m_canvas->flushPendingEdits();
     }
     OpenNotebookTab& tab = m_tabs[index];
@@ -2039,7 +2075,7 @@ bool MainWindow::closeTab(int index) {
         return false;
     }
     if (m_tabs[index].dirty) {
-        if (!saveTab(index, false)) {
+        if (!saveTab(index, false, true)) {
             return false;
         }
     }
@@ -2341,13 +2377,9 @@ void MainWindow::onInsertPdfPages() {
     for (int i = 0; i < imported.size(); ++i) {
         nb->pages.insert(insertPos + i, std::move(imported[i]));
     }
-    if (auto* tab = activeTab()) {
-        tab->dirty = true;
-        tab->thumbsValid = false;
-    }
+    markActiveTabModified();
     m_canvas->refreshAllPages();
     m_canvas->jumpToPage(insertPos);
-    updateTabPresentation(m_activeTab);
     showFooterMessage(QStringLiteral("Insertadas %1 página(s) del PDF después de la hoja actual.").arg(imported.size()), 4500);
 }
 
@@ -2386,13 +2418,9 @@ void MainWindow::onAddPage() {
         pg.background = nb->pages[cur].background;
     }
     nb->pages.push_back(std::move(pg));
-    if (auto* tab = activeTab()) {
-        tab->dirty = true;
-        tab->thumbsValid = false;
-    }
+    markActiveTabModified();
     m_canvas->refreshAllPages();
     m_canvas->jumpToPage(nb->pages.size() - 1);
-    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onDeletePage() {
@@ -2410,13 +2438,9 @@ void MainWindow::onDeletePage() {
         return;
     }
     nb->pages.removeAt(idx);
-    if (auto* tab = activeTab()) {
-        tab->dirty = true;
-        tab->thumbsValid = false;
-    }
+    markActiveTabModified();
     m_canvas->refreshAllPages();
     m_canvas->jumpToPage(std::min(idx, static_cast<int>(nb->pages.size()) - 1));
-    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onChangePageBackground(int idx) {
@@ -2432,14 +2456,10 @@ void MainWindow::onChangePageBackground(int idx) {
         return;
     }
     nb->pages[pgIdx].background = static_cast<BackgroundKind>(m_cmbBg->itemData(idx).toInt());
-    if (auto* tab = activeTab()) {
-        tab->dirty = true;
-        tab->thumbsValid = false;
-    }
+    markActiveTabModified();
     m_canvas->invalidatePageCache(pgIdx);
     m_canvas->update();
     refreshThumbnails();
-    updateTabPresentation(m_activeTab);
 }
 
 void MainWindow::onConvertTextClicked() {

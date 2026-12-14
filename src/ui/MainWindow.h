@@ -96,7 +96,9 @@ private:
     void loadOrCreateInitialNotebook(const QString& initialFile);
     int addOrFocusTab(const QString& path, std::shared_ptr<Notebook> notebook, bool activate = true);
     void closeOtherTabs(int keepIndex);
-    bool saveTab(int index, bool showFeedback = true);
+    bool saveTab(int index, bool showFeedback = true, bool flushActive = true);
+    void markActiveTabModified();
+    void autosaveDirtyTabs(bool flushActive = false);
     bool maybeSaveCurrent();
     void saveSessionTabs();
     void captureActiveTabViewState();
@@ -183,6 +185,7 @@ private:
     QPointer<QDialog> m_activeColorDlg;
 
     QTimer m_autosaveTimer;
+    QTimer m_autosaveDebounceTimer;
     QTimer m_thumbRefreshTimer;
 };
 

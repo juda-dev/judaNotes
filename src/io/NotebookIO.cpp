@@ -160,10 +160,12 @@ void drawStrokeForPdf(QPainter& p, const Stroke& s) {
     p.setPen(pen);
 
     if (s.points.size() == 1) {
+        p.save();
         p.setBrush(c);
         p.setPen(Qt::NoPen);
         const double r = std::max(0.6, s.baseWidth * 0.55);
         p.drawEllipse(QPointF(s.points[0].x, s.points[0].y), r, r);
+        p.restore();
         return;
     }
 

@@ -4404,6 +4404,97 @@ static void testDefaultDiminutoEraserAndAutosave() {
     std::cout << "[PASS] testDefaultDiminutoEraserAndAutosave\n";
 }
 
+static void testSqrtAndMathNoBrushLeakAfterSinglePointStroke() {
+    auto countReddishPixels = [](const QImage& img, const QRect& box) -> int {
+        const QRect clipped = box.intersected(img.rect());
+        int hits = 0;
+        for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
+            for (int x = clipped.left(); x <= clipped.right(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                // Detect leaked red/terracotta fill (R >> B and R >= 140)
+                if (c.red() >= 140 && (c.red() - c.blue()) >= 45) {
+                    ++hits;
+                }
+            }
+        }
+        return hits;
+    };
+
+    // 1) Direct MathLayout::render must ignore any pre-existing non-empty QPainter brush (Sqrt & BigOp).
+    {
+        QImage img(220, 120, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(QColor(200, 90, 72));
+
+        MathItem rad;
+        rad.id = 1;
+        rad.pos = QPointF(20.0, 20.0);
+        rad.latex = QStringLiteral("\\sqrt{10}");
+        rad.color = QColor(18, 22, 32);
+        rad.fontSize = 15.0;
+        rad.fontFamily = QStringLiteral("Coming Soon");
+        MathLayout::render(p, rad, false);
+
+        MathItem sumItem;
+        sumItem.id = 2;
+        sumItem.pos = QPointF(110.0, 20.0);
+        sumItem.latex = QStringLiteral("\\sum_{i=1}^{n} x_i");
+        sumItem.color = QColor(18, 22, 32);
+        sumItem.fontSize = 15.0;
+        sumItem.fontFamily = QStringLiteral("Coming Soon");
+        MathLayout::render(p, sumItem, false);
+        p.end();
+
+        REQUIRE(countReddishPixels(img, MathLayout::bounds(rad).toAlignedRect().adjusted(-4, -4, 4, 4)) == 0);
+        REQUIRE(countReddishPixels(img, MathLayout::bounds(sumItem).toAlignedRect().adjusted(-4, -4, 4, 4)) == 0);
+    }
+
+    // 2) CanvasWidget full page render with a 1-point red stroke BEFORE black \sqrt{10} must NOT tint the radical.
+    {
+        Notebook nb;
+        nb.title = QStringLiteral("BrushLeakRepro");
+        Page pg;
+        pg.background = BackgroundKind::Blank;
+
+        Stroke dot;
+        dot.id = 10;
+        dot.layer = 1;
+        dot.color = QColor(200, 90, 72);
+        dot.baseWidth = 1.5;
+        dot.points = {{40.0, 40.0, 0.5f}};
+        pg.strokes.push_back(dot);
+
+        MathItem rad;
+        rad.id = 11;
+        rad.pos = QPointF(140.0, 120.0);
+        rad.latex = QStringLiteral("\\sqrt{10}");
+        rad.color = QColor(18, 22, 32);
+        rad.fontSize = 16.0;
+        rad.fontFamily = QStringLiteral("Coming Soon");
+        pg.maths.push_back(rad);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.resize(800, 900);
+        canvas.repaint();
+        QApplication::processEvents();
+
+        const QImage fullWidgetImg = canvas.grab().toImage();
+        const QRectF dotW = canvas.pageRectToWidgetRect(0, QRectF(36.0, 36.0, 8.0, 8.0));
+        const QRectF radW = canvas.pageRectToWidgetRect(0, MathLayout::bounds(rad));
+        REQUIRE(!radW.isEmpty());
+        // Confirm the 1-point red stroke actually rendered, while MathItem's square-root area stays clean.
+        REQUIRE(countReddishPixels(fullWidgetImg, dotW.toAlignedRect()) >= 1);
+        REQUIRE(countReddishPixels(fullWidgetImg, radW.toAlignedRect().adjusted(-3, -3, 3, 3)) == 0);
+    }
+
+    std::cout << "[PASS] testSqrtAndMathNoBrushLeakAfterSinglePointStroke\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4441,6 +4532,7 @@ int main(int argc, char* argv[]) {
     testCustomEditablePlanesScaleAndPoints();
     testFreeformFormulaBuilderColorsAndMultiWrap();
     testDefaultDiminutoEraserAndAutosave();
+    testSqrtAndMathNoBrushLeakAfterSinglePointStroke();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

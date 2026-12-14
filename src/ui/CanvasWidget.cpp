@@ -1357,6 +1357,11 @@ void CanvasWidget::renderStroke(QPainter& p, const Stroke& s) const {
     if (s.points.isEmpty()) {
         return;
     }
+    struct PainterGuard {
+        QPainter& p;
+        explicit PainterGuard(QPainter& p) : p(p) { p.save(); }
+        ~PainterGuard() { p.restore(); }
+    } painterGuard(p);
 
     if (s.isHighlightRect && s.points.size() >= 4) {
         QColor hc = s.color;

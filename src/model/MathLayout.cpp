@@ -1183,6 +1183,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             pen.setCapStyle(Qt::RoundCap);
             pen.setJoinStyle(Qt::RoundJoin);
             p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
             QPainterPath path;
             path.moveTo(leftX + hookW * 0.15, baselineY - node->mathAxis * 0.5);
             path.lineTo(leftX + hookW * 0.42, botY - 1.5);
@@ -1251,6 +1252,7 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
                 pen.setCapStyle(Qt::RoundCap);
                 pen.setJoinStyle(Qt::RoundJoin);
                 p.setPen(pen);
+                p.setBrush(Qt::NoBrush);
                 if (node->op == QStringLiteral("prod") || node->op == QStringLiteral("coprod")) {
                     const double barY = (node->op == QStringLiteral("prod")) ? topY : botY;
                     p.drawLine(QPointF(cx - halfW, barY), QPointF(cx + halfW, barY));
@@ -1902,6 +1904,7 @@ void MathLayout::render(QPainter& p, const MathItem& item, bool showSlots) {
 
     p.save();
     p.setPen(item.color);
+    p.setBrush(Qt::NoBrush);
     drawNode(p, cached.root, item.fontFamily, item.fontSize, item.pos.x(), item.pos.y() + cached.ascent, showSlots);
     p.restore();
 }

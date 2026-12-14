@@ -3872,6 +3872,36 @@ static void testCustomEditablePlanesScaleAndPoints() {
         REQUIRE(hugeCustomBounds.width() >= 210.0);
         REQUIRE(hugeCustomBounds.width() <= 295.0);
         REQUIRE(hugeCustom.pixelsPerUnit < 0.1);
+
+        // Verify sheet reference fragment panel in PlaneEditorDialog renders comfortably without cramping preview/controls
+        QPixmap fakeSheet(500, 260);
+        fakeSheet.fill(Qt::white);
+        {
+            QPainter sp(&fakeSheet);
+            sp.setPen(QPen(QColor(24, 30, 44), 3.0));
+            sp.drawLine(90, 80, 260, 80);
+            sp.drawText(QPoint(95, 115), QStringLiteral("v1 = (-1, 1), v2 = (2, 5)"));
+        }
+        PlaneEditorDialog refDlg(hugeDefault, false);
+        refDlg.setSheetSnapshot(fakeSheet);
+        refDlg.resize(980, 680);
+        refDlg.show();
+        QApplication::processEvents();
+        auto* sheetCard = refDlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* previewCanvas = refDlg.findChild<QWidget*>(QStringLiteral("planePreviewCanvas"));
+        auto* btnToggleSheet = refDlg.findChild<QToolButton*>(QStringLiteral("btnPlaneToggleSheet"));
+        REQUIRE(refDlg.hasSheetSnapshot());
+        REQUIRE(sheetCard && previewCanvas && btnToggleSheet);
+        REQUIRE(sheetCard->isVisible() && sheetCard->height() >= 110);
+        REQUIRE(previewCanvas->width() >= 260 && previewCanvas->height() >= 220);
+        const QRect crop = refDlg.sheetInkCropRect();
+        REQUIRE(crop.isValid() && crop.width() < fakeSheet.width());
+        btnToggleSheet->click();
+        QApplication::processEvents();
+        REQUIRE(!sheetCard->isVisible());
+        btnToggleSheet->click();
+        QApplication::processEvents();
+        REQUIRE(sheetCard->isVisible());
     }
 
     // 3) Single cohesive object on Canvas + center click-selection + 4-corner 1:1 scaling + accurate box alignment + save/load/PDF
@@ -3960,6 +3990,7 @@ static void testCustomEditablePlanesScaleAndPoints() {
                 return;
             }
             sawEditDlg = true;
+            REQUIRE(dlg->hasSheetSnapshot());
             dlg->addCoordinatePointsFromText(QStringLiteral("(-1, 1), (2, 5)"), true);
             dlg->findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
         });

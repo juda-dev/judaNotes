@@ -2756,6 +2756,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     return QMainWindow::eventFilter(watched, event);
 }
 
+void MainWindow::presentSheetAnchoredDialog(QDialog& dlg,
+                                              const QPixmap& sheetSnapshot,
+                                              int minW,
+                                              int maxW,
+                                              int maxHWithSnap,
+                                              int maxHNoSnap) {
+    const QRect winGeo = geometry();
+    const int targetW = std::clamp(winGeo.width() - 36, minW, maxW);
+    const int targetH = std::clamp(winGeo.height() - 60, 520, sheetSnapshot.isNull() ? maxHNoSnap : maxHWithSnap);
+    dlg.resize(targetW, targetH);
+    dlg.move(winGeo.center().x() - targetW / 2,
+             std::max(winGeo.top() + 34, winGeo.bottom() - targetH - 18));
+}
+
 void MainWindow::openMathTemplateDialog(const QString& templateId) {
     if (!m_canvas) {
         return;
@@ -2776,13 +2790,7 @@ void MainWindow::openMathTemplateDialog(const QString& templateId) {
                            &m_recognizer,
                            this);
     dlg.setSheetSnapshot(sheetSnapshot);
-
-    const QRect winGeo = geometry();
-    const int targetW = std::clamp(winGeo.width() - 40, 740, 1020);
-    const int targetH = std::clamp(winGeo.height() - 70, 500, sheetSnapshot.isNull() ? 520 : 660);
-    dlg.resize(targetW, targetH);
-    dlg.move(winGeo.center().x() - targetW / 2,
-             std::max(winGeo.top() + 36, winGeo.bottom() - targetH - 18));
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 740, 1020, 660, 520);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2812,12 +2820,17 @@ void MainWindow::openCreatePlaneDialog(bool is3D) {
     if (!m_canvas || !currentNotebookPtr()) {
         return;
     }
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
     int pgIdx = 0;
     const QPointF origin = m_canvas->suggestedNewPlaneOrigin(pgIdx);
     const PlaneItem initial = PlaneRenderer::makeDefaultPlane(
         is3D, origin, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
 
     PlaneEditorDialog dlg(initial, false, this);
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 780, 1060, 700, 560);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->insertPlane(dlg.resultPlane());
     }
@@ -2861,7 +2874,12 @@ void MainWindow::openEditPlaneDialog(int pageIdx, uint64_t planeId) {
     if (!found) {
         return;
     }
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
     PlaneEditorDialog dlg(existing, true, this);
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 780, 1060, 700, 560);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updatePlane(pageIdx, planeId, dlg.resultPlane());
     }

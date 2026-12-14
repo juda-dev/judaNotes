@@ -10,7 +10,9 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QPixmap;
 class QPushButton;
+class QSplitter;
 class QTabWidget;
 class QTableWidget;
 class QToolButton;
@@ -18,6 +20,7 @@ class QToolButton;
 namespace judanotes {
 
 class PlanePreviewWidget;
+class SheetReferencePanel;
 
 /// Interactive dialog to create or edit a parametric 2D/3D `PlaneItem`
 /// with customizable axes (+X/-X/+Y/-Y/+Z/-Z), irregular or uniform ticks,
@@ -30,6 +33,11 @@ public:
                                QWidget* parent = nullptr);
 
     PlaneItem resultPlane() const { return m_plane; }
+
+    /// Supplies a snapshot of the visible notebook sheet so the user can inspect data while configuring planes.
+    void setSheetSnapshot(const QPixmap& snapshot);
+    bool hasSheetSnapshot() const;
+    QRect sheetInkCropRect() const;
 
     // Helpers exposed cleanly for interactive usage & automated testing
     void applyQuickTickList(int axisIdx, const QString& csvValues);
@@ -93,6 +101,10 @@ private:
     QColor m_activePointColor = QColor(200, 90, 72);
     QLineEdit* m_editBatchPoints = nullptr;
     QTableWidget* m_tblPoints = nullptr;
+
+    SheetReferencePanel* m_sheetPanel = nullptr;
+    QToolButton* m_btnToggleSheet = nullptr;
+    QSplitter* m_vSplitter = nullptr;
 
     PlanePreviewWidget* m_preview = nullptr;
     QLabel* m_lblPreviewInfo = nullptr;

@@ -1,6 +1,7 @@
 #include "ui/PlaneEditorDialog.h"
 
 #include "model/PlaneRenderer.h"
+#include "ui/SheetReferenceWidget.h"
 #include "ui/StylusPopupHelper.h"
 
 #include <QCheckBox>
@@ -17,6 +18,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QToolButton>
@@ -30,7 +32,7 @@ class PlanePreviewWidget final : public QWidget {
 public:
     explicit PlanePreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("planePreviewCanvas"));
-        setMinimumSize(320, 320);
+        setMinimumSize(270, 235);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -110,7 +112,8 @@ PlaneEditorDialog::PlaneEditorDialog(const PlaneItem& initialPlane,
         "QTabWidget::pane { border: 1px solid #2e3748; border-radius: 6px; background: #1a202b; }"
         "QTabBar::tab { background: #141922; color: #94a3b8; padding: 5px 11px; border-radius: 4px; margin-right: 2px; }"
         "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }"));
-    resize(950, 610);
+    setMinimumSize(780, 520);
+    resize(980, 620);
     setupUi(editingExisting);
     loadPlaneIntoUi();
     updateLivePreview();
@@ -118,21 +121,31 @@ PlaneEditorDialog::PlaneEditorDialog(const PlaneItem& initialPlane,
 
 void PlaneEditorDialog::setupUi(bool editingExisting) {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 12, 14, 12);
-    root->setSpacing(10);
+    root->setContentsMargins(12, 10, 12, 10);
+    root->setSpacing(8);
 
-    auto* body = new QHBoxLayout();
+    // ── Vertical Splitter: Top (Visible Sheet Reference) | Bottom (Config + Live 1:1 Preview) ──
+    m_vSplitter = new QSplitter(Qt::Vertical, this);
+    m_vSplitter->setChildrenCollapsible(false);
+
+    m_sheetPanel = new SheetReferencePanel(m_vSplitter);
+    m_sheetPanel->setVisible(false);
+    m_vSplitter->addWidget(m_sheetPanel);
+
+    auto* editorPane = new QWidget(m_vSplitter);
+    auto* body = new QHBoxLayout(editorPane);
+    body->setContentsMargins(0, 4, 0, 0);
     body->setSpacing(12);
 
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(8);
+    leftCol->setSpacing(7);
 
-    // ── Card 1: Dimension, Uniform Scale, and Enabled Axes ──
-    auto* grpTop = new QFrame(this);
+    // ── Card 1: Dimension, Physical Footprint, and Enabled Axes ──
+    auto* grpTop = new QFrame(editorPane);
     grpTop->setStyleSheet(QStringLiteral("QFrame { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* topLay = new QVBoxLayout(grpTop);
-    topLay->setContentsMargins(10, 8, 10, 8);
-    topLay->setSpacing(7);
+    topLay->setContentsMargins(9, 7, 9, 7);
+    topLay->setSpacing(6);
 
     auto* r1 = new QHBoxLayout();
     r1->setSpacing(6);
@@ -174,6 +187,16 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     r1->addWidget(m_chkGrid);
     r1->addWidget(m_chkZero);
     r1->addStretch(1);
+
+    m_btnToggleSheet = new QToolButton(grpTop);
+    m_btnToggleSheet->setObjectName(QStringLiteral("btnPlaneToggleSheet"));
+    m_btnToggleSheet->setText(QStringLiteral("👁 Hoja"));
+    m_btnToggleSheet->setCheckable(true);
+    m_btnToggleSheet->setChecked(false);
+    m_btnToggleSheet->setVisible(false);
+    m_btnToggleSheet->setStyleSheet(modeBtnCss);
+    m_btnToggleSheet->setToolTip(QStringLiteral("Mostrar u ocultar el fragmento visible de tu hoja para consultar valores"));
+    r1->addWidget(m_btnToggleSheet);
     topLay->addLayout(r1);
 
     auto* r2 = new QHBoxLayout();
@@ -209,7 +232,7 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     leftCol->addWidget(grpTop);
 
     // ── Card 2: Main Tabs (Axes/Lines/Units | Plotted Points & Vectors) ──
-    m_mainTabs = new QTabWidget(this);
+    m_mainTabs = new QTabWidget(editorPane);
     m_mainTabs->setObjectName(QStringLiteral("planeEditorMainTabs"));
 
     auto* tabAxes = new QWidget(m_mainTabs);
@@ -310,6 +333,8 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     m_tblPoints->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_tblPoints->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_tblPoints->verticalHeader()->setVisible(false);
+    m_tblPoints->verticalHeader()->setDefaultSectionSize(23);
+    m_tblPoints->setMinimumHeight(105);
     m_tblPoints->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tblPoints->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ptsLay->addWidget(m_tblPoints, 1);
@@ -321,17 +346,20 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
 
     // ── Right Column: Live Proportional 1:1 Preview ──
     auto* rightCol = new QVBoxLayout();
-    rightCol->setSpacing(6);
-    auto* lblPrev = new QLabel(QStringLiteral("Vista previa (mantiene escala 1:1 sin deformarse)"), this);
+    rightCol->setSpacing(5);
+    auto* lblPrev = new QLabel(QStringLiteral("Vista previa (mantiene escala 1:1 sin deformarse)"), editorPane);
     lblPrev->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 12px; color: #dbe4f3;"));
-    m_preview = new PlanePreviewWidget(this);
-    m_lblPreviewInfo = new QLabel(this);
+    m_preview = new PlanePreviewWidget(editorPane);
+    m_lblPreviewInfo = new QLabel(editorPane);
     m_lblPreviewInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 11px;"));
     rightCol->addWidget(lblPrev);
     rightCol->addWidget(m_preview, 1);
     rightCol->addWidget(m_lblPreviewInfo);
     body->addLayout(rightCol, 5);
-    root->addLayout(body, 1);
+
+    m_vSplitter->addWidget(editorPane);
+    m_vSplitter->setSizes({150, 440});
+    root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
     auto* footer = new QHBoxLayout();
@@ -411,6 +439,11 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
         updateLivePreview();
     });
 
+    connect(m_btnToggleSheet, &QToolButton::toggled, this, [this](bool visible) {
+        if (m_sheetPanel) {
+            m_sheetPanel->setVisible(visible);
+        }
+    });
     connect(btnCancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(m_btnAccept, &QPushButton::clicked, this, [this]() {
         syncUiToPlane();
@@ -504,6 +537,8 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
     ed.tblTicks->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     ed.tblTicks->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     ed.tblTicks->verticalHeader()->setVisible(false);
+    ed.tblTicks->verticalHeader()->setDefaultSectionSize(23);
+    ed.tblTicks->setMinimumHeight(105);
     ed.tblTicks->setSelectionBehavior(QAbstractItemView::SelectRows);
     lay->addWidget(ed.tblTicks, 1);
 
@@ -797,6 +832,31 @@ void PlaneEditorDialog::rebuildPointsTable() {
         cItem->setForeground(pt.color);
         m_tblPoints->setItem(i, 3, cItem);
     }
+}
+
+void PlaneEditorDialog::setSheetSnapshot(const QPixmap& snapshot) {
+    if (!m_sheetPanel || !m_btnToggleSheet) {
+        return;
+    }
+    m_sheetPanel->setSnapshot(snapshot);
+    const bool hasSnap = m_sheetPanel->hasSnapshot();
+    m_btnToggleSheet->setVisible(hasSnap);
+    m_btnToggleSheet->setChecked(hasSnap);
+    m_sheetPanel->setVisible(hasSnap);
+    if (hasSnap) {
+        resize(std::max(width(), 980), std::max(height(), 680));
+        if (m_vSplitter) {
+            m_vSplitter->setSizes({155, std::max(430, height() - 210)});
+        }
+    }
+}
+
+bool PlaneEditorDialog::hasSheetSnapshot() const {
+    return m_sheetPanel && m_sheetPanel->hasSnapshot();
+}
+
+QRect PlaneEditorDialog::sheetInkCropRect() const {
+    return m_sheetPanel ? m_sheetPanel->inkCropRect() : QRect();
 }
 
 void PlaneEditorDialog::updateLivePreview() {

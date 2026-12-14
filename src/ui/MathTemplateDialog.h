@@ -68,7 +68,7 @@ public:
 
 class MiniInkPadWidget;
 class MathPreviewWidget;
-class SheetReferenceWidget;
+class SheetReferencePanel;
 
 /// Interactive dialog to fill math template fields (by keyboard, symbol palette, or stylus mini-pad)
 /// with live 2D sheet preview at the selected font family, color, and font size.
@@ -146,9 +146,8 @@ private:
     QToolButton* m_btnToggleInk = nullptr;
     QToolButton* m_btnWrapParens = nullptr;
 
-    QFrame* m_grpSheet = nullptr;
+    SheetReferencePanel* m_sheetPanel = nullptr;
     QToolButton* m_btnToggleSheet = nullptr;
-    SheetReferenceWidget* m_sheetRefWidget = nullptr;
 
     MathPreviewWidget* m_previewWidget = nullptr;
     QLabel* m_lblScaleInfo = nullptr;

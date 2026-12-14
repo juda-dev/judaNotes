@@ -124,6 +124,7 @@ private:
     void onPasteAction();
     void insertMathSymbol(const QString& unicodeGlyph, const QString& latexToken, const QString& displayName);
     void syncToolButton(ToolKind kind);
+    void presentSheetAnchoredDialog(QDialog& dlg, const QPixmap& sheetSnapshot, int minW, int maxW, int maxHWithSnap, int maxHNoSnap);
     void openMathTemplateDialog(const QString& templateId);
     void openCreatePlaneDialog(bool is3D);
     void openEditSelectedPlaneDialog();

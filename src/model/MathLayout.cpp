@@ -901,11 +901,12 @@ void measureNode(const NodePtr& node, const QString& family, double ptSize) {
 
         case Node::Kind::Delimited: {
             measureNode(node->a, family, ptSize);
-            const double delimW = std::max(4.5, ptSize * 0.32);
-            double w = node->a->width;
-            if (node->leftDelim != QStringLiteral(".")) w += delimW;
-            if (node->rightDelim != QStringLiteral(".")) w += delimW;
-            node->width = w;
+            auto delimW = [&](const QString& d) {
+                if (d.isEmpty() || d == QStringLiteral(".")) return 0.0;
+                if (d == QStringLiteral("⟨") || d == QStringLiteral("⟩")) return std::max(5.5, ptSize * 0.42);
+                return std::max(4.5, ptSize * 0.32);
+            };
+            node->width = node->a->width + delimW(node->leftDelim) + delimW(node->rightDelim);
             node->ascent = node->a->ascent + 1.5;
             node->descent = node->a->descent + 1.5;
             return;
@@ -1020,12 +1021,19 @@ void drawDelimiter(QPainter& p, const QString& d, double x, double topY, double 
     } else if (d == QStringLiteral("‖")) {
         p.drawLine(QPointF(x + w * 0.3, topY), QPointF(x + w * 0.3, botY));
         p.drawLine(QPointF(x + w * 0.7, topY), QPointF(x + w * 0.7, botY));
-    } else if (d == QStringLiteral("⟨")) {
-        p.drawLine(QPointF(x + w * 0.85, topY), QPointF(x + w * 0.15, midY));
-        p.drawLine(QPointF(x + w * 0.15, midY), QPointF(x + w * 0.85, botY));
-    } else if (d == QStringLiteral("⟩")) {
-        p.drawLine(QPointF(x + w * 0.15, topY), QPointF(x + w * 0.85, midY));
-        p.drawLine(QPointF(x + w * 0.85, midY), QPointF(x + w * 0.15, botY));
+    } else if (d == QStringLiteral("⟨") || d == QStringLiteral("⟩")) {
+        const double angW = std::max(5.5, ptSize * 0.42);
+        QPainterPath path;
+        if (d == QStringLiteral("⟨")) {
+            path.moveTo(x + angW * 0.88, topY);
+            path.lineTo(x + angW * 0.12, midY);
+            path.lineTo(x + angW * 0.88, botY);
+        } else {
+            path.moveTo(x + angW * 0.12, topY);
+            path.lineTo(x + angW * 0.88, midY);
+            path.lineTo(x + angW * 0.12, botY);
+        }
+        p.drawPath(path);
     }
     p.restore();
 }
@@ -1328,17 +1336,22 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
         }
 
         case Node::Kind::Delimited: {
-            const double delimW = std::max(4.5, ptSize * 0.32);
+            auto delimW = [&](const QString& d) {
+                if (d.isEmpty() || d == QStringLiteral(".")) return 0.0;
+                if (d == QStringLiteral("⟨") || d == QStringLiteral("⟩")) return std::max(5.5, ptSize * 0.42);
+                return std::max(4.5, ptSize * 0.32);
+            };
+            const double leftW = delimW(node->leftDelim);
             const double topY = baselineY - node->ascent + 1.0;
             const double botY = baselineY + node->descent - 1.0;
             double curX = leftX;
-            if (node->leftDelim != QStringLiteral(".")) {
+            if (leftW > 0.0) {
                 drawDelimiter(p, node->leftDelim, curX, topY, botY, ptSize);
-                curX += delimW;
+                curX += leftW;
             }
             drawNode(p, node->a, family, ptSize, curX, baselineY, showSlots);
             curX += node->a->width;
-            if (node->rightDelim != QStringLiteral(".")) {
+            if (delimW(node->rightDelim) > 0.0) {
                 drawDelimiter(p, node->rightDelim, curX, topY, botY, ptSize);
             }
             return;
@@ -1587,12 +1600,12 @@ void collectTargets(const NodePtr& node,
         }
 
         case Node::Kind::Delimited: {
-            const double delimW = std::max(4.5, ptSize * 0.32);
-            double curX = leftX;
-            if (node->leftDelim != QStringLiteral(".")) {
-                curX += delimW;
-            }
-            collectTargets(node->a, curX, baselineY, ptSize, out);
+            const double leftW = (node->leftDelim == QStringLiteral("⟨") || node->leftDelim == QStringLiteral("⟩"))
+                                     ? std::max(5.5, ptSize * 0.42)
+                                     : ((node->leftDelim.isEmpty() || node->leftDelim == QStringLiteral("."))
+                                            ? 0.0
+                                            : std::max(4.5, ptSize * 0.32));
+            collectTargets(node->a, leftX + leftW, baselineY, ptSize, out);
             return;
         }
 
@@ -1841,8 +1854,12 @@ QString MathLayout::normalizeLatex(const QString& rawLatex) {
     s.replace(QStringLiteral("\\right ]"), QStringLiteral("\\right]"));
     s.replace(QStringLiteral("\\left |"), QStringLiteral("\\left|"));
     s.replace(QStringLiteral("\\right |"), QStringLiteral("\\right|"));
-    static const QRegularExpression reOpenDelimSpace(QStringLiteral("([\\(\\[])\\s+"));
-    static const QRegularExpression reCloseDelimSpace(QStringLiteral("\\s+([\\)\\],;!?])"));
+    s.replace(QStringLiteral("\\left \\langle"), QStringLiteral("\\left\\langle"));
+    s.replace(QStringLiteral("\\right \\rangle"), QStringLiteral("\\right\\rangle"));
+    s.replace(QStringLiteral("\\left \\{"), QStringLiteral("\\left\\{"));
+    s.replace(QStringLiteral("\\right \\}"), QStringLiteral("\\right\\}"));
+    static const QRegularExpression reOpenDelimSpace(QStringLiteral("([\\(\\[⟨])\\s+"));
+    static const QRegularExpression reCloseDelimSpace(QStringLiteral("\\s+([\\)\\]⟩,;!?])"));
     static const QRegularExpression reCoeffLetter(QStringLiteral("(\\d)\\s+([a-zA-Z\\(\\[])"));
     s.replace(reOpenDelimSpace, QStringLiteral("\\1"));
     s.replace(reCloseDelimSpace, QStringLiteral("\\1"));
@@ -2524,13 +2541,26 @@ QString MathLayout::wrapInScaledDelimiters(const QString& latex,
     }
 
     // Upgrade tiny plain outer delimiters matching the requested delimiter type:
-    // e.g. "(\frac{a}{b})" -> "\left(\frac{a}{b}\right)", or incomplete "(\frac{a}{b}" -> "\left(\frac{a}{b}\right)".
-    const QString plainOpen = openDelim.endsWith(QLatin1Char('[')) ? QStringLiteral("[") : QStringLiteral("(");
-    const QString plainClose = closeDelim.endsWith(QLatin1Char(']')) ? QStringLiteral("]") : QStringLiteral(")");
-    if (openDelim == QStringLiteral("\\left") + plainOpen && closeDelim == QStringLiteral("\\right") + plainClose) {
+    // e.g. "(\frac{a}{b})" -> "\left(\frac{a}{b}\right)", or "⟨\frac{a}{b}⟩" -> "\left\langle\frac{a}{b}\right\rangle".
+    QString plainOpen;
+    QString plainClose;
+    if (openDelim == QStringLiteral("\\left(") && closeDelim == QStringLiteral("\\right)")) {
+        plainOpen = QStringLiteral("(");
+        plainClose = QStringLiteral(")");
+    } else if (openDelim == QStringLiteral("\\left[") && closeDelim == QStringLiteral("\\right]")) {
+        plainOpen = QStringLiteral("[");
+        plainClose = QStringLiteral("]");
+    } else if (openDelim == QStringLiteral("\\left\\langle") && closeDelim == QStringLiteral("\\right\\rangle")) {
+        plainOpen = QStringLiteral("⟨");
+        plainClose = QStringLiteral("⟩");
+    } else if (openDelim == QStringLiteral("\\left\\{") && closeDelim == QStringLiteral("\\right\\}")) {
+        plainOpen = QStringLiteral("\\{");
+        plainClose = QStringLiteral("\\}");
+    }
+    if (!plainOpen.isEmpty() && !plainClose.isEmpty()) {
         if (matchesFullSpan(s, plainOpen, plainClose)) {
             s = s.mid(plainOpen.size(), s.size() - plainOpen.size() - plainClose.size()).trimmed();
-        } else {
+        } else if (plainOpen.size() == 1 && plainClose.size() == 1) {
             int openCnt = 0;
             int closeCnt = 0;
             for (int i = 0; i < s.size(); ++i) {

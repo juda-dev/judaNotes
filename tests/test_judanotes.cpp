@@ -4495,6 +4495,128 @@ static void testSqrtAndMathNoBrushLeakAfterSinglePointStroke() {
     std::cout << "[PASS] testSqrtAndMathNoBrushLeakAfterSinglePointStroke\n";
 }
 
+static void testAngleBracketsInTemplatesFreeformAndCanvas() {
+    // 1) MathLayout: scalable angle brackets resize to tall fraction vectors and avoid double-wrapping
+    {
+        MathItem flatVec;
+        flatVec.latex = QStringLiteral("b = \\left\\langle 1, -1, 0 \\right\\rangle");
+        flatVec.fontSize = 15.0;
+        flatVec.fontFamily = QStringLiteral("Coming Soon");
+
+        MathItem tallVec = flatVec;
+        tallVec.latex = QStringLiteral("a = \\left\\langle \\frac{\\sqrt{3}}{3}, \\frac{\\sqrt{3}}{3}, \\frac{\\sqrt{3}}{3} \\right\\rangle");
+
+        REQUIRE(MathLayout::bounds(tallVec).height() > MathLayout::bounds(flatVec).height() + 8.0);
+        const QString wrappedOnce = MathLayout::wrapInScaledDelimiters(
+            QStringLiteral("⟨\\frac{1}{2}, 3⟩"), QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle"));
+        REQUIRE(wrappedOnce == QStringLiteral("\\left\\langle\\frac{1}{2}, 3\\right\\rangle"));
+        REQUIRE(MathLayout::wrapInScaledDelimiters(
+                    wrappedOnce, QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle")) == wrappedOnce);
+    }
+
+    // 2) MathFormulaCatalog & MathTemplateDialog expose angle-bracket templates, symbols & wrap toggle
+    {
+        const auto* tAng = MathFormulaCatalog::findById(QStringLiteral("angulares_grandes"));
+        const auto* tVec3 = MathFormulaCatalog::findById(QStringLiteral("vector_angulares"));
+        REQUIRE(tAng != nullptr && tVec3 != nullptr);
+        REQUIRE(MathFormulaCatalog::buildLatex(*tVec3, {QStringLiteral("1"), QStringLiteral("-1"), QStringLiteral("0")})
+                    .contains(QStringLiteral("\\left\\langle")));
+
+        bool sawAngleSymbol = false;
+        for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+            for (const auto& sym : cat.items) {
+                if (sym.latex == QStringLiteral("\\langle")) {
+                    sawAngleSymbol = true;
+                }
+            }
+        }
+        REQUIRE(sawAngleSymbol);
+
+        MathTemplateDialog dlg(QStringLiteral("fraccion"), QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        dlg.setFieldValues({QStringLiteral("1"), QStringLiteral("2")});
+        auto* btnWrapAngles = dlg.findChild<QToolButton*>(QStringLiteral("btnWrapAngles"));
+        REQUIRE(btnWrapAngles != nullptr);
+        btnWrapAngles->setChecked(true);
+        QApplication::processEvents();
+        REQUIRE(dlg.resultLatex() == QStringLiteral("\\left\\langle\\frac{1}{2}\\right\\rangle"));
+    }
+
+    // 3) FreeformFormulaDialog supports angle-bracket vectors, wrapping, cursor label, exit, and block-erase
+    {
+        FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
+        auto* btnVecAngles = fdlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorAngles"));
+        auto* btnVecAngleFracs = fdlg.findChild<QPushButton*>(QStringLiteral("btnInsertVectorAngleFractions"));
+        auto* btnWrapAngles = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformWrapAngles"));
+        auto* btnEraseBlock = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformEraseBlock"));
+        REQUIRE(edit && btnVecAngles && btnVecAngleFracs && btnWrapAngles && btnEraseBlock);
+
+        btnVecAngles->click();
+        QApplication::processEvents();
+        REQUIRE(edit->toPlainText().startsWith(QStringLiteral("\\left\\langle\\slot")));
+        REQUIRE(fdlg.currentCursorContextLabel().contains(QStringLiteral("hueco activo")));
+        edit->insertPlainText(QStringLiteral("1"));
+        QApplication::processEvents();
+        REQUIRE(fdlg.currentCursorContextLabel().contains(QStringLiteral("llaves puntudas")));
+        REQUIRE(fdlg.exitCurrentBlock());
+        REQUIRE(edit->textCursor().position() == edit->toPlainText().size());
+
+        // Erase the entire \left\langle...\right\rangle block in one click
+        btnEraseBlock->click();
+        QApplication::processEvents();
+        REQUIRE(edit->toPlainText().trimmed().isEmpty());
+
+        // 3-part fraction vector with angle brackets + manual expression wrap
+        btnVecAngleFracs->click();
+        QApplication::processEvents();
+        REQUIRE(edit->toPlainText().count(QStringLiteral("\\frac{\\slot}{\\slot}")) == 3);
+        REQUIRE(edit->toPlainText().endsWith(QStringLiteral("\\right\\rangle")));
+
+        fdlg.setLatexText(QStringLiteral("1, -1, 0"));
+        btnWrapAngles->click();
+        QApplication::processEvents();
+        REQUIRE(fdlg.resultLatex() == QStringLiteral("\\left\\langle1, -1, 0\\right\\rangle"));
+    }
+
+    // 4) MainWindow actWrapMathAngles wraps multi-selected sheet formulas into one ⟨ … ⟩ expression
+    {
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("angle_vec_test.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("AngleVecTest");
+        nb.pages.push_back(Page{});
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        MainWindow win(jdPath);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* actWrapAngles = win.findChild<QAction*>(QStringLiteral("actWrapMathAngles"));
+        REQUIRE(canvas && actWrapAngles);
+
+        canvas->insertMathLatex(QStringLiteral("\\frac{\\sqrt{3}}{3}"), 15.0);
+        canvas->insertMathLatex(QStringLiteral("\\frac{\\sqrt{3}}{3}"), 15.0);
+        canvas->insertMathLatex(QStringLiteral("\\frac{\\sqrt{3}}{3}"), 15.0);
+        canvas->notebook()->pages[0].maths[0].pos = QPointF(80.0, 200.0);
+        canvas->notebook()->pages[0].maths[1].pos = QPointF(140.0, 200.0);
+        canvas->notebook()->pages[0].maths[2].pos = QPointF(200.0, 200.0);
+
+        canvas->selectAllOnCurrentPage();
+        actWrapAngles->trigger();
+        QApplication::processEvents();
+
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+        const QString wrapped = canvas->notebook()->pages[0].maths[0].latex;
+        REQUIRE(wrapped.startsWith(QStringLiteral("\\left\\langle")));
+        REQUIRE(wrapped.endsWith(QStringLiteral("\\right\\rangle")));
+        REQUIRE(wrapped.count(QStringLiteral("\\frac{")) == 3);
+    }
+
+    std::cout << "[PASS] testAngleBracketsInTemplatesFreeformAndCanvas\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4533,6 +4655,7 @@ int main(int argc, char* argv[]) {
     testFreeformFormulaBuilderColorsAndMultiWrap();
     testDefaultDiminutoEraserAndAutosave();
     testSqrtAndMathNoBrushLeakAfterSinglePointStroke();
+    testAngleBracketsInTemplatesFreeformAndCanvas();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

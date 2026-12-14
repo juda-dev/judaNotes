@@ -120,14 +120,34 @@ QString describeCursorLocation(const QString& raw, int selStart, int selEnd) {
             int j = i + 1;
             while (j < raw.size() && raw.at(j).isLetter()) ++j;
             const QString cmd = raw.mid(i + 1, j - (i + 1));
-            if (cmd == QStringLiteral("left")) {
-                stack.push_back({QStringLiteral("Dentro de paréntesis / bloque ( … )")});
-                i = std::min(pos, j + 1);
-                continue;
-            }
-            if (cmd == QStringLiteral("right")) {
-                if (!stack.isEmpty()) stack.pop_back();
-                i = std::min(pos, j + 1);
+            if (cmd == QStringLiteral("left") || cmd == QStringLiteral("right")) {
+                int delEnd = j;
+                QString tok;
+                if (delEnd < raw.size() && raw.at(delEnd) == QLatin1Char('\\')) {
+                    int tokStart = delEnd + 1;
+                    int tokEnd = tokStart;
+                    if (tokEnd < raw.size() && raw.at(tokEnd).isLetter()) {
+                        while (tokEnd < raw.size() && raw.at(tokEnd).isLetter()) ++tokEnd;
+                    } else if (tokEnd < raw.size()) {
+                        ++tokEnd;
+                    }
+                    tok = raw.mid(tokStart, tokEnd - tokStart);
+                    delEnd = tokEnd;
+                } else if (delEnd < raw.size()) {
+                    tok = raw.mid(delEnd, 1);
+                    ++delEnd;
+                }
+                if (cmd == QStringLiteral("left")) {
+                    const QString lbl = (tok == QStringLiteral("langle"))
+                                            ? QStringLiteral("Dentro de llaves puntudas ⟨ … ⟩")
+                                            : (tok == QStringLiteral("[")
+                                                   ? QStringLiteral("Dentro de corchetes [ … ]")
+                                                   : QStringLiteral("Dentro de paréntesis / bloque ( … )"));
+                    stack.push_back({lbl});
+                } else if (!stack.isEmpty()) {
+                    stack.pop_back();
+                }
+                i = std::min(pos, delEnd);
                 continue;
             }
             if ((cmd == QStringLiteral("frac") || cmd == QStringLiteral("dfrac") || cmd == QStringLiteral("tfrac")) && j < pos && raw.at(j) == QLatin1Char('{')) {
@@ -545,6 +565,11 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     btnWrapAll->setObjectName(QStringLiteral("btnFreeformWrapAll"));
     btnWrapAll->setFocusPolicy(Qt::NoFocus);
 
+    auto* btnWrapAngles = new QPushButton(QStringLiteral("⟨ … ⟩"), grpExpr);
+    btnWrapAngles->setObjectName(QStringLiteral("btnFreeformWrapAngles"));
+    btnWrapAngles->setFocusPolicy(Qt::NoFocus);
+    btnWrapAngles->setToolTip(QStringLiteral("Envolver la selección o toda la fórmula en llaves puntudas ⟨ … ⟩"));
+
     auto* btnClearExpr = new QPushButton(QStringLiteral("Limpiar"), grpExpr);
     btnClearExpr->setFocusPolicy(Qt::NoFocus);
 
@@ -553,6 +578,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     exprTop->addWidget(btnExitBlock);
     exprTop->addWidget(btnNextSlot);
     exprTop->addWidget(btnWrapAll);
+    exprTop->addWidget(btnWrapAngles);
     exprTop->addWidget(btnClearExpr);
     exprLay->addLayout(exprTop);
 
@@ -679,6 +705,9 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     connect(btnExitBlock, &QPushButton::clicked, this, [this]() { exitCurrentBlock(); });
     connect(btnNextSlot, &QPushButton::clicked, this, [this]() { selectNextSlot(false); });
     connect(btnWrapAll, &QPushButton::clicked, this, &FreeformFormulaDialog::wrapSelectionOrAllInParens);
+    connect(btnWrapAngles, &QPushButton::clicked, this, [this]() {
+        wrapSelectionOrAllInDelimiters(QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle"));
+    });
     connect(btnClearExpr, &QPushButton::clicked, this, [this]() {
         QTextCursor c = m_latexEdit->textCursor();
         c.beginEditBlock();
@@ -750,6 +779,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("xₙ Subíndice"), QStringLiteral("{\\slot}_{\\slot}")},
         {QStringLiteral("( … ) Parént."), QStringLiteral("\\left(\\slot\\right)")},
         {QStringLiteral("[ … ] Corch."), QStringLiteral("\\left[\\slot\\right]")},
+        {QStringLiteral("⟨ … ⟩ Puntudas"), QStringLiteral("\\left\\langle\\slot\\right\\rangle")},
         {QStringLiteral("{ … } Llaves"), QStringLiteral("\\left\\{\\slot\\right\\}")},
         {QStringLiteral("|x| Abs."), QStringLiteral("\\left|\\slot\\right|")},
         {QStringLiteral("‖x‖ Norma"), QStringLiteral("\\left\\|\\slot\\right\\|")},
@@ -760,7 +790,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("a = b Igualdad"), QStringLiteral("\\slot = \\slot")},
     };
     for (int i = 0; i < basicPieces.size(); ++i) {
-        gStruct->addWidget(makeSnippetBtn(tabBasic, basicPieces[i].first, basicPieces[i].second), i / 5, i % 5);
+        gStruct->addWidget(makeSnippetBtn(tabBasic, basicPieces[i].first, basicPieces[i].second), i / 4, i % 4);
     }
     bLay->addLayout(gStruct);
 
@@ -793,35 +823,61 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
 
     // Unlimited N-Component Vector / Fraction Tuple Builder
     auto* vecRow = new QHBoxLayout();
-    vecRow->setSpacing(6);
-    vecRow->addWidget(new QLabel(QStringLiteral("Vector/Lista de:"), tabBasic));
+    vecRow->setSpacing(4);
+    vecRow->addWidget(new QLabel(QStringLiteral("Vector:"), tabBasic));
     m_spinVecCount = new QSpinBox(tabBasic);
     m_spinVecCount->setObjectName(QStringLiteral("spinVectorMembers"));
     m_spinVecCount->setRange(2, 12);
     m_spinVecCount->setValue(3);
-    m_spinVecCount->setSuffix(QStringLiteral(" partes"));
-    m_spinVecCount->setFixedWidth(84);
+    m_spinVecCount->setSuffix(QStringLiteral(" p."));
+    m_spinVecCount->setToolTip(QStringLiteral("Número de componentes / partes del vector"));
+    m_spinVecCount->setFixedWidth(68);
 
-    auto* btnVecSlots = new QPushButton(QStringLiteral("(□, …, □) Vector"), tabBasic);
+    auto* btnVecSlots = new QPushButton(QStringLiteral("(□, …)"), tabBasic);
     btnVecSlots->setObjectName(QStringLiteral("btnInsertVectorSlots"));
+    btnVecSlots->setToolTip(QStringLiteral("Vector con paréntesis (□, …, □)"));
     btnVecSlots->setFocusPolicy(Qt::NoFocus);
-    auto* btnVecFracs = new QPushButton(QStringLiteral("(□/□, …, □/□) Vector fracc."), tabBasic);
+    auto* btnVecFracs = new QPushButton(QStringLiteral("(□/□, …)"), tabBasic);
     btnVecFracs->setObjectName(QStringLiteral("btnInsertVectorFractions"));
+    btnVecFracs->setToolTip(QStringLiteral("Vector de fracciones con paréntesis (□/□, …, □/□)"));
     btnVecFracs->setFocusPolicy(Qt::NoFocus);
-    auto* btnVecBrk = new QPushButton(QStringLiteral("[□, …, □] Vector [ ]"), tabBasic);
+    auto* btnVecBrk = new QPushButton(QStringLiteral("[□, …]"), tabBasic);
+    btnVecBrk->setToolTip(QStringLiteral("Vector con corchetes [□, …, □]"));
     btnVecBrk->setFocusPolicy(Qt::NoFocus);
+    auto* btnVecAngSlots = new QPushButton(QStringLiteral("⟨□, …⟩ Puntudas"), tabBasic);
+    btnVecAngSlots->setObjectName(QStringLiteral("btnInsertVectorAngles"));
+    btnVecAngSlots->setToolTip(QStringLiteral("Vector con llaves puntudas ⟨□, …, □⟩"));
+    btnVecAngSlots->setFocusPolicy(Qt::NoFocus);
+    auto* btnVecAngFracs = new QPushButton(QStringLiteral("⟨□/□, …⟩"), tabBasic);
+    btnVecAngFracs->setObjectName(QStringLiteral("btnInsertVectorAngleFractions"));
+    btnVecAngFracs->setToolTip(QStringLiteral("Vector de fracciones con llaves puntudas ⟨□/□, …, □/□⟩"));
+    btnVecAngFracs->setFocusPolicy(Qt::NoFocus);
 
     vecRow->addWidget(m_spinVecCount);
     vecRow->addWidget(btnVecSlots);
     vecRow->addWidget(btnVecFracs);
     vecRow->addWidget(btnVecBrk);
+    vecRow->addWidget(btnVecAngSlots);
+    vecRow->addWidget(btnVecAngFracs);
     vecRow->addStretch(1);
     bLay->addLayout(vecRow);
     bLay->addStretch(1);
 
-    connect(btnVecSlots, &QPushButton::clicked, this, [this]() { insertVectorOfSlots(m_spinVecCount->value(), false); });
-    connect(btnVecFracs, &QPushButton::clicked, this, [this]() { insertVectorOfFractions(m_spinVecCount->value(), false); });
-    connect(btnVecBrk, &QPushButton::clicked, this, [this]() { insertVectorOfSlots(m_spinVecCount->value(), true); });
+    connect(btnVecSlots, &QPushButton::clicked, this, [this]() {
+        insertVectorOfSlots(m_spinVecCount->value(), QStringLiteral("\\left("), QStringLiteral("\\right)"));
+    });
+    connect(btnVecFracs, &QPushButton::clicked, this, [this]() {
+        insertVectorOfFractions(m_spinVecCount->value(), QStringLiteral("\\left("), QStringLiteral("\\right)"));
+    });
+    connect(btnVecBrk, &QPushButton::clicked, this, [this]() {
+        insertVectorOfSlots(m_spinVecCount->value(), QStringLiteral("\\left["), QStringLiteral("\\right]"));
+    });
+    connect(btnVecAngSlots, &QPushButton::clicked, this, [this]() {
+        insertVectorOfSlots(m_spinVecCount->value(), QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle"));
+    });
+    connect(btnVecAngFracs, &QPushButton::clicked, this, [this]() {
+        insertVectorOfFractions(m_spinVecCount->value(), QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle"));
+    });
 
     tabs->addTab(tabBasic, QStringLiteral("Básico / Vectores"));
 
@@ -967,27 +1023,35 @@ void FreeformFormulaDialog::insertSnippet(const QString& snippet) {
 }
 
 void FreeformFormulaDialog::insertVectorOfSlots(int count, bool squareBrackets) {
+    insertVectorOfSlots(count,
+                        squareBrackets ? QStringLiteral("\\left[") : QStringLiteral("\\left("),
+                        squareBrackets ? QStringLiteral("\\right]") : QStringLiteral("\\right)"));
+}
+
+void FreeformFormulaDialog::insertVectorOfSlots(int count, const QString& openDelim, const QString& closeDelim) {
     const int n = std::clamp(count, 2, 16);
     QStringList elems;
     elems.reserve(n);
     for (int i = 0; i < n; ++i) {
         elems << QStringLiteral("\\slot");
     }
-    const QString openD = squareBrackets ? QStringLiteral("\\left[") : QStringLiteral("\\left(");
-    const QString closeD = squareBrackets ? QStringLiteral("\\right]") : QStringLiteral("\\right)");
-    insertSnippet(openD + elems.join(QStringLiteral(", ")) + closeD);
+    insertSnippet(openDelim + elems.join(QStringLiteral(", ")) + closeDelim);
 }
 
 void FreeformFormulaDialog::insertVectorOfFractions(int count, bool squareBrackets) {
+    insertVectorOfFractions(count,
+                            squareBrackets ? QStringLiteral("\\left[") : QStringLiteral("\\left("),
+                            squareBrackets ? QStringLiteral("\\right]") : QStringLiteral("\\right)"));
+}
+
+void FreeformFormulaDialog::insertVectorOfFractions(int count, const QString& openDelim, const QString& closeDelim) {
     const int n = std::clamp(count, 2, 16);
     QStringList elems;
     elems.reserve(n);
     for (int i = 0; i < n; ++i) {
         elems << QStringLiteral("\\frac{\\slot}{\\slot}");
     }
-    const QString openD = squareBrackets ? QStringLiteral("\\left[") : QStringLiteral("\\left(");
-    const QString closeD = squareBrackets ? QStringLiteral("\\right]") : QStringLiteral("\\right)");
-    insertSnippet(openD + elems.join(QStringLiteral(", ")) + closeD);
+    insertSnippet(openDelim + elems.join(QStringLiteral(", ")) + closeDelim);
 }
 
 void FreeformFormulaDialog::insertMatrixOrCases(bool isPiecewise, const QString& envName) {
@@ -1064,8 +1128,12 @@ bool FreeformFormulaDialog::exitCurrentBlock() {
                     int after = i + 6;
                     if (after < txt.size() && txt.at(after) == QLatin1Char('\\')) {
                         ++after;
-                    }
-                    if (after < txt.size()) {
+                        if (after < txt.size() && txt.at(after).isLetter()) {
+                            while (after < txt.size() && txt.at(after).isLetter()) ++after;
+                        } else if (after < txt.size()) {
+                            ++after;
+                        }
+                    } else if (after < txt.size()) {
                         ++after;
                     }
                     targetPos = after;
@@ -1181,13 +1249,21 @@ bool FreeformFormulaDialog::eraseBlockOrSelection() {
         delEnd = endPos;
         const int origEnd = cur.hasSelection() ? cur.selectionEnd() : cur.position();
 
-        // Check closing \right<delim> -> erase matching \left<delim>...\right<delim>
+        // Check closing \right<delim> (including multi-letter like \right\rangle) -> erase matching \left<delim>...\right<delim>
         bool matchedDelimiter = false;
         const int rIdx = txt.lastIndexOf(QStringLiteral("\\right"), endPos);
         if (rIdx >= 0) {
             int afterR = rIdx + 6;
-            if (afterR < txt.size() && txt.at(afterR) == QLatin1Char('\\')) ++afterR;
-            if (afterR < txt.size()) ++afterR;
+            if (afterR < txt.size() && txt.at(afterR) == QLatin1Char('\\')) {
+                ++afterR;
+                if (afterR < txt.size() && txt.at(afterR).isLetter()) {
+                    while (afterR < txt.size() && txt.at(afterR).isLetter()) ++afterR;
+                } else if (afterR < txt.size()) {
+                    ++afterR;
+                }
+            } else if (afterR < txt.size()) {
+                ++afterR;
+            }
             if (afterR == endPos) {
                 int balance = 0;
                 for (int k = rIdx; k >= 0; --k) {
@@ -1343,13 +1419,17 @@ void FreeformFormulaDialog::selectRangeInPreviewCoords(int cleanStart, int clean
 }
 
 void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
+    wrapSelectionOrAllInDelimiters(QStringLiteral("\\left("), QStringLiteral("\\right)"));
+}
+
+void FreeformFormulaDialog::wrapSelectionOrAllInDelimiters(const QString& openDelim, const QString& closeDelim) {
     if (!m_latexEdit) {
         return;
     }
     QTextCursor cur = m_latexEdit->textCursor();
     const QString sel = cur.selectedText();
     if (!sel.isEmpty()) {
-        const QString wrapped = MathLayout::wrapInScaledDelimiters(sel);
+        const QString wrapped = MathLayout::wrapInScaledDelimiters(sel, openDelim, closeDelim);
         if (!wrapped.isEmpty()) {
             cur.beginEditBlock();
             cur.insertText(wrapped);
@@ -1360,10 +1440,10 @@ void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
     }
     const QString full = m_latexEdit->toPlainText().trimmed();
     if (full.isEmpty()) {
-        insertSnippet(QStringLiteral("\\left(\\slot\\right)"));
+        insertSnippet(openDelim + QStringLiteral("\\slot") + closeDelim);
         return;
     }
-    const QString wrapped = MathLayout::wrapInScaledDelimiters(full);
+    const QString wrapped = MathLayout::wrapInScaledDelimiters(full, openDelim, closeDelim);
     if (!wrapped.isEmpty()) {
         cur.beginEditBlock();
         cur.select(QTextCursor::Document);

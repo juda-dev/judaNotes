@@ -223,6 +223,17 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
             },
             1,
         },
+        {
+            QStringLiteral("angulares_grandes"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Llaves puntudas / angulares  (⟨ … ⟩)"),
+            QStringLiteral("Envuelve vectores o expresiones completas con llaves puntudas ⟨ … ⟩ que se adaptan automáticamente a su altura."),
+            QStringLiteral("\\left\\langle@0@\\right\\rangle"),
+            {
+                {QStringLiteral("contenido"), QStringLiteral("Componentes del vector o contenido:"), QStringLiteral("ej. 1, -1, 0 o fracciones"), QStringLiteral("\\frac{\\sqrt{3}}{3}, \\frac{\\sqrt{3}}{3}, \\frac{\\sqrt{3}}{3}")},
+            },
+            1,
+        },
 
         // ─── 2. Límites y Derivadas (Mate 1–3) ──────────────────────────
         {
@@ -472,6 +483,19 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
             QStringLiteral("\\hat{@0@}"),
             {
                 {QStringLiteral("sym"), QStringLiteral("Letra unitaria:"), QStringLiteral("ej. i, j, k, r, u, n"), QStringLiteral("r")},
+            },
+            1,
+        },
+        {
+            QStringLiteral("vector_angulares"),
+            QStringLiteral("Física 1–3 y Vectores"),
+            QStringLiteral("Vector en llaves puntudas  (⟨x, y, z⟩)"),
+            QStringLiteral("Vector de 3 componentes con llaves puntudas adaptables ⟨x, y, z⟩."),
+            QStringLiteral("\\left\\langle @0@, @1@, @2@ \\right\\rangle"),
+            {
+                {QStringLiteral("x"), QStringLiteral("Componente x:"), QStringLiteral("ej. 1, \\frac{\\sqrt{3}}{3}"), QStringLiteral("1")},
+                {QStringLiteral("y"), QStringLiteral("Componente y:"), QStringLiteral("ej. -1, \\frac{\\sqrt{3}}{3}"), QStringLiteral("-1")},
+                {QStringLiteral("z"), QStringLiteral("Componente z:"), QStringLiteral("ej. 0, \\frac{\\sqrt{3}}{3}"), QStringLiteral("0")},
             },
             1,
         },
@@ -766,6 +790,8 @@ const QVector<MathSymbolCategory>& MathFormulaCatalog::symbolCategories() {
                 {QStringLiteral("×"), QStringLiteral("×   Producto cruz (vectorial)"), QStringLiteral("\\times")},
                 {QStringLiteral("∘"), QStringLiteral("∘   Composición de funciones"), QStringLiteral("\\circ")},
                 {QStringLiteral("±"), QStringLiteral("±   Más o menos"), QStringLiteral("\\pm")},
+                {QStringLiteral("⟨"), QStringLiteral("⟨   Llave puntuda izq. (vector)"), QStringLiteral("\\langle")},
+                {QStringLiteral("⟩"), QStringLiteral("⟩   Llave puntuda der. (vector)"), QStringLiteral("\\rangle")},
             },
         },
         {
@@ -1080,6 +1106,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
         {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
         {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
+        {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
         {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
         {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
     };
@@ -1230,21 +1257,47 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     auto* btnExample = new QPushButton(QStringLiteral("Rellenar ejemplo"), this);
     btnExample->setToolTip(QStringLiteral("Llenar con un ejemplo guía para ver cómo escribir"));
 
-    m_btnWrapParens = new QToolButton(this);
-    m_btnWrapParens->setObjectName(QStringLiteral("btnWrapParens"));
-    m_btnWrapParens->setText(QStringLiteral("( … ) Envolver"));
-    m_btnWrapParens->setToolTip(QStringLiteral("Envolver toda esta fórmula con paréntesis grandes adaptables \\left( … \\right)"));
-    m_btnWrapParens->setCheckable(true);
-    m_btnWrapParens->setChecked(false);
-    m_btnWrapParens->setFocusPolicy(Qt::NoFocus);
-    m_btnWrapParens->setStyleSheet(
-        QStringLiteral("QToolButton { background: #262e3d; color: #dbe5f4; border: 1px solid #3c475d; "
-                       "padding: 5px 11px; border-radius: 5px; font-weight: 500; }"
-                       "QToolButton:hover { background: #313b4f; }"
-                       "QToolButton:checked { background: #1f4f9c; color: #ffffff; border: 1px solid #4c8dff; font-weight: bold; }"));
-    connect(m_btnWrapParens, &QToolButton::toggled, this, [this](bool) {
-        updatePreview();
-    });
+    const QString wrapToggleCss = QStringLiteral(
+        "QToolButton { background: #262e3d; color: #dbe5f4; border: 1px solid #3c475d; "
+        "padding: 5px 10px; border-radius: 5px; font-weight: 500; }"
+        "QToolButton:hover { background: #313b4f; }"
+        "QToolButton:checked { background: #1f4f9c; color: #ffffff; border: 1px solid #4c8dff; font-weight: bold; }");
+
+    auto makeWrapToggle = [&](const QString& objName, const QString& text, const QString& tip) {
+        auto* b = new QToolButton(this);
+        b->setObjectName(objName);
+        b->setText(text);
+        b->setToolTip(tip);
+        b->setCheckable(true);
+        b->setChecked(false);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setStyleSheet(wrapToggleCss);
+        return b;
+    };
+    m_btnWrapParens = makeWrapToggle(
+        QStringLiteral("btnWrapParens"), QStringLiteral("( … ) Envolver"),
+        QStringLiteral("Envolver toda esta fórmula con paréntesis grandes adaptables \\left( … \\right)"));
+    m_btnWrapBrackets = makeWrapToggle(
+        QStringLiteral("btnWrapBrackets"), QStringLiteral("[ … ]"),
+        QStringLiteral("Envolver toda esta fórmula con corchetes grandes adaptables \\left[ … \\right]"));
+    m_btnWrapAngles = makeWrapToggle(
+        QStringLiteral("btnWrapAngles"), QStringLiteral("⟨ … ⟩"),
+        QStringLiteral("Envolver toda esta fórmula con llaves puntudas adaptables \\left\\langle … \\right\\rangle"));
+
+    const QList<QToolButton*> wrapBtns = {m_btnWrapParens, m_btnWrapBrackets, m_btnWrapAngles};
+    for (QToolButton* wb : wrapBtns) {
+        connect(wb, &QToolButton::toggled, this, [this, wb, wrapBtns](bool checked) {
+            if (checked) {
+                for (QToolButton* other : wrapBtns) {
+                    if (other != wb && other->isChecked()) {
+                        const QSignalBlocker blocker(other);
+                        other->setChecked(false);
+                    }
+                }
+            }
+            updatePreview();
+        });
+    }
 
     auto* btnCancel = new QPushButton(QStringLiteral("Cancelar"), this);
     m_btnAccept = new QPushButton(QStringLiteral("Insertar en la hoja"), this);
@@ -1265,6 +1318,8 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
     bottomBar->addWidget(btnSlots);
     bottomBar->addWidget(btnExample);
     bottomBar->addWidget(m_btnWrapParens);
+    bottomBar->addWidget(m_btnWrapBrackets);
+    bottomBar->addWidget(m_btnWrapAngles);
     bottomBar->addStretch(1);
     bottomBar->addWidget(btnCancel);
     bottomBar->addWidget(m_btnAccept);
@@ -1663,6 +1718,7 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
         {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
         {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
         {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
+        {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
         {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
         {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
     };
@@ -2026,9 +2082,17 @@ void MathTemplateDialog::updatePreview() {
         return;
     }
     m_resultLatex = MathFormulaCatalog::buildLatex(*tmpl, fieldValues());
-    if (m_btnWrapParens && m_btnWrapParens->isChecked() && !m_resultLatex.isEmpty()) {
-        m_resultLatex = MathLayout::wrapInScaledDelimiters(
-            m_resultLatex, QStringLiteral("\\left("), QStringLiteral("\\right)"));
+    if (!m_resultLatex.isEmpty()) {
+        if (m_btnWrapParens && m_btnWrapParens->isChecked()) {
+            m_resultLatex = MathLayout::wrapInScaledDelimiters(
+                m_resultLatex, QStringLiteral("\\left("), QStringLiteral("\\right)"));
+        } else if (m_btnWrapBrackets && m_btnWrapBrackets->isChecked()) {
+            m_resultLatex = MathLayout::wrapInScaledDelimiters(
+                m_resultLatex, QStringLiteral("\\left["), QStringLiteral("\\right]"));
+        } else if (m_btnWrapAngles && m_btnWrapAngles->isChecked()) {
+            m_resultLatex = MathLayout::wrapInScaledDelimiters(
+                m_resultLatex, QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle"));
+        }
     }
 
     MathItem previewItem;

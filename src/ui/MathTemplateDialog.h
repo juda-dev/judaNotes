@@ -145,6 +145,8 @@ private:
     QFrame* m_grpInk = nullptr;
     QToolButton* m_btnToggleInk = nullptr;
     QToolButton* m_btnWrapParens = nullptr;
+    QToolButton* m_btnWrapBrackets = nullptr;
+    QToolButton* m_btnWrapAngles = nullptr;
 
     SheetReferencePanel* m_sheetPanel = nullptr;
     QToolButton* m_btnToggleSheet = nullptr;

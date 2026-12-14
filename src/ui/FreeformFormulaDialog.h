@@ -47,7 +47,9 @@ public:
 
     void insertSnippet(const QString& snippet);
     void insertVectorOfSlots(int count, bool squareBrackets = false);
+    void insertVectorOfSlots(int count, const QString& openDelim, const QString& closeDelim);
     void insertVectorOfFractions(int count, bool squareBrackets = false);
+    void insertVectorOfFractions(int count, const QString& openDelim, const QString& closeDelim);
     void applyPartColor(const QColor& color);
     void openColorGuideDialog();
     bool exitCurrentBlock();
@@ -56,6 +58,7 @@ public:
     bool selectNextSlot(bool backwards = false);
     QString currentCursorContextLabel() const;
     void wrapSelectionOrAllInParens();
+    void wrapSelectionOrAllInDelimiters(const QString& openDelim, const QString& closeDelim);
     void setLatexText(const QString& latex);
 
 protected:

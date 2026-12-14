@@ -30,6 +30,9 @@ public:
     /// converts \underset/\overset on big operators into standard _{}^{} limits).
     static QString normalizeLatex(const QString& rawLatex);
 
+    /// Removes visual preview caret / active-slot markers (\caret, \activeslot) before saving/inserting.
+    static QString stripPreviewMarkers(const QString& latexWithMarkers);
+
     /// Measures exact 2D bounding box of `item` in 72-DPI page coordinates.
     static QRectF bounds(const MathItem& item);
 

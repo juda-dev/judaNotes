@@ -180,13 +180,6 @@ private:
     QToolButton* m_btnFitPage = nullptr;
     QToolButton* m_btnFitWidth = nullptr;
 
-    struct StudyColorSpec {
-        QString name;
-        QColor color;
-        QString roleHint;
-        bool isHighlighter = false;
-    };
-    QVector<StudyColorSpec> m_studyColors;
     QPointer<QDialog> m_activeColorDlg;
 
     QTimer m_autosaveTimer;

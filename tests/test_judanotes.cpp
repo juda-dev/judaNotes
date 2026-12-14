@@ -4117,6 +4117,59 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         REQUIRE(built.contains(QStringLiteral("\\left(")));
         REQUIRE(built.count(QStringLiteral("\\frac{")) == 4);
         REQUIRE(built.count(QLatin1Char(',')) >= 4);
+        REQUIRE(!built.contains(QStringLiteral("\\caret")));
+        REQUIRE(!built.contains(QStringLiteral("\\activeslot")));
+
+        // Verify user workflow: inside \frac{1}{\sqrt{6|}}, context + ExitBlock steps out past '}' so comma inserts cleanly after the fraction!
+        edit->setPlainText(QStringLiteral("\\frac{1}{\\sqrt{6}}"));
+        QTextCursor insideRootCur = edit->textCursor();
+        insideRootCur.setPosition(edit->toPlainText().indexOf(QLatin1Char('6')) + 1);
+        edit->setTextCursor(insideRootCur);
+        QApplication::processEvents();
+        REQUIRE(dlg.currentCursorContextLabel().contains(QStringLiteral("raíz")));
+
+        auto* btnExitBlock = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformExitBlock"));
+        REQUIRE(btnExitBlock);
+        btnExitBlock->click();  // Exits \sqrt{6} -> inside denominator
+        QApplication::processEvents();
+        REQUIRE(dlg.currentCursorContextLabel().contains(QStringLiteral("denominador")));
+        btnExitBlock->click();  // Exits denominator -> outside \frac{1}{\sqrt{6}}
+        QApplication::processEvents();
+        REQUIRE(dlg.currentCursorContextLabel().contains(QStringLiteral("Nivel principal")));
+        btnComma->click();
+        REQUIRE(dlg.resultLatex() == QStringLiteral("\\frac{1}{\\sqrt{6}},"));
+
+        // Verify visual caret bar actually draws distinct blue cursor pixels in preview
+        const QImage prevSnap = preview->grab().toImage();
+        int caretBluePx = 0;
+        for (int py = 0; py < prevSnap.height(); ++py) {
+            for (int px = 0; px < prevSnap.width(); ++px) {
+                const QColor c = prevSnap.pixelColor(px, py);
+                if (c.blue() > 190 && c.red() < 80) {
+                    ++caretBluePx;
+                }
+            }
+        }
+        REQUIRE(caretBluePx >= 10);
+
+        // Verify harmonized swatches exist & Button 5 guide dialog works cleanly inside FreeformFormulaDialog
+        REQUIRE(dlg.findChild<QToolButton*>(QStringLiteral("btnPartColor_1")) != nullptr);
+        auto* btnColorGuide = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformColorGuide"));
+        REQUIRE(btnColorGuide);
+        bool sawPaletteInFreeform = false;
+        QTimer::singleShot(35, [&]() {
+            auto* pdlg = dlg.findChild<QDialog*>(QStringLiteral("ColorPaletteDialog"));
+            if (!pdlg || !pdlg->isVisible()) {
+                return;
+            }
+            sawPaletteInFreeform = true;
+            auto* swCoral = pdlg->findChild<QPushButton*>(QStringLiteral("swatchCard_c85a48"));
+            REQUIRE(swCoral);
+            swCoral->click();
+        });
+        btnColorGuide->click();
+        REQUIRE(sawPaletteInFreeform);
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\color{#c85a48}")));
 
         // Sheet reference toggle hides & shows cleanly
         btnToggleSheet->click();

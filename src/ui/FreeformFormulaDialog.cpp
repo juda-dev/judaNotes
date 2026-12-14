@@ -3,12 +3,12 @@
 #include "ml/HandwritingRecognizer.h"
 #include "ml/MathRecognizer.h"
 #include "model/MathLayout.h"
+#include "ui/ColorPaletteDialog.h"
 #include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/StylusPopupHelper.h"
 
-#include <QColorDialog>
 #include <QComboBox>
 #include <QEvent>
 #include <QFrame>
@@ -19,6 +19,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTabWidget>
@@ -62,6 +63,137 @@ bool stripOuterColorWrapper(QString& text) {
         }
     }
     return false;
+}
+
+int safePreviewInsertionIndex(const QString& raw, int cursorPos) {
+    int pos = std::clamp(cursorPos, 0, static_cast<int>(raw.size()));
+    // If cursor is inside a \commandName, step to the end of the command identifier so we never split it.
+    int back = pos;
+    while (back > 0 && raw.at(back - 1).isLetter()) {
+        --back;
+    }
+    if (back > 0 && raw.at(back - 1) == QLatin1Char('\\')) {
+        while (pos < raw.size() && raw.at(pos).isLetter()) {
+            ++pos;
+        }
+    }
+    // If cursor is inside the first argument of \color{#hex}, move safely into its body '{...}'.
+    const int prevColor = raw.lastIndexOf(QStringLiteral("\\color{"), pos);
+    if (prevColor >= 0) {
+        const int closeCol = raw.indexOf(QLatin1Char('}'), prevColor);
+        if (closeCol >= pos) {
+            const int openBody = raw.indexOf(QLatin1Char('{'), closeCol + 1);
+            if (openBody >= 0) {
+                pos = openBody + 1;
+            }
+        }
+    }
+    return std::clamp(pos, 0, static_cast<int>(raw.size()));
+}
+
+QString buildPreviewWithVisualCursor(const QString& raw, int selStart, int selEnd) {
+    QString s = raw;
+    const int a = std::clamp(selStart, 0, static_cast<int>(s.size()));
+    const int b = std::clamp(selEnd, a, static_cast<int>(s.size()));
+    if (b > a && s.mid(a, b - a) == QStringLiteral("\\slot")) {
+        s.replace(a, b - a, QStringLiteral("\\activeslot"));
+        return s;
+    }
+    const int safePos = safePreviewInsertionIndex(s, a);
+    s.insert(safePos, QStringLiteral("\\caret "));
+    return s;
+}
+
+QString describeCursorLocation(const QString& raw, int selStart, int selEnd) {
+    if (selEnd > selStart && raw.mid(selStart, selEnd - selStart) == QStringLiteral("\\slot")) {
+        return QStringLiteral("📍 Editando hueco activo [ ]");
+    }
+    struct FrameTag {
+        QString label;
+    };
+    QVector<FrameTag> stack;
+    const int pos = std::clamp(selStart, 0, static_cast<int>(raw.size()));
+    int i = 0;
+    while (i < pos) {
+        if (raw.at(i) == QLatin1Char('\\')) {
+            int j = i + 1;
+            while (j < raw.size() && raw.at(j).isLetter()) ++j;
+            const QString cmd = raw.mid(i + 1, j - (i + 1));
+            if (cmd == QStringLiteral("left")) {
+                stack.push_back({QStringLiteral("Dentro de paréntesis / bloque ( … )")});
+                i = std::min(pos, j + 1);
+                continue;
+            }
+            if (cmd == QStringLiteral("right")) {
+                if (!stack.isEmpty()) stack.pop_back();
+                i = std::min(pos, j + 1);
+                continue;
+            }
+            if ((cmd == QStringLiteral("frac") || cmd == QStringLiteral("dfrac") || cmd == QStringLiteral("tfrac")) && j < pos && raw.at(j) == QLatin1Char('{')) {
+                // Find numerator close brace to tell numerator vs denominator cleanly
+                int depth = 1;
+                int k = j + 1;
+                while (k < raw.size() && depth > 0) {
+                    if (raw.at(k) == QLatin1Char('{')) ++depth;
+                    else if (raw.at(k) == QLatin1Char('}')) --depth;
+                    if (depth > 0) ++k;
+                }
+                if (pos <= k) {
+                    stack.push_back({QStringLiteral("En numerador (arriba)")});
+                    i = j + 1;
+                    continue;
+                }
+                const int denOpen = (k + 1 < raw.size() && raw.at(k + 1) == QLatin1Char('{')) ? (k + 1) : -1;
+                if (denOpen >= 0 && denOpen < pos) {
+                    stack.push_back({QStringLiteral("En denominador (abajo)")});
+                    i = denOpen + 1;
+                    continue;
+                }
+            }
+            if (cmd == QStringLiteral("sqrt") && j < pos) {
+                int k = j;
+                if (raw.at(k) == QLatin1Char('[')) {
+                    const int cl = raw.indexOf(QLatin1Char(']'), k);
+                    if (cl >= 0 && cl < pos) k = cl + 1;
+                }
+                if (k < pos && raw.at(k) == QLatin1Char('{')) {
+                    stack.push_back({QStringLiteral("Dentro de raíz √(…)")});
+                    i = k + 1;
+                    continue;
+                }
+            }
+            if ((cmd == QStringLiteral("color") || cmd == QStringLiteral("textcolor")) && j < pos && raw.at(j) == QLatin1Char('{')) {
+                const int c1 = raw.indexOf(QLatin1Char('}'), j);
+                if (c1 >= 0 && c1 + 1 < pos && raw.at(c1 + 1) == QLatin1Char('{')) {
+                    stack.push_back({QStringLiteral("Dentro de parte con color")});
+                    i = c1 + 2;
+                    continue;
+                }
+            }
+            i = j;
+            continue;
+        }
+        if (raw.at(i) == QLatin1Char('^') && i + 1 < pos && raw.at(i + 1) == QLatin1Char('{')) {
+            stack.push_back({QStringLiteral("En exponente / límite superior")});
+            i += 2;
+            continue;
+        }
+        if (raw.at(i) == QLatin1Char('_') && i + 1 < pos && raw.at(i + 1) == QLatin1Char('{')) {
+            stack.push_back({QStringLiteral("En subíndice / límite inferior")});
+            i += 2;
+            continue;
+        }
+        if (raw.at(i) == QLatin1Char('{')) {
+            stack.push_back({QStringLiteral("Dentro de grupo {…}")});
+        } else if (raw.at(i) == QLatin1Char('}')) {
+            if (!stack.isEmpty()) stack.pop_back();
+        }
+        ++i;
+    }
+    if (stack.isEmpty()) {
+        return QStringLiteral("📍 Nivel principal (fuera de raíces/fracciones)");
+    }
+    return QStringLiteral("📍 ") + stack.last().label;
 }
 
 }  // namespace
@@ -181,71 +313,56 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
     colorLay->addWidget(lblColor);
 
-    struct Swatch {
-        QString name;
-        QColor color;
-        bool isBase;
-    };
-    const QList<Swatch> swatches = {
-        {QStringLiteral("Base"), m_baseInkColor, true},
-        {QStringLiteral("Azul marino"), QColor(30, 58, 138), false},
-        {QStringLiteral("Azul"), QColor(37, 99, 235), false},
-        {QStringLiteral("Rojo"), QColor(220, 38, 38), false},
-        {QStringLiteral("Verde"), QColor(21, 128, 61), false},
-        {QStringLiteral("Naranja"), QColor(234, 88, 12), false},
-        {QStringLiteral("Morado"), QColor(126, 34, 206), false},
-    };
-    for (int i = 0; i < swatches.size(); ++i) {
-        const Swatch& sw = swatches[i];
+    const auto& palette = studyColorPalette();
+    int inkIdx = 0;
+    for (const auto& sp : palette) {
+        if (sp.isHighlighter) {
+            continue;
+        }
         auto* btn = new QToolButton(grpColor);
-        btn->setObjectName(sw.isBase ? QStringLiteral("btnPartColorBase")
-                                     : QStringLiteral("btnPartColor_%1").arg(i));
-        btn->setFixedSize(sw.isBase ? 44 : 22, 22);
+        btn->setObjectName(inkIdx == 0 ? QStringLiteral("btnPartColorBase")
+                                       : QStringLiteral("btnPartColor_%1").arg(inkIdx));
+        btn->setFixedSize(inkIdx == 0 ? 50 : 24, 24);
         btn->setFocusPolicy(Qt::NoFocus);
-        btn->setToolTip(sw.isBase
-                            ? QStringLiteral("Color base de la hoja (quita color de selección)")
-                            : QStringLiteral("Colorear selección o nueva parte en %1").arg(sw.name));
-        if (sw.isBase) {
-            btn->setText(QStringLiteral("Base"));
+        btn->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
+        if (inkIdx == 0) {
+            btn->setText(QStringLiteral("Negro"));
             btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; color: #ffffff; border: 1.5px solid #cbd5e1; "
-                "border-radius: 4px; font-size: 10.5px; padding: 1px 4px; }")
-                                   .arg(sw.color.name()));
+                "QToolButton { background: %1; color: #f8fafc; border: 1.5px solid #cbd5e1; "
+                "border-radius: 4px; font-size: 10.5px; padding: 1px 5px; }")
+                                   .arg(sp.color.name()));
         } else {
             btn->setStyleSheet(QStringLiteral(
                 "QToolButton { background: %1; border: 1.5px solid #cbd5e1; border-radius: 4px; }"
-                "QToolButton:hover { border-color: #ffffff; }")
-                                   .arg(sw.color.name()));
+                "QToolButton:hover { border: 2px solid #ffffff; }")
+                                   .arg(sp.color.name()));
         }
-        const QColor targetCol = sw.isBase ? QColor() : sw.color;
+        const QColor targetCol = sp.color;
         connect(btn, &QToolButton::clicked, this, [this, targetCol]() {
             applyPartColor(targetCol);
         });
         colorLay->addWidget(btn);
+        ++inkIdx;
     }
 
-    auto* btnCustomCol = new QToolButton(grpColor);
-    btnCustomCol->setText(QStringLiteral("+ Color…"));
-    btnCustomCol->setFocusPolicy(Qt::NoFocus);
-    btnCustomCol->setToolTip(QStringLiteral("Elegir cualquier color para el texto seleccionado o nueva parte"));
-    connect(btnCustomCol, &QToolButton::clicked, this, [this]() {
-        const QColor picked = QColorDialog::getColor(m_baseInkColor, this, QStringLiteral("Color para esta parte"));
-        if (picked.isValid()) {
-            applyPartColor(picked);
-        }
-    });
-    colorLay->addWidget(btnCustomCol);
+    auto* btnGuideCol = new QPushButton(QStringLiteral("🎨 Guía / Paleta (Botón 5)"), grpColor);
+    btnGuideCol->setObjectName(QStringLiteral("btnFreeformColorGuide"));
+    btnGuideCol->setFocusPolicy(Qt::NoFocus);
+    btnGuideCol->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
+        "border-radius: 4px; padding: 3px 9px; font-weight: 600; font-size: 11px; }"
+        "QPushButton:hover { background: #31405a; }"));
+    btnGuideCol->setToolTip(QStringLiteral("Abre el mismo selector armónico con guía de colores del Botón 5 Huion"));
+    connect(btnGuideCol, &QPushButton::clicked, this, &FreeformFormulaDialog::openColorGuideDialog);
+    colorLay->addWidget(btnGuideCol);
     colorLay->addStretch(1);
 
-    auto* lblColorHint = new QLabel(QStringLiteral("Selecciona texto o inserta bloque de color"), grpColor);
-    lblColorHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
-    colorLay->addWidget(lblColorHint);
     leftCol->addWidget(grpColor);
 
     // Card B: Categorized Inline Snippets (No extra dialogs)
     buildTemplatesTabs(editorPane, leftCol);
 
-    // Card C: Equation Composition Box + Smart Slot Navigation
+    // Card C: Equation Composition Box + Visual Block Exit / Next Slot Navigation
     auto* grpExpr = new QFrame(editorPane);
     grpExpr->setObjectName(QStringLiteral("cardPanel"));
     grpExpr->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
@@ -254,26 +371,35 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     exprLay->setSpacing(6);
 
     auto* exprTop = new QHBoxLayout();
-    exprTop->setSpacing(6);
-    auto* lblExpr = new QLabel(QStringLiteral("Expresión completa (Tab = ir al siguiente hueco [ ]):"), grpExpr);
-    lblExpr->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
+    exprTop->setSpacing(5);
+    auto* lblExpr = new QLabel(QStringLiteral("Expresión (Tab = siguiente · Alt+→ = salir bloque):"), grpExpr);
+    lblExpr->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
     exprTop->addWidget(lblExpr);
     exprTop->addStretch(1);
+
+    auto* btnExitBlock = new QPushButton(QStringLiteral("↪ Salir bloque"), grpExpr);
+    btnExitBlock->setObjectName(QStringLiteral("btnFreeformExitBlock"));
+    btnExitBlock->setFocusPolicy(Qt::NoFocus);
+    btnExitBlock->setToolTip(QStringLiteral("Salir de la raíz, fracción o paréntesis actual para escribir coma u otro término después (Alt+→)"));
+    btnExitBlock->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 4px 8px; }"
+        "QPushButton:hover { background: #2d4466; }"));
 
     auto* btnNextSlot = new QPushButton(QStringLiteral("⏭ Siguiente [ ]"), grpExpr);
     btnNextSlot->setObjectName(QStringLiteral("btnFreeformNextSlot"));
     btnNextSlot->setFocusPolicy(Qt::NoFocus);
+    btnNextSlot->setToolTip(QStringLiteral("Ir al siguiente hueco [ ] o salir del bloque si ya no quedan huecos (Tab)"));
+
     auto* btnWrapAll = new QPushButton(QStringLiteral("( … ) Envolver todo"), grpExpr);
     btnWrapAll->setObjectName(QStringLiteral("btnFreeformWrapAll"));
     btnWrapAll->setFocusPolicy(Qt::NoFocus);
-    auto* btnExample = new QPushButton(QStringLiteral("Ej. vector"), grpExpr);
-    btnExample->setFocusPolicy(Qt::NoFocus);
+
     auto* btnClearExpr = new QPushButton(QStringLiteral("Limpiar"), grpExpr);
     btnClearExpr->setFocusPolicy(Qt::NoFocus);
 
+    exprTop->addWidget(btnExitBlock);
     exprTop->addWidget(btnNextSlot);
     exprTop->addWidget(btnWrapAll);
-    exprTop->addWidget(btnExample);
     exprTop->addWidget(btnClearExpr);
     exprLay->addLayout(exprTop);
 
@@ -298,14 +424,25 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     auto* rightCol = new QVBoxLayout();
     rightCol->setSpacing(6);
 
-    auto* lblPrev = new QLabel(QStringLiteral("Vista previa en tiempo real (como quedará en tu hoja)"), editorPane);
+    auto* prevHeadRow = new QHBoxLayout();
+    prevHeadRow->setSpacing(6);
+    auto* lblPrev = new QLabel(QStringLiteral("Vista previa visual (cursor azul = dónde estás):"), editorPane);
     lblPrev->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
+    m_lblCursorContext = new QLabel(editorPane);
+    m_lblCursorContext->setObjectName(QStringLiteral("lblFreeformCursorContext"));
+    m_lblCursorContext->setStyleSheet(QStringLiteral(
+        "color: #93c5fd; background: #1e293b; border: 1px solid #334155; border-radius: 4px; "
+        "padding: 2px 7px; font-size: 10.5px; font-weight: 600;"));
+    prevHeadRow->addWidget(lblPrev);
+    prevHeadRow->addStretch(1);
+    prevHeadRow->addWidget(m_lblCursorContext);
+
     m_preview = new MathPreviewWidget(editorPane);
     m_preview->setMinimumSize(270, 185);
     m_lblScaleInfo = new QLabel(editorPane);
     m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
 
-    rightCol->addWidget(lblPrev);
+    rightCol->addLayout(prevHeadRow);
     rightCol->addWidget(m_preview, 1);
     rightCol->addWidget(m_lblScaleInfo);
 
@@ -373,16 +510,29 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
         }
     });
     connect(m_latexEdit, &QPlainTextEdit::textChanged, this, &FreeformFormulaDialog::updatePreview);
+    connect(m_latexEdit, &QPlainTextEdit::cursorPositionChanged, this, &FreeformFormulaDialog::updatePreview);
+    connect(m_latexEdit, &QPlainTextEdit::selectionChanged, this, &FreeformFormulaDialog::updatePreview);
+    connect(btnExitBlock, &QPushButton::clicked, this, [this]() { exitCurrentBlock(); });
     connect(btnNextSlot, &QPushButton::clicked, this, [this]() { selectNextSlot(false); });
     connect(btnWrapAll, &QPushButton::clicked, this, &FreeformFormulaDialog::wrapSelectionOrAllInParens);
-    connect(btnExample, &QPushButton::clicked, this, [this]() {
-        setLatexText(QStringLiteral(
-            "\\color{#1e3a8a}{u_a =} \\left(\\frac{1}{\\sqrt{6}}, \\frac{2}{\\sqrt{6}}, \\frac{-1}{\\sqrt{6}}\\right)"));
-    });
     connect(btnClearExpr, &QPushButton::clicked, this, [this]() {
         m_latexEdit->clear();
         m_latexEdit->setFocus();
     });
+
+    // Huion Button 5 (F17 / Launch8 / Ctrl+Shift+C) & Button 6 (F18 / Launch9 / Ctrl+0) right inside this dialog
+    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))}) {
+        auto* sc = new QShortcut(seq, this);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, &FreeformFormulaDialog::openColorGuideDialog);
+    }
+    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F18), QKeySequence(Qt::Key_Launch9), QKeySequence(QStringLiteral("Ctrl+0"))}) {
+        auto* sc = new QShortcut(seq, this);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, [this]() {
+            applyPartColor(QColor(18, 22, 32));
+        });
+    }
     connect(btnRecInk, &QPushButton::clicked, this, &FreeformFormulaDialog::onRecognizeInkClicked);
     connect(btnClrInk, &QPushButton::clicked, this, [this]() {
         if (m_inkPad) {
@@ -690,11 +840,14 @@ void FreeformFormulaDialog::applyPartColor(const QColor& color) {
     if (!m_latexEdit) {
         return;
     }
+    const QColor blackInk(18, 22, 32);
+    const bool matchesBase = !color.isValid() || (color == m_baseInkColor && m_baseInkColor == blackInk);
+
     QTextCursor cur = m_latexEdit->textCursor();
     QString sel = cur.selectedText();
     if (!sel.isEmpty() && sel != QStringLiteral("\\slot")) {
         stripOuterColorWrapper(sel);
-        if (!color.isValid()) {
+        if (matchesBase) {
             cur.insertText(sel);
         } else {
             cur.insertText(QStringLiteral("\\color{%1}{%2}").arg(color.name(), sel));
@@ -702,12 +855,78 @@ void FreeformFormulaDialog::applyPartColor(const QColor& color) {
         m_latexEdit->setFocus();
         return;
     }
-    if (!color.isValid()) {
-        // Move out of current brace if editing inside a colored group, or do nothing extra.
+    if (currentCursorContextLabel().contains(QStringLiteral("parte con color"))) {
+        exitCurrentBlock();
+    }
+    if (!color.isValid() || (color == m_baseInkColor && m_baseInkColor == blackInk)) {
         m_latexEdit->setFocus();
         return;
     }
     insertSnippet(QStringLiteral("\\color{%1}{\\slot} ").arg(color.name()));
+}
+
+void FreeformFormulaDialog::openColorGuideDialog() {
+    QColor picked;
+    if (execHarmonicColorPaletteDialog(this, m_baseInkColor, picked, nullptr, nullptr, &m_activeColorDlg)) {
+        applyPartColor(picked);
+    }
+}
+
+bool FreeformFormulaDialog::exitCurrentBlock() {
+    if (!m_latexEdit) {
+        return false;
+    }
+    const QString txt = m_latexEdit->toPlainText();
+    QTextCursor cur = m_latexEdit->textCursor();
+    int pos = std::clamp(cur.selectionEnd(), 0, static_cast<int>(txt.size()));
+
+    // Walk forward until closing '}' of the current enclosing block OR '\right<delim>'.
+    int braceBalance = 0;
+    int targetPos = -1;
+    for (int i = pos; i < txt.size(); ++i) {
+        const QChar ch = txt.at(i);
+        if (ch == QLatin1Char('\\')) {
+            if (txt.mid(i).startsWith(QStringLiteral("\\left"))) {
+                ++braceBalance;
+                i += 5;
+                continue;
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\right"))) {
+                if (braceBalance == 0) {
+                    int after = i + 6;
+                    if (after < txt.size() && txt.at(after) == QLatin1Char('\\')) {
+                        ++after;
+                    }
+                    if (after < txt.size()) {
+                        ++after;
+                    }
+                    targetPos = after;
+                    break;
+                }
+                --braceBalance;
+                i += 5;
+                continue;
+            }
+        }
+        if (ch == QLatin1Char('{') && (i == 0 || txt.at(i - 1) != QLatin1Char('\\'))) {
+            ++braceBalance;
+        } else if (ch == QLatin1Char('}') && (i == 0 || txt.at(i - 1) != QLatin1Char('\\'))) {
+            if (braceBalance == 0) {
+                targetPos = i + 1;
+                break;
+            }
+            --braceBalance;
+        }
+    }
+
+    if (targetPos < 0) {
+        return false;
+    }
+    cur.setPosition(targetPos);
+    m_latexEdit->setTextCursor(cur);
+    m_latexEdit->setFocus();
+    updatePreview();
+    return true;
 }
 
 bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
@@ -722,6 +941,10 @@ bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
         const int searchFrom = std::min(static_cast<int>(txt.size()), cur.selectionEnd());
         idx = txt.indexOf(token, searchFrom);
         if (idx < 0) {
+            // If cursor is inside a block (like \sqrt{6|}) and no slot exists ahead, step cleanly out past '}' first!
+            if (exitCurrentBlock()) {
+                return true;
+            }
             idx = txt.indexOf(token, 0);
         }
     } else {
@@ -739,6 +962,14 @@ bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
     m_latexEdit->setTextCursor(cur);
     m_latexEdit->setFocus();
     return true;
+}
+
+QString FreeformFormulaDialog::currentCursorContextLabel() const {
+    if (!m_latexEdit) {
+        return {};
+    }
+    const QTextCursor cur = m_latexEdit->textCursor();
+    return describeCursorLocation(m_latexEdit->toPlainText(), cur.selectionStart(), cur.selectionEnd());
 }
 
 void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
@@ -777,7 +1008,7 @@ void FreeformFormulaDialog::setLatexText(const QString& latex) {
 }
 
 QString FreeformFormulaDialog::resultLatex() const {
-    return m_latexEdit ? MathLayout::normalizeLatex(m_latexEdit->toPlainText()) : QString();
+    return m_latexEdit ? MathLayout::stripPreviewMarkers(m_latexEdit->toPlainText()) : QString();
 }
 
 void FreeformFormulaDialog::setSheetSnapshot(const QPixmap& snapshot) {
@@ -810,6 +1041,11 @@ bool FreeformFormulaDialog::eventFilter(QObject* watched, QEvent* event) {
         auto* kev = static_cast<QKeyEvent*>(event);
         if (kev->key() == Qt::Key_Tab || kev->key() == Qt::Key_Backtab) {
             if (selectNextSlot(kev->key() == Qt::Key_Backtab)) {
+                return true;
+            }
+        }
+        if (kev->key() == Qt::Key_Right && (kev->modifiers() & Qt::AltModifier)) {
+            if (exitCurrentBlock()) {
                 return true;
             }
         }
@@ -856,9 +1092,20 @@ void FreeformFormulaDialog::updatePreview() {
     if (!m_preview || !m_latexEdit) {
         return;
     }
-    QString expr = MathLayout::normalizeLatex(m_latexEdit->toPlainText());
-    if (expr.isEmpty()) {
-        expr = QStringLiteral("\\slot");
+    const QString raw = m_latexEdit->toPlainText();
+    const QTextCursor cur = m_latexEdit->textCursor();
+    QString expr;
+    if (raw.trimmed().isEmpty()) {
+        expr = QStringLiteral("\\activeslot");
+    } else {
+        expr = MathLayout::normalizeLatex(
+            buildPreviewWithVisualCursor(raw, cur.selectionStart(), cur.selectionEnd()));
+        if (expr.isEmpty()) {
+            expr = QStringLiteral("\\caret");
+        }
+    }
+    if (m_lblCursorContext) {
+        m_lblCursorContext->setText(describeCursorLocation(raw, cur.selectionStart(), cur.selectionEnd()));
     }
     MathItem item;
     item.latex = expr;

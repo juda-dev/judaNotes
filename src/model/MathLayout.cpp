@@ -221,6 +221,7 @@ struct Node {
         Delimited,
         Matrix,
         Color,
+        Caret,
     };
 
     Kind kind = Kind::Row;
@@ -229,6 +230,7 @@ struct Node {
     QString leftDelim;
     QString rightDelim;
     QColor color;
+    bool isActiveSlot = false;
     bool spacedOperator = false;
 
     QVector<NodePtr> children;
@@ -445,12 +447,20 @@ private:
             ++m_pos;
             const QString cmd = readCommandName();
 
-            if (cmd == QStringLiteral("slot")) {
+            if (cmd == QStringLiteral("slot") || cmd == QStringLiteral("activeslot")) {
                 auto sl = std::make_shared<Node>();
                 sl->kind = Node::Kind::Slot;
+                sl->isActiveSlot = (cmd == QStringLiteral("activeslot"));
                 sl->srcStart = atomStart;
                 sl->srcEnd = m_pos;
                 return sl;
+            }
+            if (cmd == QStringLiteral("caret")) {
+                auto ct = std::make_shared<Node>();
+                ct->kind = Node::Kind::Caret;
+                ct->srcStart = atomStart;
+                ct->srcEnd = m_pos;
+                return ct;
             }
 
             if (cmd == QStringLiteral("frac") || cmd == QStringLiteral("dfrac") || cmd == QStringLiteral("tfrac")) {
@@ -738,6 +748,13 @@ void measureNode(const NodePtr& node, const QString& family, double ptSize) {
             node->width = std::max(8.5, ptSize * 0.68);
             node->ascent = std::max(8.5, fm.capHeight() * 1.05);
             node->descent = std::max(1.5, ptSize * 0.14);
+            return;
+        }
+
+        case Node::Kind::Caret: {
+            node->width = std::max(2.0, ptSize * 0.14);
+            node->ascent = std::max(8.0, fm.capHeight() * 1.02);
+            node->descent = std::max(1.5, fm.descent() * 0.72);
             return;
         }
 
@@ -1060,19 +1077,56 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
         case Node::Kind::Slot: {
             if (showSlots) {
                 p.save();
-                QColor c = p.pen().color();
-                QColor fill = c;
-                fill.setAlpha(20);
-                QColor stroke = c;
-                stroke.setAlpha(165);
-                QPen boxPen(stroke, std::max(0.85, ptSize * 0.065), Qt::DashLine, Qt::RoundCap, Qt::RoundJoin);
-                p.setPen(boxPen);
-                p.setBrush(fill);
-                const QRectF box(leftX + 1.0,
-                                 baselineY - node->ascent + 1.0,
-                                 std::max(6.0, node->width - 2.0),
-                                 std::max(6.0, node->ascent + node->descent * 0.4 - 2.0));
-                p.drawRoundedRect(box, 2.2, 2.2);
+                if (node->isActiveSlot) {
+                    const QColor activeBlue(37, 99, 235);
+                    QColor fill = activeBlue;
+                    fill.setAlpha(58);
+                    QPen boxPen(activeBlue, std::max(1.3, ptSize * 0.09), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+                    p.setPen(boxPen);
+                    p.setBrush(fill);
+                    const QRectF box(leftX + 0.8,
+                                     baselineY - node->ascent + 0.8,
+                                     std::max(6.5, node->width - 1.6),
+                                     std::max(6.5, node->ascent + node->descent * 0.4 - 1.6));
+                    p.drawRoundedRect(box, 2.4, 2.4);
+                } else {
+                    QColor c = p.pen().color();
+                    QColor fill = c;
+                    fill.setAlpha(20);
+                    QColor stroke = c;
+                    stroke.setAlpha(165);
+                    QPen boxPen(stroke, std::max(0.85, ptSize * 0.065), Qt::DashLine, Qt::RoundCap, Qt::RoundJoin);
+                    p.setPen(boxPen);
+                    p.setBrush(fill);
+                    const QRectF box(leftX + 1.0,
+                                     baselineY - node->ascent + 1.0,
+                                     std::max(6.0, node->width - 2.0),
+                                     std::max(6.0, node->ascent + node->descent * 0.4 - 2.0));
+                    p.drawRoundedRect(box, 2.2, 2.2);
+                }
+                p.restore();
+            }
+            return;
+        }
+
+        case Node::Kind::Caret: {
+            if (showSlots) {
+                p.save();
+                const QColor caretCol(37, 99, 235);
+                const double cx = leftX + node->width * 0.5;
+                const double topY = baselineY - node->ascent * 0.96;
+                const double botY = baselineY + node->descent * 0.88;
+                const double bw = std::clamp(ptSize * 0.11, 1.3, 2.4);
+                QColor halo = caretCol;
+                halo.setAlpha(50);
+                p.setPen(Qt::NoPen);
+                p.setBrush(halo);
+                p.drawRoundedRect(QRectF(cx - bw * 1.4, topY, bw * 2.8, botY - topY), 1.5, 1.5);
+                p.setPen(QPen(caretCol, bw, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(cx, topY), QPointF(cx, botY));
+                const double serifW = std::clamp(ptSize * 0.15, 1.6, 3.0);
+                p.drawLine(QPointF(cx - serifW, topY), QPointF(cx + serifW, topY));
+                p.drawLine(QPointF(cx - serifW, botY), QPointF(cx + serifW, botY));
                 p.restore();
             }
             return;
@@ -1389,6 +1443,9 @@ void collectTargets(const NodePtr& node,
             }
             return;
         }
+
+        case Node::Kind::Caret:
+            return;
 
         case Node::Kind::Row: {
             double x = leftX;
@@ -1727,6 +1784,13 @@ void measureAndCollectTargets(const MathItem& item, const QString& norm, QVector
 }
 
 }  // namespace
+
+QString MathLayout::stripPreviewMarkers(const QString& latexWithMarkers) {
+    QString s = latexWithMarkers;
+    s.replace(QStringLiteral("\\activeslot"), QStringLiteral("\\slot"));
+    s.remove(QStringLiteral("\\caret"));
+    return normalizeLatex(s);
+}
 
 QString MathLayout::normalizeLatex(const QString& rawLatex) {
     QString s = rawLatex.trimmed();

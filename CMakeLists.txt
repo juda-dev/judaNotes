@@ -42,6 +42,8 @@ add_library(judanotes_core STATIC
     src/io/NotebookIO.cpp
     src/ui/CanvasWidget.h
     src/ui/CanvasWidget.cpp
+    src/ui/ColorPaletteDialog.h
+    src/ui/ColorPaletteDialog.cpp
     src/ui/MathTemplateDialog.h
     src/ui/MathTemplateDialog.cpp
     src/ui/FreeformFormulaDialog.h

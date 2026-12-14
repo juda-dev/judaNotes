@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QDialog>
+#include <QPointer>
 #include <QRect>
 #include <QString>
 
@@ -48,7 +49,10 @@ public:
     void insertVectorOfSlots(int count, bool squareBrackets = false);
     void insertVectorOfFractions(int count, bool squareBrackets = false);
     void applyPartColor(const QColor& color);
+    void openColorGuideDialog();
+    bool exitCurrentBlock();
     bool selectNextSlot(bool backwards = false);
+    QString currentCursorContextLabel() const;
     void wrapSelectionOrAllInParens();
     void setLatexText(const QString& latex);
 
@@ -81,9 +85,11 @@ private:
     QSpinBox* m_spinMatCols = nullptr;
 
     MathPreviewWidget* m_preview = nullptr;
+    QLabel* m_lblCursorContext = nullptr;
     QLabel* m_lblScaleInfo = nullptr;
     MiniInkPadWidget* m_inkPad = nullptr;
     QLabel* m_lblInkHint = nullptr;
+    QPointer<QDialog> m_activeColorDlg;
 };
 
 }  // namespace judanotes

@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <QTabletEvent>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 
 namespace judanotes {
@@ -167,6 +168,50 @@ void MathPreviewWidget::setPreviewItem(const MathItem& item) {
     update();
 }
 
+void MathPreviewWidget::setInteractiveSelectionState(bool enabled,
+                                                   const MathItem& cleanItem,
+                                                   int selStartClean,
+                                                   int selEndClean) {
+    m_interactive = enabled;
+    m_cleanItem = cleanItem;
+    m_selStartClean = selStartClean;
+    m_selEndClean = selEndClean;
+    setCursor(enabled ? Qt::IBeamCursor : Qt::ArrowCursor);
+    if (enabled) {
+        setToolTip(QStringLiteral("Haz clic sobre cualquier parte para mover allí el cursor, o arrastra para seleccionarla y cambiarle el color / borrarla."));
+    }
+    update();
+}
+
+bool MathPreviewWidget::computeMapping(QRectF& frameOut, double& scaleOut, QPointF& boundsCenterOut) const {
+    frameOut = QRectF(rect()).adjusted(2, 2, -2, -2);
+    if (m_item.latex.trimmed().isEmpty()) {
+        scaleOut = 1.0;
+        boundsCenterOut = QPointF(0.0, 0.0);
+        return false;
+    }
+    MathItem local = m_item;
+    local.pos = QPointF(0.0, 0.0);
+    const QRectF b = MathLayout::bounds(local);
+    const double availW = std::max(40.0, frameOut.width() - 30.0);
+    const double availH = std::max(40.0, frameOut.height() - 24.0);
+    const double fitScale = std::min(availW / std::max(8.0, b.width()),
+                                     availH / std::max(8.0, b.height()));
+    scaleOut = std::clamp(fitScale * 0.86, 0.35, 4.6);
+    boundsCenterOut = b.center();
+    return true;
+}
+
+QPointF MathPreviewWidget::widgetToMathLocal(QPointF widgetPt) const {
+    QRectF frame;
+    double scale = 1.0;
+    QPointF bc;
+    if (!computeMapping(frame, scale, bc)) {
+        return QPointF(0.0, 0.0);
+    }
+    return (widgetPt - frame.center()) / std::max(0.01, scale) + bc;
+}
+
 double MathPreviewWidget::computeScaleForCurrentSize() const {
     if (m_item.latex.trimmed().isEmpty()) {
         return 1.0;
@@ -196,19 +241,13 @@ void MathPreviewWidget::paintEvent(QPaintEvent*) {
     p.save();
     p.setClipRect(frame.adjusted(2, 2, -2, -2));
 
-    if (m_item.latex.trimmed().isEmpty()) {
+    QRectF dummyFrame;
+    double scale = 1.0;
+    QPointF bc;
+    if (!computeMapping(dummyFrame, scale, bc)) {
         p.restore();
         return;
     }
-
-    MathItem local = m_item;
-    local.pos = QPointF(0.0, 0.0);
-    const QRectF b = MathLayout::bounds(local);
-    const double availW = std::max(40.0, frame.width() - 30.0);
-    const double availH = std::max(40.0, frame.height() - 24.0);
-    const double fitScale = std::min(availW / std::max(8.0, b.width()),
-                                     availH / std::max(8.0, b.height()));
-    const double scale = std::clamp(fitScale * 0.86, 0.35, 4.6);
     m_lastScaleUsed = scale;
 
     // Subtle proportional notebook grid lines matching the magnified preview
@@ -221,11 +260,122 @@ void MathPreviewWidget::paintEvent(QPaintEvent*) {
         p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()));
     }
 
+    p.save();
     p.translate(frame.center());
     p.scale(scale, scale);
-    local.pos = QPointF(-b.center().x(), -b.center().y());
+
+    if (m_interactive && m_selEndClean > m_selStartClean && !m_cleanItem.latex.trimmed().isEmpty()) {
+        MathItem cleanLocal = m_cleanItem;
+        cleanLocal.pos = QPointF(0.0, 0.0);
+        const auto targets = MathLayout::hitTargets(cleanLocal);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(59, 130, 246, 56));
+        for (const auto& t : targets) {
+            if (t.srcEnd > m_selStartClean && t.srcStart < m_selEndClean) {
+                p.drawRoundedRect(t.rect.translated(-bc).adjusted(-1.2, -1.0, 1.2, 1.0), 2.5, 2.5);
+            }
+        }
+    }
+
+    MathItem local = m_item;
+    local.pos = QPointF(-bc.x(), -bc.y());
     MathLayout::render(p, local, true);
     p.restore();
+
+    if (m_interactive && m_draggingSel) {
+        const QRectF r = QRectF(m_pressWidgetPt, m_currWidgetPt).normalized();
+        p.setPen(QPen(QColor(37, 99, 235), 1.3, Qt::DashLine));
+        p.setBrush(QColor(59, 130, 246, 36));
+        p.drawRoundedRect(r, 4.0, 4.0);
+    }
+    p.restore();
+}
+
+void MathPreviewWidget::mousePressEvent(QMouseEvent* ev) {
+    if (!m_interactive || ev->button() != Qt::LeftButton || m_cleanItem.latex.trimmed().isEmpty()) {
+        QWidget::mousePressEvent(ev);
+        return;
+    }
+    m_draggingSel = true;
+    m_pressWidgetPt = ev->position();
+    m_currWidgetPt = ev->position();
+    ev->accept();
+}
+
+void MathPreviewWidget::mouseMoveEvent(QMouseEvent* ev) {
+    if (m_interactive && m_draggingSel) {
+        m_currWidgetPt = ev->position();
+        update();
+        ev->accept();
+        return;
+    }
+    QWidget::mouseMoveEvent(ev);
+}
+
+void MathPreviewWidget::mouseReleaseEvent(QMouseEvent* ev) {
+    if (!m_interactive || !m_draggingSel || ev->button() != Qt::LeftButton) {
+        QWidget::mouseReleaseEvent(ev);
+        return;
+    }
+    m_draggingSel = false;
+    m_currWidgetPt = ev->position();
+    update();
+
+    MathItem cleanLocal = m_cleanItem;
+    cleanLocal.pos = QPointF(0.0, 0.0);
+    const auto targets = MathLayout::hitTargets(cleanLocal);
+    if (targets.isEmpty()) {
+        return;
+    }
+
+    const double moveDist = std::hypot(m_currWidgetPt.x() - m_pressWidgetPt.x(),
+                                       m_currWidgetPt.y() - m_pressWidgetPt.y());
+    if (moveDist > 6.0) {
+        const QPointF p1 = widgetToMathLocal(m_pressWidgetPt);
+        const QPointF p2 = widgetToMathLocal(m_currWidgetPt);
+        const QRectF dragRect = QRectF(p1, p2).normalized();
+        int minStart = INT_MAX;
+        int maxEnd = -1;
+        for (const auto& t : targets) {
+            if (t.rect.intersects(dragRect)) {
+                minStart = std::min(minStart, t.srcStart);
+                maxEnd = std::max(maxEnd, t.srcEnd);
+            }
+        }
+        if (maxEnd > minStart) {
+            emit rangeSelected(minStart, maxEnd);
+        }
+    } else {
+        const QPointF pt = widgetToMathLocal(m_currWidgetPt);
+        int bestIdx = -1;
+        double bestArea = 1e18;
+        for (int i = 0; i < targets.size(); ++i) {
+            if (targets[i].rect.adjusted(-4.0, -4.0, 4.0, 4.0).contains(pt)) {
+                const double area = targets[i].rect.width() * targets[i].rect.height();
+                if (area < bestArea) {
+                    bestArea = area;
+                    bestIdx = i;
+                }
+            }
+        }
+        if (bestIdx < 0) {
+            double bestDist = 1e18;
+            for (int i = 0; i < targets.size(); ++i) {
+                const double d = std::hypot(pt.x() - targets[i].rect.center().x(),
+                                            pt.y() - targets[i].rect.center().y());
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+        }
+        if (bestIdx >= 0) {
+            const auto& t = targets[bestIdx];
+            const bool rightHalf = pt.x() >= t.rect.center().x();
+            emit targetClicked(t.srcStart, t.srcEnd, t.isSlot, rightHalf);
+        }
+    }
+    ev->accept();
 }
 
 }  // namespace judanotes

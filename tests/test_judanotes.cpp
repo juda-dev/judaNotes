@@ -4171,6 +4171,86 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         REQUIRE(sawPaletteInFreeform);
         REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\color{#c85a48}")));
 
+        // Verify no unwanted scroll arrow buttons next to 'θ Símbolos' tab
+        auto* paletteTabs = dlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
+        REQUIRE(paletteTabs && !paletteTabs->usesScrollButtons() && paletteTabs->count() == 3);
+
+        // Verify 'Envolver' can be cleanly undone with Undo ('↩ Deshacer'), and '⌫ Borrar bloque' removes whole fraction at once
+        auto* btnUndo = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformUndo"));
+        auto* btnEraseBlock = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformEraseBlock"));
+        auto* btnWrapAll = dlg.findChild<QPushButton*>(QStringLiteral("btnFreeformWrapAll"));
+        REQUIRE(btnUndo && btnEraseBlock && btnWrapAll);
+
+        dlg.setLatexText(QStringLiteral("a = x + \\frac{1}{\\sqrt{6}}"));
+        QTextCursor endC = edit->textCursor();
+        endC.movePosition(QTextCursor::End);
+        edit->setTextCursor(endC);
+        btnWrapAll->click();
+        QApplication::processEvents();
+        REQUIRE(dlg.resultLatex().startsWith(QStringLiteral("\\left(")));
+        REQUIRE(btnUndo->isEnabled());
+        btnUndo->click();
+        QApplication::processEvents();
+        REQUIRE(!dlg.resultLatex().startsWith(QStringLiteral("\\left(")));
+        REQUIRE(dlg.resultLatex() == QStringLiteral("a = x + \\frac{1}{\\sqrt{6}}"));
+
+        // Cursor at end of \frac{1}{\sqrt{6}} -> 1 click on EraseBlock deletes the entire fraction!
+        QTextCursor endFrac = edit->textCursor();
+        endFrac.movePosition(QTextCursor::End);
+        edit->setTextCursor(endFrac);
+        btnEraseBlock->click();
+        QApplication::processEvents();
+        REQUIRE(!dlg.resultLatex().contains(QStringLiteral("\\frac")));
+        REQUIRE(!dlg.resultLatex().contains(QStringLiteral("\\sqrt")));
+        btnUndo->click();
+        QApplication::processEvents();
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\frac{1}{\\sqrt{6}}")));
+
+        // Drag directly across the right side ('x + c') of preview 'a = x + c' -> selects it -> recolor selected part!
+        dlg.setLatexText(QStringLiteral("a = x + c"));
+        QApplication::processEvents();
+        const int pw = preview->width();
+        const int ph = preview->height();
+        QMouseEvent pStart(QEvent::MouseButtonPress, QPointF(pw * 0.56, ph * 0.15),
+                           preview->mapToGlobal(QPointF(pw * 0.56, ph * 0.15)),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent pMove(QEvent::MouseMove, QPointF(pw * 0.90, ph * 0.85),
+                          preview->mapToGlobal(QPointF(pw * 0.90, ph * 0.85)),
+                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent pEnd(QEvent::MouseButtonRelease, QPointF(pw * 0.90, ph * 0.85),
+                         preview->mapToGlobal(QPointF(pw * 0.90, ph * 0.85)),
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(preview, &pStart);
+        QApplication::sendEvent(preview, &pMove);
+        QApplication::sendEvent(preview, &pEnd);
+        QApplication::processEvents();
+        const QString previewSel = edit->textCursor().selectedText();
+        REQUIRE(previewSel.contains(QStringLiteral("c")));
+        REQUIRE(!previewSel.contains(QStringLiteral("a")));
+        REQUIRE(!previewSel.contains(QStringLiteral("=")));
+        dlg.applyPartColor(QColor(43, 76, 126));
+        REQUIRE(dlg.resultLatex().startsWith(QStringLiteral("a =")));
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\color{#2b4c7e}")));
+
+        // Drag across an entire fraction block in preview -> snaps cleanly to balanced \frac{1}{\sqrt{6}}
+        dlg.setLatexText(QStringLiteral("u = \\frac{1}{\\sqrt{6}} + k"));
+        QApplication::processEvents();
+        QMouseEvent fStart(QEvent::MouseButtonPress, QPointF(pw * 0.42, ph * 0.12),
+                           preview->mapToGlobal(QPointF(pw * 0.42, ph * 0.12)),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent fMove(QEvent::MouseMove, QPointF(pw * 0.62, ph * 0.88),
+                          preview->mapToGlobal(QPointF(pw * 0.62, ph * 0.88)),
+                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent fEnd(QEvent::MouseButtonRelease, QPointF(pw * 0.62, ph * 0.88),
+                         preview->mapToGlobal(QPointF(pw * 0.62, ph * 0.88)),
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(preview, &fStart);
+        QApplication::sendEvent(preview, &fMove);
+        QApplication::sendEvent(preview, &fEnd);
+        QApplication::processEvents();
+        const QString fracSel = edit->textCursor().selectedText();
+        REQUIRE(fracSel.count(QLatin1Char('{')) == fracSel.count(QLatin1Char('}')));
+
         // Sheet reference toggle hides & shows cleanly
         btnToggleSheet->click();
         QApplication::processEvents();

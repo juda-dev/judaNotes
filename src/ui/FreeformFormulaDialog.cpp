@@ -22,6 +22,7 @@
 #include <QShortcut>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextCursor>
 #include <QToolButton>
@@ -196,6 +197,142 @@ QString describeCursorLocation(const QString& raw, int selStart, int selEnd) {
     return QStringLiteral("📍 ") + stack.last().label;
 }
 
+int mapCleanPosToRawPos(const QString& raw, const QString& clean, int cleanIdx) {
+    if (raw == clean) {
+        return std::clamp(cleanIdx, 0, static_cast<int>(raw.size()));
+    }
+    // Advance raw & clean together, skipping pure whitespace differences cleanly.
+    int ri = 0;
+    int ci = 0;
+    const int targetC = std::clamp(cleanIdx, 0, static_cast<int>(clean.size()));
+    while (ci < targetC && ri < raw.size()) {
+        if (raw.at(ri) == clean.at(ci)) {
+            ++ri;
+            ++ci;
+        } else if (raw.at(ri).isSpace()) {
+            ++ri;
+        } else if (clean.at(ci).isSpace()) {
+            ++ci;
+        } else {
+            // Fallback: find remaining clean snippet proportionally
+            break;
+        }
+    }
+    return std::clamp(ri, 0, static_cast<int>(raw.size()));
+}
+
+int findMatchingOpenBraceBackward(const QString& s, int closeBracePos) {
+    int depth = 0;
+    for (int i = closeBracePos; i >= 0; --i) {
+        if (s.at(i) == QLatin1Char('}') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) ++depth;
+        else if (s.at(i) == QLatin1Char('{') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+            --depth;
+            if (depth == 0) return i;
+        }
+    }
+    return -1;
+}
+
+int expandPrefixBackwardPastCommand(const QString& s, int openBracePos) {
+    int prefixPos = openBracePos;
+    while (true) {
+        while (prefixPos > 0 && s.at(prefixPos - 1).isSpace()) --prefixPos;
+        if (prefixPos > 0 && s.at(prefixPos - 1) == QLatin1Char('}')) {
+            const int prevOpen = findMatchingOpenBraceBackward(s, prefixPos - 1);
+            if (prevOpen >= 0) {
+                prefixPos = prevOpen;
+                continue;
+            }
+        }
+        if (prefixPos > 0 && s.at(prefixPos - 1) == QLatin1Char(']')) {
+            const int optOpen = s.lastIndexOf(QLatin1Char('['), prefixPos - 1);
+            if (optOpen >= 0) {
+                prefixPos = optOpen;
+                continue;
+            }
+        }
+        break;
+    }
+    if (prefixPos > 0 && (s.at(prefixPos - 1) == QLatin1Char('^') || s.at(prefixPos - 1) == QLatin1Char('_'))) {
+        --prefixPos;
+        if (prefixPos > 0 && s.at(prefixPos - 1).isLetterOrNumber()) {
+            int c = prefixPos - 1;
+            while (c > 0 && s.at(c - 1).isLetter()) --c;
+            if (c > 0 && s.at(c - 1) == QLatin1Char('\\')) prefixPos = c - 1;
+        }
+    } else if (prefixPos > 0 && s.at(prefixPos - 1).isLetter()) {
+        int c = prefixPos - 1;
+        while (c > 0 && s.at(c - 1).isLetter()) --c;
+        if (c > 0 && s.at(c - 1) == QLatin1Char('\\')) prefixPos = c - 1;
+    }
+    return prefixPos;
+}
+
+void snapSpanToBalancedLatex(const QString& s, int& startPos, int& endPos) {
+    startPos = std::clamp(startPos, 0, static_cast<int>(s.size()));
+    endPos = std::clamp(endPos, startPos, static_cast<int>(s.size()));
+
+    for (int pass = 0; pass < 4; ++pass) {
+        bool changed = false;
+        // Expand backward across unmatched closing '}' or forward across unmatched opening '{'
+        int depth = 0;
+        for (int i = startPos; i < endPos; ++i) {
+            if (s.at(i) == QLatin1Char('{') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+                ++depth;
+            } else if (s.at(i) == QLatin1Char('}') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+                if (depth == 0) {
+                    const int openIdx = findMatchingOpenBraceBackward(s, i);
+                    if (openIdx >= 0 && openIdx < startPos) {
+                        startPos = expandPrefixBackwardPastCommand(s, openIdx);
+                        changed = true;
+                        break;
+                    }
+                } else {
+                    --depth;
+                }
+            }
+        }
+        if (depth > 0) {
+            int rem = depth;
+            for (int i = endPos; i < s.size() && rem > 0; ++i) {
+                if (s.at(i) == QLatin1Char('{') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) ++rem;
+                else if (s.at(i) == QLatin1Char('}') && (i == 0 || s.at(i - 1) != QLatin1Char('\\'))) {
+                    --rem;
+                    if (rem == 0) {
+                        endPos = i + 1;
+                        // Also include immediately following chained {arg} of same command (e.g. denominator of \frac)
+                        while (endPos < s.size() && s.at(endPos) == QLatin1Char('{')) {
+                            int d2 = 0;
+                            for (int j = endPos; j < s.size(); ++j) {
+                                if (s.at(j) == QLatin1Char('{') && (j == 0 || s.at(j - 1) != QLatin1Char('\\'))) ++d2;
+                                else if (s.at(j) == QLatin1Char('}') && (j == 0 || s.at(j - 1) != QLatin1Char('\\'))) {
+                                    --d2;
+                                    if (d2 == 0) { endPos = j + 1; break; }
+                                }
+                            }
+                            if (d2 != 0) break;
+                        }
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        // Check if startPos landed inside '{...}' whose command prefix sits right before (e.g. '1' of '\frac{1}{\sqrt{6}}')
+        if (startPos > 0 && s.at(startPos - 1) == QLatin1Char('{') && endPos < s.size() && s.at(endPos) == QLatin1Char('}')) {
+            int pfx = expandPrefixBackwardPastCommand(s, startPos - 1);
+            if (pfx < startPos - 1) {
+                startPos = pfx;
+                ++endPos;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
+}
+
 }  // namespace
 
 FreeformFormulaDialog::FreeformFormulaDialog(const QString& fontFamily,
@@ -362,7 +499,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     // Card B: Categorized Inline Snippets (No extra dialogs)
     buildTemplatesTabs(editorPane, leftCol);
 
-    // Card C: Equation Composition Box + Visual Block Exit / Next Slot Navigation
+    // Card C: Equation Composition Box + Undo / Erase Block / Visual Block Navigation
     auto* grpExpr = new QFrame(editorPane);
     grpExpr->setObjectName(QStringLiteral("cardPanel"));
     grpExpr->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
@@ -371,32 +508,48 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     exprLay->setSpacing(6);
 
     auto* exprTop = new QHBoxLayout();
-    exprTop->setSpacing(5);
-    auto* lblExpr = new QLabel(QStringLiteral("Expresión (Tab = siguiente · Alt+→ = salir bloque):"), grpExpr);
+    exprTop->setSpacing(4);
+    auto* lblExpr = new QLabel(QStringLiteral("Expresión:"), grpExpr);
     lblExpr->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
     exprTop->addWidget(lblExpr);
     exprTop->addStretch(1);
 
-    auto* btnExitBlock = new QPushButton(QStringLiteral("↪ Salir bloque"), grpExpr);
+    auto* btnUndoExpr = new QPushButton(QStringLiteral("↩ Deshacer"), grpExpr);
+    btnUndoExpr->setObjectName(QStringLiteral("btnFreeformUndo"));
+    btnUndoExpr->setFocusPolicy(Qt::NoFocus);
+    btnUndoExpr->setEnabled(false);
+    btnUndoExpr->setToolTip(QStringLiteral("Deshacer el último cambio (Ctrl+Z)"));
+
+    auto* btnEraseBlock = new QPushButton(QStringLiteral("⌫ Borrar bloque"), grpExpr);
+    btnEraseBlock->setObjectName(QStringLiteral("btnFreeformEraseBlock"));
+    btnEraseBlock->setFocusPolicy(Qt::NoFocus);
+    btnEraseBlock->setToolTip(QStringLiteral("Borrar la parte seleccionada o el bloque anterior completo (fracción, raíz, paréntesis…)"));
+    btnEraseBlock->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; padding: 4px 8px; }"
+        "QPushButton:hover { background: #502b36; }"));
+
+    auto* btnExitBlock = new QPushButton(QStringLiteral("↪ Salir"), grpExpr);
     btnExitBlock->setObjectName(QStringLiteral("btnFreeformExitBlock"));
     btnExitBlock->setFocusPolicy(Qt::NoFocus);
-    btnExitBlock->setToolTip(QStringLiteral("Salir de la raíz, fracción o paréntesis actual para escribir coma u otro término después (Alt+→)"));
+    btnExitBlock->setToolTip(QStringLiteral("Salir de la raíz, fracción o paréntesis actual para escribir después (Alt+→)"));
     btnExitBlock->setStyleSheet(QStringLiteral(
         "QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 4px 8px; }"
         "QPushButton:hover { background: #2d4466; }"));
 
-    auto* btnNextSlot = new QPushButton(QStringLiteral("⏭ Siguiente [ ]"), grpExpr);
+    auto* btnNextSlot = new QPushButton(QStringLiteral("⏭ Sig. [ ]"), grpExpr);
     btnNextSlot->setObjectName(QStringLiteral("btnFreeformNextSlot"));
     btnNextSlot->setFocusPolicy(Qt::NoFocus);
     btnNextSlot->setToolTip(QStringLiteral("Ir al siguiente hueco [ ] o salir del bloque si ya no quedan huecos (Tab)"));
 
-    auto* btnWrapAll = new QPushButton(QStringLiteral("( … ) Envolver todo"), grpExpr);
+    auto* btnWrapAll = new QPushButton(QStringLiteral("( … ) Envolver"), grpExpr);
     btnWrapAll->setObjectName(QStringLiteral("btnFreeformWrapAll"));
     btnWrapAll->setFocusPolicy(Qt::NoFocus);
 
     auto* btnClearExpr = new QPushButton(QStringLiteral("Limpiar"), grpExpr);
     btnClearExpr->setFocusPolicy(Qt::NoFocus);
 
+    exprTop->addWidget(btnUndoExpr);
+    exprTop->addWidget(btnEraseBlock);
     exprTop->addWidget(btnExitBlock);
     exprTop->addWidget(btnNextSlot);
     exprTop->addWidget(btnWrapAll);
@@ -512,11 +665,26 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     connect(m_latexEdit, &QPlainTextEdit::textChanged, this, &FreeformFormulaDialog::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::cursorPositionChanged, this, &FreeformFormulaDialog::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::selectionChanged, this, &FreeformFormulaDialog::updatePreview);
+    connect(m_latexEdit, &QPlainTextEdit::undoAvailable, btnUndoExpr, &QPushButton::setEnabled);
+    connect(m_preview, &MathPreviewWidget::targetClicked, this,
+            [this](int startC, int endC, bool isSlot, bool rightEdge) {
+                jumpCursorFromPreviewHit(startC, endC, isSlot, rightEdge);
+            });
+    connect(m_preview, &MathPreviewWidget::rangeSelected, this,
+            [this](int startC, int endC) {
+                selectRangeInPreviewCoords(startC, endC);
+            });
+    connect(btnUndoExpr, &QPushButton::clicked, this, &FreeformFormulaDialog::undoLastEdit);
+    connect(btnEraseBlock, &QPushButton::clicked, this, &FreeformFormulaDialog::eraseBlockOrSelection);
     connect(btnExitBlock, &QPushButton::clicked, this, [this]() { exitCurrentBlock(); });
     connect(btnNextSlot, &QPushButton::clicked, this, [this]() { selectNextSlot(false); });
     connect(btnWrapAll, &QPushButton::clicked, this, &FreeformFormulaDialog::wrapSelectionOrAllInParens);
     connect(btnClearExpr, &QPushButton::clicked, this, [this]() {
-        m_latexEdit->clear();
+        QTextCursor c = m_latexEdit->textCursor();
+        c.beginEditBlock();
+        c.select(QTextCursor::Document);
+        c.removeSelectedText();
+        c.endEditBlock();
         m_latexEdit->setFocus();
     });
 
@@ -548,6 +716,9 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
 void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* leftCol) {
     auto* tabs = new QTabWidget(parent);
+    tabs->setObjectName(QStringLiteral("freeformPaletteTabs"));
+    tabs->setUsesScrollButtons(false);
+    tabs->tabBar()->setExpanding(false);
 
     auto makeSnippetBtn = [this](QWidget* p, const QString& label, const QString& latex, const QString& objName = QString()) {
         auto* b = new QToolButton(p);
@@ -593,10 +764,9 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     }
     bLay->addLayout(gStruct);
 
-    // Quick Punctuation / Comas / Operators Row (vital for separating terms & vector components)
-    auto* opRow = new QHBoxLayout();
-    opRow->setSpacing(4);
-    opRow->addWidget(new QLabel(QStringLiteral("Separar/Operar:"), tabBasic));
+    // Quick Punctuation / Comas / Operators Grid (2 compact rows so left panel never overflows tab bar width)
+    auto* gOps = new QGridLayout();
+    gOps->setSpacing(4);
     const QList<QPair<QString, QString>> quickOps = {
         {QStringLiteral(", (coma)"), QStringLiteral(", ")},
         {QStringLiteral("="), QStringLiteral(" = ")},
@@ -613,15 +783,13 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("→"), QStringLiteral(" \\to ")},
         {QStringLiteral("⇒"), QStringLiteral(" \\Rightarrow ")},
     };
-    for (const auto& op : quickOps) {
+    for (int i = 0; i < quickOps.size(); ++i) {
+        const auto& op = quickOps[i];
         auto* btn = makeSnippetBtn(tabBasic, op.first, op.second,
                                    op.second == QStringLiteral(", ") ? QStringLiteral("btnFreeformComma") : QString());
-        btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
-        btn->setMinimumWidth(op.first.size() > 2 ? 58 : 26);
-        opRow->addWidget(btn);
+        gOps->addWidget(btn, i / 7, i % 7);
     }
-    opRow->addStretch(1);
-    bLay->addLayout(opRow);
+    bLay->addLayout(gOps);
 
     // Unlimited N-Component Vector / Fraction Tuple Builder
     auto* vecRow = new QHBoxLayout();
@@ -655,7 +823,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     connect(btnVecFracs, &QPushButton::clicked, this, [this]() { insertVectorOfFractions(m_spinVecCount->value(), false); });
     connect(btnVecBrk, &QPushButton::clicked, this, [this]() { insertVectorOfSlots(m_spinVecCount->value(), true); });
 
-    tabs->addTab(tabBasic, QStringLiteral("Vector, Fracciones y Básico"));
+    tabs->addTab(tabBasic, QStringLiteral("Básico / Vectores"));
 
     // Tab 2: Calculus, Trig, Matrices & Piecewise Functions
     auto* tabCalc = new QWidget(tabs);
@@ -727,7 +895,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     connect(btnBMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("bmatrix")); });
     connect(btnCases, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(true, QStringLiteral("cases")); });
 
-    tabs->addTab(tabCalc, QStringLiteral("Cálculo, Matrices y Funciones"));
+    tabs->addTab(tabCalc, QStringLiteral("Cálculo / Matrices"));
 
     // Tab 3: Complete Inline Symbols Grid
     auto* tabSym = new QWidget(tabs);
@@ -765,7 +933,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     }
     sLay->addLayout(gSym);
     sLay->addStretch(1);
-    tabs->addTab(tabSym, QStringLiteral("θ Símbolos (Griegos, Conjuntos…)"));
+    tabs->addTab(tabSym, QStringLiteral("θ Símbolos"));
 
     leftCol->addWidget(tabs);
 }
@@ -972,6 +1140,208 @@ QString FreeformFormulaDialog::currentCursorContextLabel() const {
     return describeCursorLocation(m_latexEdit->toPlainText(), cur.selectionStart(), cur.selectionEnd());
 }
 
+void FreeformFormulaDialog::undoLastEdit() {
+    if (!m_latexEdit) {
+        return;
+    }
+    m_latexEdit->undo();
+    m_latexEdit->setFocus();
+}
+
+bool FreeformFormulaDialog::eraseBlockOrSelection() {
+    if (!m_latexEdit) {
+        return false;
+    }
+    QString txt = m_latexEdit->toPlainText();
+    if (txt.isEmpty()) {
+        return false;
+    }
+    QTextCursor cur = m_latexEdit->textCursor();
+    int delStart = -1;
+    int delEnd = -1;
+    bool replaceWithSlot = false;
+
+    const QString sel = cur.selectedText();
+    if (cur.hasSelection() && sel != QStringLiteral("\\slot")) {
+        delStart = cur.selectionStart();
+        delEnd = cur.selectionEnd();
+        // If user selected ONLY the body of \color{#...}{body}, include the \color{#...}{...} wrapper cleanly if trailing/leading matches, OR check structural {}
+        if (delStart > 0 && delEnd < txt.size() &&
+            txt.at(delStart - 1) == QLatin1Char('{') && txt.at(delEnd) == QLatin1Char('}')) {
+            replaceWithSlot = true;
+        }
+    } else {
+        int endPos = cur.hasSelection() ? cur.selectionEnd() : cur.position();
+        while (endPos > 0 && txt.at(endPos - 1).isSpace()) {
+            --endPos;
+        }
+        if (endPos <= 0) {
+            return false;
+        }
+        delEnd = endPos;
+        const int origEnd = cur.hasSelection() ? cur.selectionEnd() : cur.position();
+
+        // Check closing \right<delim> -> erase matching \left<delim>...\right<delim>
+        bool matchedDelimiter = false;
+        const int rIdx = txt.lastIndexOf(QStringLiteral("\\right"), endPos);
+        if (rIdx >= 0) {
+            int afterR = rIdx + 6;
+            if (afterR < txt.size() && txt.at(afterR) == QLatin1Char('\\')) ++afterR;
+            if (afterR < txt.size()) ++afterR;
+            if (afterR == endPos) {
+                int balance = 0;
+                for (int k = rIdx; k >= 0; --k) {
+                    if (txt.mid(k).startsWith(QStringLiteral("\\right"))) ++balance;
+                    else if (txt.mid(k).startsWith(QStringLiteral("\\left"))) {
+                        --balance;
+                        if (balance == 0) {
+                            delStart = k;
+                            delEnd = origEnd;
+                            matchedDelimiter = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!matchedDelimiter) {
+            if (txt.at(endPos - 1) == QLatin1Char('}') && (endPos < 2 || txt.at(endPos - 2) != QLatin1Char('\\'))) {
+                int openPos = findMatchingOpenBraceBackward(txt, endPos - 1);
+                if (openPos >= 0) {
+                    int prefixPos = openPos;
+                    // Walk across chained arguments of the same command: e.g. \frac{a}{b}, \color{#...}{b}, \sqrt[n]{a}, x_{a}^{b}, \int_{a}^{b}
+                    while (true) {
+                        while (prefixPos > 0 && txt.at(prefixPos - 1).isSpace()) --prefixPos;
+                        if (prefixPos > 0 && txt.at(prefixPos - 1) == QLatin1Char('}')) {
+                            const int prevOpen = findMatchingOpenBraceBackward(txt, prefixPos - 1);
+                            if (prevOpen >= 0) {
+                                prefixPos = prevOpen;
+                                continue;
+                            }
+                        }
+                        if (prefixPos > 0 && txt.at(prefixPos - 1) == QLatin1Char(']')) {
+                            const int optOpen = txt.lastIndexOf(QLatin1Char('['), prefixPos - 1);
+                            if (optOpen >= 0) {
+                                prefixPos = optOpen;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    // Include leading command/script marker (^, _, \frac, \sqrt, \color, \left, \vec, \int, etc.)
+                    int pStart = prefixPos;
+                    if (pStart > 0 && (txt.at(pStart - 1) == QLatin1Char('^') || txt.at(pStart - 1) == QLatin1Char('_'))) {
+                        --pStart;
+                        // If subscript/superscript attached to base command/char (e.g. x^{2} or \int_{a}^{b})
+                        if (pStart > 0 && txt.at(pStart - 1).isLetterOrNumber()) {
+                            int cmdCheck = pStart - 1;
+                            while (cmdCheck > 0 && txt.at(cmdCheck - 1).isLetter()) --cmdCheck;
+                            if (cmdCheck > 0 && txt.at(cmdCheck - 1) == QLatin1Char('\\')) {
+                                pStart = cmdCheck - 1;
+                            }
+                        }
+                    } else if (pStart > 0 && txt.at(pStart - 1).isLetter()) {
+                        int k = pStart - 1;
+                        while (k > 0 && txt.at(k - 1).isLetter()) --k;
+                        if (k > 0 && txt.at(k - 1) == QLatin1Char('\\')) {
+                            pStart = k - 1;
+                            // If this was \left( ... \right) ending inside?, we only land here for {} commands.
+                        }
+                    }
+                    delStart = pStart;
+                    delEnd = origEnd;
+                }
+            } else if (endPos >= 5 && txt.mid(endPos - 5, 5) == QStringLiteral("\\slot")) {
+                delStart = endPos - 5;
+                delEnd = origEnd;
+            } else if (endPos >= 2) {
+                // Single LaTeX command (\theta, \cdot, \infty) or character
+                int k = endPos;
+                if (txt.at(k - 1).isLetter()) {
+                    int c = k - 1;
+                    while (c > 0 && txt.at(c - 1).isLetter()) --c;
+                    if (c > 0 && txt.at(c - 1) == QLatin1Char('\\')) {
+                        delStart = c - 1;
+                    } else {
+                        delStart = endPos - 1;
+                    }
+                } else {
+                    delStart = endPos - 1;
+                }
+                delEnd = origEnd;
+            } else {
+                delStart = 0;
+                delEnd = origEnd;
+            }
+        }
+        if (delStart > 0 && delEnd < txt.size() &&
+            txt.at(delStart - 1) == QLatin1Char('{') && txt.at(delEnd) == QLatin1Char('}')) {
+            replaceWithSlot = true;
+        }
+    }
+
+    if (delStart < 0 || delEnd <= delStart) {
+        return false;
+    }
+
+    QTextCursor editCur = m_latexEdit->textCursor();
+    editCur.beginEditBlock();
+    editCur.setPosition(delStart);
+    editCur.setPosition(delEnd, QTextCursor::KeepAnchor);
+    if (replaceWithSlot) {
+        editCur.insertText(QStringLiteral("\\slot"));
+        editCur.setPosition(delStart);
+        editCur.setPosition(delStart + 5, QTextCursor::KeepAnchor);
+    } else {
+        editCur.removeSelectedText();
+    }
+    editCur.endEditBlock();
+    m_latexEdit->setTextCursor(editCur);
+    m_latexEdit->setFocus();
+    return true;
+}
+
+void FreeformFormulaDialog::jumpCursorFromPreviewHit(int cleanStart, int cleanEnd, bool isSlot, bool rightEdge) {
+    if (!m_latexEdit) {
+        return;
+    }
+    const QString raw = m_latexEdit->toPlainText();
+    const QString clean = MathLayout::stripPreviewMarkers(raw);
+    const int rawStart = mapCleanPosToRawPos(raw, clean, cleanStart);
+    const int rawEnd = mapCleanPosToRawPos(raw, clean, cleanEnd);
+
+    QTextCursor cur = m_latexEdit->textCursor();
+    if (isSlot && rawEnd > rawStart) {
+        cur.setPosition(rawStart);
+        cur.setPosition(rawEnd, QTextCursor::KeepAnchor);
+    } else {
+        cur.setPosition(rightEdge ? rawEnd : rawStart);
+    }
+    m_latexEdit->setTextCursor(cur);
+    m_latexEdit->setFocus();
+}
+
+void FreeformFormulaDialog::selectRangeInPreviewCoords(int cleanStart, int cleanEnd) {
+    if (!m_latexEdit || cleanEnd <= cleanStart) {
+        return;
+    }
+    const QString raw = m_latexEdit->toPlainText();
+    const QString clean = MathLayout::stripPreviewMarkers(raw);
+    int rawStart = mapCleanPosToRawPos(raw, clean, cleanStart);
+    int rawEnd = mapCleanPosToRawPos(raw, clean, cleanEnd);
+    if (rawEnd < rawStart) {
+        std::swap(rawStart, rawEnd);
+    }
+    snapSpanToBalancedLatex(raw, rawStart, rawEnd);
+
+    QTextCursor cur = m_latexEdit->textCursor();
+    cur.setPosition(rawStart);
+    cur.setPosition(rawEnd, QTextCursor::KeepAnchor);
+    m_latexEdit->setTextCursor(cur);
+    m_latexEdit->setFocus();
+}
+
 void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
     if (!m_latexEdit) {
         return;
@@ -981,7 +1351,9 @@ void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
     if (!sel.isEmpty()) {
         const QString wrapped = MathLayout::wrapInScaledDelimiters(sel);
         if (!wrapped.isEmpty()) {
+            cur.beginEditBlock();
             cur.insertText(wrapped);
+            cur.endEditBlock();
         }
         m_latexEdit->setFocus();
         return;
@@ -993,7 +1365,10 @@ void FreeformFormulaDialog::wrapSelectionOrAllInParens() {
     }
     const QString wrapped = MathLayout::wrapInScaledDelimiters(full);
     if (!wrapped.isEmpty()) {
-        m_latexEdit->setPlainText(wrapped);
+        cur.beginEditBlock();
+        cur.select(QTextCursor::Document);
+        cur.insertText(wrapped);
+        cur.endEditBlock();
     }
     m_latexEdit->setFocus();
 }
@@ -1113,6 +1488,29 @@ void FreeformFormulaDialog::updatePreview() {
     item.color = m_baseInkColor;
     item.fontSize = m_fontSizePt;
     m_preview->setPreviewItem(item);
+
+    MathItem cleanItem = item;
+    cleanItem.latex = MathLayout::stripPreviewMarkers(raw);
+    int selStartClean = -1;
+    int selEndClean = -1;
+    if (cur.hasSelection() && cur.selectedText() != QStringLiteral("\\slot")) {
+        // Compute approximate corresponding span inside normalized clean string
+        const QString& clean = cleanItem.latex;
+        const int a = cur.selectionStart();
+        const int b = cur.selectionEnd();
+        selStartClean = std::clamp(a - static_cast<int>(raw.left(a).count(QLatin1Char(' ')) - clean.left(std::min<int>(a, clean.size())).count(QLatin1Char(' '))),
+                                   0, static_cast<int>(clean.size()));
+        const QString selText = MathLayout::stripPreviewMarkers(raw.mid(a, b - a));
+        const int exactPos = clean.indexOf(selText, std::max(0, a - 12));
+        if (exactPos >= 0) {
+            selStartClean = exactPos;
+            selEndClean = exactPos + selText.size();
+        } else {
+            selStartClean = std::clamp(a, 0, static_cast<int>(clean.size()));
+            selEndClean = std::clamp(b, selStartClean, static_cast<int>(clean.size()));
+        }
+    }
+    m_preview->setInteractiveSelectionState(true, cleanItem, selStartClean, selEndClean);
 
     if (m_lblScaleInfo) {
         const double scalePct = m_preview->computeScaleForCurrentSize() * 100.0;

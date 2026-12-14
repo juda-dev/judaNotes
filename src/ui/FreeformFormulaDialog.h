@@ -51,6 +51,8 @@ public:
     void applyPartColor(const QColor& color);
     void openColorGuideDialog();
     bool exitCurrentBlock();
+    bool eraseBlockOrSelection();
+    void undoLastEdit();
     bool selectNextSlot(bool backwards = false);
     QString currentCursorContextLabel() const;
     void wrapSelectionOrAllInParens();
@@ -67,6 +69,8 @@ private:
     void setupUi(const QString& initialLatex);
     void buildTemplatesTabs(QWidget* parent, QVBoxLayout* leftCol);
     void insertMatrixOrCases(bool isPiecewise, const QString& envName);
+    void jumpCursorFromPreviewHit(int cleanStart, int cleanEnd, bool isSlot, bool rightEdge);
+    void selectRangeInPreviewCoords(int cleanStart, int cleanEnd);
 
     QString m_fontFamily;
     QColor m_baseInkColor = QColor(18, 22, 32);

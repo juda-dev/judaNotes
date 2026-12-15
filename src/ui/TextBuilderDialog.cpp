@@ -935,7 +935,10 @@ void TextBuilderDialog::refreshComposerBarControls() {
         m_btnComposerClear->setEnabled(!m_composer->committedPieces().isEmpty() || m_composer->lineCount() > 1);
     }
     if (m_composerScroll) {
-        m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+        const int targetH = m_composer->preferredMaxViewportHeight();
+        if (m_composerScroll->minimumHeight() != targetH || m_composerScroll->maximumHeight() != targetH) {
+            m_composerScroll->setFixedHeight(targetH);
+        }
     }
 }
 

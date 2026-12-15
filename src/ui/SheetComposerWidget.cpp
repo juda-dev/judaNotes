@@ -175,7 +175,7 @@ double SheetComposerWidget::totalHeightPt() const {
 int SheetComposerWidget::preferredMaxViewportHeight() const {
     const double sc = currentScale();
     const int desiredPx = static_cast<int>(std::ceil(totalHeightPt() * sc)) + 2;
-    const int capPx = (m_lineCount <= 1) ? 74 : 168;
+    const int capPx = (m_lineCount <= 1) ? 116 : 188;
     return std::clamp(desiredPx, 60, capPx);
 }
 
@@ -185,8 +185,10 @@ QSize SheetComposerWidget::sizeHint() const {
 }
 
 void SheetComposerWidget::syncFixedHeight() {
+    const int curW = std::max(360, width());
+    m_lastHeightCalcWidth = curW;
     const double sc = currentScale();
-    const int pxH = std::max(60, static_cast<int>(std::ceil(totalHeightPt() * sc)));
+    const int pxH = std::max(58, static_cast<int>(std::ceil(totalHeightPt() * sc)));
     if (std::abs(height() - pxH) > 2 || minimumHeight() != pxH) {
         setMinimumHeight(pxH);
         setMaximumHeight(pxH);
@@ -309,7 +311,9 @@ void SheetComposerWidget::paintEvent(QPaintEvent* ev) {
 
 void SheetComposerWidget::resizeEvent(QResizeEvent* ev) {
     QWidget::resizeEvent(ev);
-    if (ev && ev->size().width() != ev->oldSize().width()) {
+    if (ev && (m_lastHeightCalcWidth < 0 || std::abs(ev->size().width() - m_lastHeightCalcWidth) > 24)) {
+        const int targetW = ev->size().width();
+        m_lastHeightCalcWidth = targetW;
         QTimer::singleShot(0, this, [this]() {
             syncFixedHeight();
             emit layoutHeightChanged();

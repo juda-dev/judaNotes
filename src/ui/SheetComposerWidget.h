@@ -92,6 +92,7 @@ private:
     bool m_dragging = false;
     bool m_didDragMove = false;
     int m_dragCommittedIdx = -1;  // -2 = dragging active, >=0 = committed index
+    int m_lastHeightCalcWidth = -1;
     QPointF m_dragStartPagePt;
     QPointF m_dragOrigAnchor;
 };

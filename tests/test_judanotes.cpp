@@ -5015,6 +5015,21 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
         REQUIRE(comp && scroll && btnAddLine && btnRemLine && btnCommit && edit);
 
+        // Zero scrollbar-width oscillation across laptop/desktop dialog widths (regression for 74px threshold)
+        int layoutChanges = 0;
+        QObject::connect(comp, &SheetComposerWidget::layoutHeightChanged, comp, [&]() { ++layoutChanges; });
+        for (int testW : {940, 960, 980, 1020, 1140, 1280}) {
+            layoutChanges = 0;
+            fdlg.resize(testW, 690);
+            QApplication::processEvents();
+            QEventLoop settle;
+            QTimer::singleShot(30, &settle, &QEventLoop::quit);
+            settle.exec();
+            REQUIRE(layoutChanges <= 2);
+        }
+        fdlg.resize(1040, 680);
+        QApplication::processEvents();
+
         // Starts compact at 1 single line
         REQUIRE(comp->lineCount() == 1);
         REQUIRE(scroll->height() <= 96);

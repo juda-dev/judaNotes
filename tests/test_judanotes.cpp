@@ -11,6 +11,7 @@
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
 #include "ui/SheetReferenceWidget.h"
+#include "ui/TextBuilderDialog.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -4844,6 +4845,151 @@ static void testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus() {
     std::cout << "[PASS] testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus\n";
 }
 
+static void testEditSelectedFormulaAndTextBuilderDialog() {
+    // 1) TextBuilderDialog: typing, wrapping selection in ( ), per-word coloring, .jdnote roundtrip & single-letter erase
+    {
+        TextBuilderDialog dlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        auto* ed = dlg.findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
+        REQUIRE(ed != nullptr);
+        ed->setPlainText(QStringLiteral("Escalar: es real"));
+
+        // Color "Escalar:" navy blue
+        QTextCursor c1 = ed->textCursor();
+        c1.setPosition(0);
+        c1.setPosition(8, QTextCursor::KeepAnchor);
+        ed->setTextCursor(c1);
+        dlg.applySelectionOrCursorColor(QColor(43, 76, 126));
+
+        // Wrap "real" in parentheses via pair-wrap
+        QTextCursor c2 = ed->textCursor();
+        c2.setPosition(12);
+        c2.setPosition(16, QTextCursor::KeepAnchor);
+        ed->setTextCursor(c2);
+        dlg.insertPairOrWrap(QStringLiteral("("), QStringLiteral(")"));
+
+        const TextItem built = dlg.resultTextItem();
+        REQUIRE(built.text == QStringLiteral("Escalar: es (real)"));
+        REQUIRE(built.colorSpans.size() >= 2);
+        REQUIRE(built.colorSpans[0].color == QColor(43, 76, 126));
+
+        // Roundtrip .jdnote save/load preserves colorSpans
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("rich_text.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("RichTextTest");
+        Page pg;
+        TextItem placed = built;
+        placed.id = nextItemId();
+        placed.pos = QPointF(80.0, 120.0);
+        pg.texts.push_back(placed);
+        nb.pages.push_back(pg);
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        Notebook reloaded;
+        REQUIRE(NotebookIO::loadNotebook(jdPath, reloaded));
+        REQUIRE(reloaded.pages[0].texts.size() == 1);
+        REQUIRE(reloaded.pages[0].texts[0].text == QStringLiteral("Escalar: es (real)"));
+        REQUIRE(reloaded.pages[0].texts[0].colorSpans.size() == built.colorSpans.size());
+        REQUIRE(reloaded.pages[0].texts[0].colorSpans[0].color == QColor(43, 76, 126));
+    }
+
+    // 2) MainWindow: "Editar fórmula seleccionada…" in Fórmulas menu AND Writing Pen dropdown
+    //    ("Constructor de texto" + "Editar texto seleccionado…") work on selected single & multi items!
+    {
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("edit_builders_test.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("EditBuilders");
+        Page pg;
+        pg.maths.push_back({nextItemId(), QPointF(70.0, 90.0), QStringLiteral("\\frac{1}{2}"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        pg.texts.push_back({nextItemId(), QPointF(70.0, 200.0), QStringLiteral("Vector:"), QColor(43, 76, 126), 15.0, QStringLiteral("Coming Soon"), {}});
+        pg.texts.push_back({nextItemId(), QPointF(145.0, 200.0), QStringLiteral("flecha con magnitud"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon"), {}});
+        nb.pages.push_back(pg);
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        MainWindow win(jdPath);
+        win.resize(1280, 780);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* actEditMath = win.findChild<QAction*>(QStringLiteral("actEditSelectedMath"));
+        auto* actOpenText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilder"));
+        auto* actEditText = win.findChild<QAction*>(QStringLiteral("actEditSelectedText"));
+        REQUIRE(canvas && actEditMath && actOpenText && actEditText);
+
+        // Select the single formula and edit it from Fórmulas dropdown action
+        canvas->selectAllOnCurrentPage();
+        bool sawMathDlg = false;
+        QTimer::singleShot(40, [&]() {
+            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
+            if (!fdlg || !fdlg->isVisible()) {
+                return;
+            }
+            sawMathDlg = true;
+            REQUIRE(fdlg->resultLatex().contains(QStringLiteral("\\frac{1}{2}")));
+            fdlg->setLatexText(QStringLiteral("\\frac{3}{4} + x"));
+            fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
+        });
+        actEditMath->trigger();
+        REQUIRE(sawMathDlg);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4}+x") ||
+                canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4} + x"));
+
+        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") in TextBuilderDialog
+        canvas->selectAllOnCurrentPage();
+        bool sawEditTextDlg = false;
+        QTimer::singleShot(40, [&]() {
+            auto* tdlg = win.findChild<TextBuilderDialog*>(QStringLiteral("TextBuilderDialog"));
+            if (!tdlg || !tdlg->isVisible()) {
+                return;
+            }
+            sawEditTextDlg = true;
+            REQUIRE(tdlg->hasSheetSnapshot());
+            auto* ed = tdlg->findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
+            REQUIRE(ed != nullptr);
+            REQUIRE(ed->toPlainText() == QStringLiteral("Vector: flecha con magnitud"));
+            const TextItem seedCheck = tdlg->resultTextItem();
+            REQUIRE(seedCheck.colorSpans.size() >= 2);
+            REQUIRE(seedCheck.colorSpans[0].color == QColor(43, 76, 126));
+
+            QTextCursor endC = ed->textCursor();
+            endC.movePosition(QTextCursor::End);
+            ed->setTextCursor(endC);
+            tdlg->insertTextToken(QStringLiteral(" y dirección"));
+            tdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptTextBuilder"))->click();
+        });
+        actEditText->trigger();
+        REQUIRE(sawEditTextDlg);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Vector: flecha con magnitud y dirección"));
+        REQUIRE(canvas->notebook()->pages[0].texts[0].colorSpans.size() >= 2);
+
+        // Open blank TextBuilderDialog from Writing Pen dropdown ("Constructor de texto…") and insert
+        bool sawNewTextDlg = false;
+        QTimer::singleShot(40, [&]() {
+            auto* tdlg = win.findChild<TextBuilderDialog*>(QStringLiteral("TextBuilderDialog"));
+            if (!tdlg || !tdlg->isVisible()) {
+                return;
+            }
+            sawNewTextDlg = true;
+            auto* ed = tdlg->findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
+            REQUIRE(ed != nullptr);
+            ed->setPlainText(QStringLiteral("Nota nueva"));
+            tdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptTextBuilder"))->click();
+        });
+        actOpenText->trigger();
+        REQUIRE(sawNewTextDlg);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].texts[1].text == QStringLiteral("Nota nueva"));
+    }
+
+    std::cout << "[PASS] testEditSelectedFormulaAndTextBuilderDialog\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4884,6 +5030,7 @@ int main(int argc, char* argv[]) {
     testSqrtAndMathNoBrushLeakAfterSinglePointStroke();
     testAngleBracketsInTemplatesFreeformAndCanvas();
     testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus();
+    testEditSelectedFormulaAndTextBuilderDialog();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

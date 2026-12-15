@@ -138,6 +138,8 @@ public:
     bool wrapSelectedMathInDelimiters(const QString& openDelim = QStringLiteral("\\left("),
                                       const QString& closeDelim = QStringLiteral("\\right)"));
     void insertPastedText(const QString& text);
+    void insertRichTextItem(const TextItem& item);
+    bool replaceSelectedTextsWithItem(int pageIdx, const QVector<uint64_t>& idsToReplace, const TextItem& replacement);
 
     /// Beautifies & aligns strokes without converting them into a font.
     void beautifySelectionOrPage(const BeautifyOptions& opts = {});
@@ -147,6 +149,11 @@ public:
     void insertPlane(PlaneItem plane);
     bool updatePlane(int pageIdx, uint64_t planeId, const PlaneItem& updated);
     bool updateMathItem(int pageIdx, uint64_t mathId, const QString& newLatex, double fontSize);
+    bool replaceSelectedMathsWithLatex(int pageIdx, const QVector<uint64_t>& idsToReplace, const QString& newLatex, double fontSize);
+    bool hasSelectedMath() const;
+    bool selectedMathCopy(int& pageIdxOut, QVector<MathItem>& itemsOut) const;
+    bool hasSelectedText() const;
+    bool selectedTextsCopy(int& pageIdxOut, QVector<TextItem>& itemsOut) const;
     bool hasSelectedPlane() const;
     bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
     QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;

@@ -271,6 +271,22 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             tObj[QStringLiteral("color")] = t.color.name(QColor::HexArgb);
             tObj[QStringLiteral("fontSize")] = t.fontSize;
             tObj[QStringLiteral("fontFamily")] = t.fontFamily;
+            if (!t.colorSpans.isEmpty()) {
+                QJsonArray spArr;
+                for (const auto& sp : t.colorSpans) {
+                    if (!sp.color.isValid() || sp.length <= 0) {
+                        continue;
+                    }
+                    QJsonObject sObj;
+                    sObj[QStringLiteral("s")] = sp.start;
+                    sObj[QStringLiteral("l")] = sp.length;
+                    sObj[QStringLiteral("c")] = sp.color.name(QColor::HexArgb);
+                    spArr.append(sObj);
+                }
+                if (!spArr.isEmpty()) {
+                    tObj[QStringLiteral("spans")] = spArr;
+                }
+            }
             textsArr.append(tObj);
         }
         pObj[QStringLiteral("texts")] = textsArr;
@@ -488,6 +504,16 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
             ti.color = QColor(tObj.value(QStringLiteral("color")).toString(QStringLiteral("#ff121620")));
             ti.fontSize = tObj.value(QStringLiteral("fontSize")).toDouble(14.0);
             ti.fontFamily = tObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
+            for (const auto& spVal : tObj.value(QStringLiteral("spans")).toArray()) {
+                const QJsonObject spObj = spVal.toObject();
+                TextColorSpan sp;
+                sp.start = spObj.value(QStringLiteral("s")).toInt();
+                sp.length = spObj.value(QStringLiteral("l")).toInt();
+                sp.color = QColor(spObj.value(QStringLiteral("c")).toString());
+                if (sp.length > 0 && sp.color.isValid()) {
+                    ti.colorSpans.push_back(sp);
+                }
+            }
             if (!ti.text.isEmpty()) {
                 pg.texts.push_back(std::move(ti));
             }
@@ -639,13 +665,10 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
             }
         }
         for (const auto& t : pg.texts) {
-            painter.setPen(t.color);
             QFont tf(t.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : t.fontFamily);
             tf.setPointSizeF(std::max(6.0, t.fontSize));
             tf.setWeight(QFont::Light);
-            painter.setFont(tf);
-            painter.drawText(QRectF(t.pos.x(), t.pos.y(), pg.width - t.pos.x() - 16.0, 600.0),
-                             Qt::TextWordWrap, t.text);
+            Beautifier::renderRichTextItem(painter, t, tf, pg.width - t.pos.x() - 16.0);
         }
         for (const auto& m : pg.maths) {
             MathLayout::render(painter, m, false);

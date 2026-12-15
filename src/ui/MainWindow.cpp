@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "io/NotebookIO.h"
+#include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
 #include "ui/CanvasWidget.h"
 #include "ui/ColorPaletteDialog.h"
@@ -8,6 +9,7 @@
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
 #include "ui/StylusPopupHelper.h"
+#include "ui/TextBuilderDialog.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -808,8 +810,27 @@ void MainWindow::setupMenuAndToolbars() {
     };
 
     auto* actWritingPen = registerToolAction(QStringLiteral("✍ Escritura"), ToolKind::WritingPen,
-                                             QStringLiteral("Pluma Escritura (1): pasa texto a tu fuente seleccionada"), QStringLiteral("1"));
+                                             QStringLiteral("Pluma Escritura (1): pasa texto a tu fuente seleccionada (usa ▾ para Constructor de texto)"), QStringLiteral("1"), false);
     actWritingPen->setChecked(true);
+    auto* btnWriting = new QToolButton(this);
+    btnWriting->setObjectName(QStringLiteral("btnWritingMenu"));
+    btnWriting->setDefaultAction(actWritingPen);
+    btnWriting->setPopupMode(QToolButton::MenuButtonPopup);
+    auto* mWritingMenu = new QMenu(btnWriting);
+    mWritingMenu->addAction(actWritingPen);
+    mWritingMenu->addSeparator();
+    auto* actOpenTextBuilder = mWritingMenu->addAction(
+        QStringLiteral("✎ Constructor de texto (escribir y colores)…"), this, [this]() {
+            openTextBuilderDialog(false);
+        });
+    actOpenTextBuilder->setObjectName(QStringLiteral("actOpenTextBuilder"));
+    auto* actEditSelectedText = mWritingMenu->addAction(
+        QStringLiteral("✎ Editar texto seleccionado…"), this, [this]() {
+            openTextBuilderDialog(true);
+        });
+    actEditSelectedText->setObjectName(QStringLiteral("actEditSelectedText"));
+    btnWriting->setMenu(mWritingMenu);
+    tbTools->addWidget(btnWriting);
     registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
                        QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
     registerToolAction(QStringLiteral("∑ Mates"), ToolKind::MathPen,
@@ -830,6 +851,9 @@ void MainWindow::setupMenuAndToolbars() {
     connect(actFreeformFormula, &QAction::triggered, this, [this]() {
         openFreeformFormulaDialog();
     });
+    auto* actEditSelectedMath = mFormulas->addAction(
+        QStringLiteral("✎ Editar fórmula seleccionada…"), this, &MainWindow::openEditSelectedMathDialog);
+    actEditSelectedMath->setObjectName(QStringLiteral("actEditSelectedMath"));
     mFormulas->addSeparator();
 
     const QList<QPair<QString, QString>> quickFormulas = {
@@ -2830,6 +2854,136 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
     showFooterMessage(
         QStringLiteral("Ecuación libre insertada (%1 pt).").arg(QString::number(chosenSize, 'g', 3)),
         3500);
+}
+
+void MainWindow::openEditSelectedMathDialog() {
+    if (!m_canvas) {
+        return;
+    }
+    int pgIdx = -1;
+    QVector<MathItem> selected;
+    if (!m_canvas->selectedMathCopy(pgIdx, selected)) {
+        Notebook* nb = currentNotebookPtr();
+        const int curPg = std::clamp(m_canvas->currentPageIndex(), 0,
+                                     nb && !nb->pages.isEmpty() ? static_cast<int>(nb->pages.size()) - 1 : 0);
+        if (nb && curPg < nb->pages.size() && nb->pages[curPg].maths.size() == 1) {
+            openEditMathDialog(curPg, nb->pages[curPg].maths.first().id);
+            return;
+        }
+        showFooterMessage(QStringLiteral("Selecciona una fórmula (o haz doble clic sobre ella) para editarla."), 3500);
+        return;
+    }
+    if (selected.size() == 1) {
+        openEditMathDialog(pgIdx, selected.first().id);
+        return;
+    }
+
+    const MathItem& base = selected.first();
+    const QColor baseColor = base.color.isValid() ? base.color : m_canvas->color();
+    QStringList parts;
+    QVector<uint64_t> ids;
+    ids.reserve(selected.size());
+    for (const auto& m : selected) {
+        ids.push_back(m.id);
+        QString term = MathLayout::normalizeLatex(m.latex).trimmed();
+        if (term.isEmpty()) {
+            continue;
+        }
+        if (m.color.isValid() && m.color != baseColor && !term.startsWith(QStringLiteral("\\color{"))) {
+            term = QStringLiteral("\\color{%1}{%2}").arg(m.color.name(), term);
+        }
+        parts << term;
+    }
+
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
+    FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
+                              baseColor,
+                              base.fontSize > 0.0 ? base.fontSize : 15.0,
+                              &m_recognizer,
+                              &m_mathRecognizer,
+                              parts.join(QLatin1Char(' ')),
+                              this);
+    dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        m_canvas->replaceSelectedMathsWithLatex(pgIdx, ids, dlg.resultLatex(), dlg.selectedFontSize());
+    }
+}
+
+void MainWindow::openTextBuilderDialog(bool editSelected) {
+    if (!m_canvas || !currentNotebookPtr()) {
+        return;
+    }
+    double initialSize = m_canvas->preferredFontSize();
+    if (initialSize <= 0.0) {
+        initialSize = 15.0;
+    }
+
+    int editPageIdx = -1;
+    QVector<uint64_t> replaceIds;
+    TextItem seed;
+    if (editSelected) {
+        QVector<TextItem> selected;
+        if (!m_canvas->selectedTextsCopy(editPageIdx, selected)) {
+            Notebook* nb = currentNotebookPtr();
+            const int curPg = std::clamp(m_canvas->currentPageIndex(), 0,
+                                         nb && !nb->pages.isEmpty() ? static_cast<int>(nb->pages.size()) - 1 : 0);
+            if (nb && curPg < nb->pages.size() && nb->pages[curPg].texts.size() == 1) {
+                editPageIdx = curPg;
+                selected.push_back(nb->pages[curPg].texts.first());
+            } else {
+                showFooterMessage(QStringLiteral("Selecciona el texto que quieres editar con Marco/Lazo."), 3500);
+                return;
+            }
+        }
+        for (const auto& t : selected) {
+            replaceIds.push_back(t.id);
+        }
+        seed = TextBuilderDialog::combineTextItemsSeed(selected, m_canvas->textFontFamily(), m_canvas->color(), initialSize);
+    }
+
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+
+    TextBuilderDialog dlg(editSelected && !seed.fontFamily.isEmpty() ? seed.fontFamily : m_canvas->textFontFamily(),
+                          editSelected && seed.color.isValid() ? seed.color : m_canvas->color(),
+                          editSelected && seed.fontSize > 0.0 ? seed.fontSize : initialSize,
+                          &m_recognizer,
+                          seed,
+                          editSelected,
+                          this);
+    dlg.setSheetSnapshot(sheetSnapshot);
+    presentSheetAnchoredDialog(dlg, sheetSnapshot, 860, 1080, 680, 560);
+
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const TextItem built = dlg.resultTextItem();
+    const double chosenSize = dlg.selectedFontSize();
+    if (m_cmbFontSize && m_canvas->preferredFontSize() > 0.0) {
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (std::abs(m_cmbFontSize->itemData(i).toDouble() - chosenSize) < 0.25) {
+                m_cmbFontSize->blockSignals(true);
+                m_cmbFontSize->setCurrentIndex(i);
+                m_cmbFontSize->blockSignals(false);
+                m_canvas->setPreferredFontSize(chosenSize);
+                break;
+            }
+        }
+    }
+
+    if (editSelected && !replaceIds.isEmpty()) {
+        m_canvas->replaceSelectedTextsWithItem(editPageIdx, replaceIds, built);
+        showFooterMessage(QStringLiteral("Texto actualizado (%1 pt).").arg(QString::number(chosenSize, 'g', 3)), 3000);
+    } else if (!built.text.trimmed().isEmpty()) {
+        m_canvas->insertRichTextItem(built);
+        showFooterMessage(QStringLiteral("Texto insertado (%1 pt).").arg(QString::number(chosenSize, 'g', 3)), 3000);
+    }
 }
 
 void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {

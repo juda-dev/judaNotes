@@ -131,7 +131,9 @@ private:
     void syncToolButton(ToolKind kind);
     void presentSheetAnchoredDialog(QDialog& dlg, const QPixmap& sheetSnapshot, int minW, int maxW, int maxHWithSnap, int maxHNoSnap);
     void openFreeformFormulaDialog(const QString& initialLatex = QString());
+    void openEditSelectedMathDialog();
     void openEditMathDialog(int pageIdx, uint64_t mathId);
+    void openTextBuilderDialog(bool editSelected);
     void openMathTemplateDialog(const QString& templateId);
     void openCreatePlaneDialog(bool is3D);
     void openEditSelectedPlaneDialog();

@@ -82,6 +82,12 @@ struct Stroke {
     }
 };
 
+struct TextColorSpan {
+    int start = 0;   // Character offset in TextItem::text
+    int length = 0;  // Character count
+    QColor color;
+};
+
 struct TextItem {
     uint64_t id = 0;
     QPointF pos;
@@ -89,6 +95,7 @@ struct TextItem {
     QColor color = QColor(18, 22, 32);
     double fontSize = 14.0;  // In US Letter page points (72 DPI)
     QString fontFamily = QStringLiteral("Coming Soon");
+    QVector<TextColorSpan> colorSpans;
 };
 
 struct WordHighlight {

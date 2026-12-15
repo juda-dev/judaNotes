@@ -2,6 +2,8 @@
 
 #include "model/NoteTypes.h"
 
+class QFont;
+class QPaintDevice;
 class QPainter;
 class QPainterPath;
 
@@ -53,6 +55,11 @@ public:
     /// Normalizes spurious mid/end uppercase OCR artifacts (e.g. "entonceS", "gonOrrea", "VaInereta")
     /// while keeping intentional ALL-CAPS acronyms and standard Title Case intact.
     static QString normalizeHandwrittenCase(const QString& text);
+
+    /// Renders and measures a TextItem, honoring optional per-range TextColorSpans with clean word wrap.
+    static void renderRichTextItem(QPainter& p, const TextItem& t, const QFont& font, double maxW);
+    static QRectF richTextItemBounds(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW);
+    static QVector<TextColorSpan> sliceColorSpans(const QVector<TextColorSpan>& spans, int start, int length);
 
     /// Snaps a point to the nearest grid intersection.
     static QPointF snapPointToGrid(QPointF pt, double gridSize);

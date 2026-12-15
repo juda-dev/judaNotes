@@ -1,13 +1,17 @@
 #include "model/Beautifier.h"
 
 #include <QFont>
+#include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QHash>
 #include <QImage>
+#include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRawFont>
+#include <QTextCharFormat>
 #include <QTextLayout>
+#include <QTextOption>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -815,6 +819,101 @@ QString Beautifier::normalizeHandwrittenCase(const QString& text) {
         }
     }
     return out;
+}
+
+QVector<TextColorSpan> Beautifier::sliceColorSpans(const QVector<TextColorSpan>& spans, int start, int length) {
+    QVector<TextColorSpan> out;
+    if (length <= 0 || spans.isEmpty()) {
+        return out;
+    }
+    const int end = start + length;
+    for (const auto& sp : spans) {
+        if (!sp.color.isValid() || sp.length <= 0) {
+            continue;
+        }
+        const int s0 = std::max(start, sp.start);
+        const int s1 = std::min(end, sp.start + sp.length);
+        if (s1 > s0) {
+            out.push_back({s0 - start, s1 - s0, sp.color});
+        }
+    }
+    return out;
+}
+
+void Beautifier::renderRichTextItem(QPainter& p, const TextItem& t, const QFont& font, double maxW) {
+    if (t.colorSpans.isEmpty()) {
+        p.setPen(t.color);
+        p.setFont(font);
+        p.drawText(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
+        return;
+    }
+    p.save();
+    p.setPen(t.color);
+    p.setFont(font);
+    const QFontMetricsF fm(font, p.device());
+    const double lineSpacing = fm.lineSpacing();
+    double curY = t.pos.y();
+
+    QTextOption opt;
+    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+
+    int offset = 0;
+    const QStringList paras = t.text.split(QLatin1Char('\n'));
+    for (const QString& para : paras) {
+        const int paraLen = para.size();
+        if (paraLen > 0) {
+            QTextLayout layout(para, font, p.device());
+            layout.setTextOption(opt);
+
+            QList<QTextLayout::FormatRange> formats;
+            for (const auto& sp : t.colorSpans) {
+                if (!sp.color.isValid() || sp.length <= 0) {
+                    continue;
+                }
+                const int s0 = std::max(offset, sp.start);
+                const int s1 = std::min(offset + paraLen, sp.start + sp.length);
+                if (s1 > s0) {
+                    QTextLayout::FormatRange fr;
+                    fr.start = s0 - offset;
+                    fr.length = s1 - s0;
+                    fr.format.setForeground(sp.color);
+                    formats.push_back(fr);
+                }
+            }
+            if (!formats.isEmpty()) {
+                layout.setFormats(formats);
+            }
+
+            layout.beginLayout();
+            while (true) {
+                QTextLine line = layout.createLine();
+                if (!line.isValid()) {
+                    break;
+                }
+                line.setLineWidth(maxW);
+                line.setPosition(QPointF(0.0, curY - t.pos.y()));
+                curY += lineSpacing;
+            }
+            layout.endLayout();
+            layout.draw(&p, t.pos);
+        } else {
+            curY += lineSpacing;
+        }
+        offset += paraLen + 1;
+    }
+    p.restore();
+}
+
+QRectF Beautifier::richTextItemBounds(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW) {
+    const QFontMetricsF fm(font, device);
+    QRectF br = fm.boundingRect(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
+    if (br.width() < 4.0) {
+        br.setWidth(8.0);
+    }
+    if (br.height() < 6.0) {
+        br.setHeight(fm.height());
+    }
+    return br;
 }
 
 QPointF Beautifier::snapPointToGrid(QPointF pt, double gridSize) {

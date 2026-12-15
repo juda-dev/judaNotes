@@ -310,6 +310,7 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
     struct CharSpan {
         QString ch;
         QRectF rect;
+        int fullIdx = -1;
         bool erased = false;
     };
     struct VisualLine {
@@ -320,6 +321,7 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
     QVector<VisualLine> visualLines;
     const QStringList paragraphs = t.text.split(QLatin1Char('\n'));
     double curY = t.pos.y();
+    int paraBaseOffset = 0;
     bool anyErased = false;
     const bool singleCharMode = (radius <= 4.5);
     int bestLineIdx = -1;
@@ -329,6 +331,7 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
     for (const QString& para : paragraphs) {
         if (para.isEmpty()) {
             curY += lineSpacing;
+            paraBaseOffset += 1;
             continue;
         }
         QTextLayout layout(para, f, &dpi72ReferenceDevice());
@@ -373,12 +376,13 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
                 } else if (hit) {
                     anyErased = true;
                 }
-                vl.chars.push_back({chStr, cRect, hit});
+                vl.chars.push_back({chStr, cRect, paraBaseOffset + idx, hit});
             }
             visualLines.push_back(std::move(vl));
             curY += lineSpacing;
         }
         layout.endLayout();
+        paraBaseOffset += para.size() + 1;
     }
 
     if (singleCharMode && bestLineIdx >= 0 && bestCharIdx >= 0) {
@@ -402,6 +406,7 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
                 break;
             }
             const double runX = vl.chars[i].rect.left();
+            const int firstFullIdx = vl.chars[i].fullIdx;
             QString runText;
             int endIdx = i;
             while (endIdx < n && !vl.chars[endIdx].erased) {
@@ -417,6 +422,9 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
                 usedOrigId = true;
                 piece.pos = QPointF(runX, vl.yTop);
                 piece.text = runText;
+                piece.colorSpans = (firstFullIdx >= 0)
+                                       ? Beautifier::sliceColorSpans(t.colorSpans, firstFullIdx, runText.size())
+                                       : QVector<TextColorSpan>{};
                 outRemaining.push_back(std::move(piece));
             }
             i = endIdx;
@@ -1532,23 +1540,13 @@ void CanvasWidget::renderStroke(QPainter& p, const Stroke& s) const {
 }
 
 void CanvasWidget::renderTextItem(QPainter& p, const TextItem& t, double pageWidth) const {
-    p.setPen(t.color);
-    p.setFont(makeFontAtPageScale(t.fontFamily, t.fontSize, p.device()));
     const double maxW = std::max(40.0, pageWidth - t.pos.x() - 16.0);
-    p.drawText(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
+    Beautifier::renderRichTextItem(p, t, makeFontAtPageScale(t.fontFamily, t.fontSize, p.device()), maxW);
 }
 
 QRectF CanvasWidget::textItemBounds(const TextItem& t, double pageWidth) const {
-    const QFontMetricsF fm = metricsInPageCoords(t.fontFamily, t.fontSize);
     const double maxW = std::max(40.0, pageWidth - t.pos.x() - 16.0);
-    QRectF br = fm.boundingRect(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
-    if (br.width() < 4.0) {
-        br.setWidth(8.0);
-    }
-    if (br.height() < 6.0) {
-        br.setHeight(fm.height());
-    }
-    return br;
+    return Beautifier::richTextItemBounds(t, makeFontInPageCoords(t.fontFamily, t.fontSize), &dpi72ReferenceDevice(), maxW);
 }
 
 QColor CanvasWidget::effectiveHighlightColor() const {
@@ -4551,6 +4549,220 @@ bool CanvasWidget::hasSelectedPlane() const {
     int pg = -1;
     PlaneItem dummy;
     return selectedPlaneCopy(pg, dummy);
+}
+
+bool CanvasWidget::hasSelectedMath() const {
+    int pg = -1;
+    QVector<MathItem> items;
+    return selectedMathCopy(pg, items);
+}
+
+bool CanvasWidget::selectedMathCopy(int& pageIdxOut, QVector<MathItem>& itemsOut) const {
+    itemsOut.clear();
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedMathIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& m : pg.maths) {
+        if (m_selectedMathIds.contains(m.id)) {
+            itemsOut.push_back(m);
+        }
+    }
+    if (itemsOut.isEmpty()) {
+        return false;
+    }
+    std::sort(itemsOut.begin(), itemsOut.end(), [](const MathItem& a, const MathItem& b) {
+        if (std::abs(a.pos.y() - b.pos.y()) > std::max(a.fontSize, b.fontSize) * 0.6) {
+            return a.pos.y() < b.pos.y();
+        }
+        return a.pos.x() < b.pos.x();
+    });
+    pageIdxOut = m_selectionPage;
+    return true;
+}
+
+bool CanvasWidget::replaceSelectedMathsWithLatex(int pageIdx,
+                                                 const QVector<uint64_t>& idsToReplace,
+                                                 const QString& newLatex,
+                                                 double fontSize) {
+    if (idsToReplace.size() == 1) {
+        return updateMathItem(pageIdx, idsToReplace.first(), newLatex, fontSize);
+    }
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size() || idsToReplace.isEmpty()) {
+        return false;
+    }
+    Page& pg = m_notebook->pages[pageIdx];
+    const QSet<uint64_t> idSet(idsToReplace.begin(), idsToReplace.end());
+    int anchorIdx = -1;
+    QPointF anchorPos(1e9, 1e9);
+    MathItem anchorItem;
+    for (int i = 0; i < pg.maths.size(); ++i) {
+        if (idSet.contains(pg.maths[i].id)) {
+            const QPointF p = pg.maths[i].pos;
+            if (anchorIdx < 0 || p.y() < anchorPos.y() - 6.0 ||
+                (std::abs(p.y() - anchorPos.y()) <= 6.0 && p.x() < anchorPos.x())) {
+                anchorIdx = i;
+                anchorPos = p;
+                anchorItem = pg.maths[i];
+            }
+        }
+    }
+    if (anchorIdx < 0) {
+        return false;
+    }
+
+    Page before = pg;
+    const QString norm = MathLayout::normalizeLatex(newLatex);
+    QVector<MathItem> remaining;
+    remaining.reserve(pg.maths.size());
+    uint64_t keptId = 0;
+    for (const auto& m : pg.maths) {
+        if (!idSet.contains(m.id)) {
+            remaining.push_back(m);
+            continue;
+        }
+        if (m.id == anchorItem.id && !norm.isEmpty()) {
+            MathItem updated = anchorItem;
+            updated.latex = norm;
+            updated.fontFamily = m_textFontFamily;
+            if (fontSize > 0.0) {
+                updated.fontSize = fontSize;
+            }
+            keptId = updated.id;
+            remaining.push_back(std::move(updated));
+        }
+    }
+    pg.maths = std::move(remaining);
+    m_selectedMathIds.clear();
+    if (keptId != 0) {
+        m_selectedMathIds.insert(keptId);
+    }
+    m_selBoxDirty = true;
+    pushPageSnapshot(pageIdx, QStringLiteral("Editar fórmula"), before);
+    emit selectionChanged(hasSelection());
+    return true;
+}
+
+bool CanvasWidget::hasSelectedText() const {
+    int pg = -1;
+    QVector<TextItem> items;
+    return selectedTextsCopy(pg, items);
+}
+
+bool CanvasWidget::selectedTextsCopy(int& pageIdxOut, QVector<TextItem>& itemsOut) const {
+    itemsOut.clear();
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedTextIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& t : pg.texts) {
+        if (m_selectedTextIds.contains(t.id)) {
+            itemsOut.push_back(t);
+        }
+    }
+    if (itemsOut.isEmpty()) {
+        return false;
+    }
+    std::sort(itemsOut.begin(), itemsOut.end(), [](const TextItem& a, const TextItem& b) {
+        if (std::abs(a.pos.y() - b.pos.y()) > std::max(a.fontSize, b.fontSize) * 0.65) {
+            return a.pos.y() < b.pos.y();
+        }
+        return a.pos.x() < b.pos.x();
+    });
+    pageIdxOut = m_selectionPage;
+    return true;
+}
+
+void CanvasWidget::insertRichTextItem(const TextItem& item) {
+    if (item.text.trimmed().isEmpty() || !m_notebook || m_notebook->pages.isEmpty()) {
+        return;
+    }
+    const int pgIdx = visibleCenterPage();
+    Page& pg = m_notebook->pages[pgIdx];
+    Page before = pg;
+
+    const QPointF center = preferredPageInsertionCenter(pgIdx);
+    TextItem copy = item;
+    copy.id = nextItemId();
+    if (copy.fontFamily.isEmpty()) {
+        copy.fontFamily = m_textFontFamily;
+    }
+    if (copy.fontSize <= 0.0) {
+        copy.fontSize = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
+    }
+    copy.fontSize = std::clamp(copy.fontSize, 6.0, 72.0);
+    copy.pos = QPointF(std::clamp(center.x() - 110.0, 24.0, std::max(24.0, pg.width - 140.0)),
+                       std::clamp(center.y() - 16.0, 24.0, std::max(24.0, pg.height - 48.0)));
+    pg.texts.push_back(copy);
+
+    clearSelection(false);
+    m_selectedTextIds = {copy.id};
+    m_selectionPage = pgIdx;
+    m_selBoxDirty = true;
+    pushPageSnapshot(pgIdx, QStringLiteral("Insertar texto"), before);
+    setTool(ToolKind::Lasso);
+    emit toolChangedExternally(ToolKind::Lasso);
+    emit selectionChanged(true);
+    emit statusMessage(QStringLiteral("Texto insertado. Arrastra para ubicarlo."));
+}
+
+bool CanvasWidget::replaceSelectedTextsWithItem(int pageIdx,
+                                                const QVector<uint64_t>& idsToReplace,
+                                                const TextItem& replacement) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size() || idsToReplace.isEmpty()) {
+        return false;
+    }
+    Page& pg = m_notebook->pages[pageIdx];
+    const QSet<uint64_t> idSet(idsToReplace.begin(), idsToReplace.end());
+    int anchorIdx = -1;
+    QPointF anchorPos(1e9, 1e9);
+    uint64_t anchorId = 0;
+    for (int i = 0; i < pg.texts.size(); ++i) {
+        if (idSet.contains(pg.texts[i].id)) {
+            const QPointF p = pg.texts[i].pos;
+            if (anchorIdx < 0 || p.y() < anchorPos.y() - 6.0 ||
+                (std::abs(p.y() - anchorPos.y()) <= 6.0 && p.x() < anchorPos.x())) {
+                anchorIdx = i;
+                anchorPos = p;
+                anchorId = pg.texts[i].id;
+            }
+        }
+    }
+    if (anchorIdx < 0) {
+        return false;
+    }
+
+    Page before = pg;
+    const bool keepNonEmpty = !replacement.text.trimmed().isEmpty();
+    QVector<TextItem> remaining;
+    remaining.reserve(pg.texts.size());
+    uint64_t keptId = 0;
+    for (const auto& t : pg.texts) {
+        if (!idSet.contains(t.id)) {
+            remaining.push_back(t);
+            continue;
+        }
+        if (t.id == anchorId && keepNonEmpty) {
+            TextItem updated = replacement;
+            updated.id = t.id;
+            updated.pos = anchorPos;
+            if (updated.fontFamily.isEmpty()) {
+                updated.fontFamily = m_textFontFamily;
+            }
+            updated.fontSize = std::clamp(updated.fontSize > 0.0 ? updated.fontSize : t.fontSize, 6.0, 72.0);
+            keptId = updated.id;
+            remaining.push_back(std::move(updated));
+        }
+    }
+    pg.texts = std::move(remaining);
+    m_selectedTextIds.clear();
+    if (keptId != 0) {
+        m_selectedTextIds.insert(keptId);
+    }
+    m_selBoxDirty = true;
+    pushPageSnapshot(pageIdx, QStringLiteral("Editar texto"), before);
+    emit selectionChanged(hasSelection());
+    return true;
 }
 
 bool CanvasWidget::selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const {

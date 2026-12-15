@@ -56,6 +56,8 @@ add_library(judanotes_core STATIC
     src/ui/TextBuilderDialog.cpp
     src/ui/SheetReferenceWidget.h
     src/ui/SheetReferenceWidget.cpp
+    src/ui/SheetComposerWidget.h
+    src/ui/SheetComposerWidget.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
 )

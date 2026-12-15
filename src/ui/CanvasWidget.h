@@ -135,10 +135,12 @@ public:
     /// Converts selected math strokes (or current page ink) into formatted 2D math in the chosen font.
     void convertHandwritingToMath();
     void insertMathLatex(const QString& latex, double fontSizePt = -1.0);
+    void insertComposedMathItems(QVector<MathItem> items, bool preserveLineX);
     bool wrapSelectedMathInDelimiters(const QString& openDelim = QStringLiteral("\\left("),
                                       const QString& closeDelim = QStringLiteral("\\right)"));
     void insertPastedText(const QString& text);
     void insertRichTextItem(const TextItem& item);
+    void insertComposedTextItems(QVector<TextItem> items, bool preserveLineX);
     bool replaceSelectedTextsWithItem(int pageIdx, const QVector<uint64_t>& idsToReplace, const TextItem& replacement);
 
     /// Beautifies & aligns strokes without converting them into a font.

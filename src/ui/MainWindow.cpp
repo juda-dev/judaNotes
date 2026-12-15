@@ -522,21 +522,21 @@ void MainWindow::setupMenuAndToolbars() {
         act->setToolTip(tip);
         return act;
     };
-    auto* actWrapMathParens = registerMathWrapAction(
+    registerMathWrapAction(
         QStringLiteral("( … ) Envolver fórmula seleccionada en paréntesis"),
         QStringLiteral("actWrapMathParens"),
         QStringLiteral("Envuelve la fórmula seleccionada con paréntesis grandes que cubren toda su altura"),
         QKeySequence(QStringLiteral("Ctrl+Shift+9")),
         QStringLiteral("\\left("), QStringLiteral("\\right)"),
         QStringLiteral("parentesis_grandes"));
-    auto* actWrapMathBrackets = registerMathWrapAction(
+    registerMathWrapAction(
         QStringLiteral("[ … ] Envolver fórmula seleccionada en corchetes"),
         QStringLiteral("actWrapMathBrackets"),
         QStringLiteral("Envuelve la fórmula seleccionada con corchetes grandes [ … ]"),
         {},
         QStringLiteral("\\left["), QStringLiteral("\\right]"),
         QStringLiteral("corchetes_grandes"));
-    auto* actWrapMathAngles = registerMathWrapAction(
+    registerMathWrapAction(
         QStringLiteral("⟨ … ⟩ Envolver fórmula seleccionada en llaves puntudas"),
         QStringLiteral("actWrapMathAngles"),
         QStringLiteral("Envuelve vectores o fórmulas seleccionadas con llaves puntudas grandes ⟨ … ⟩"),
@@ -830,23 +830,27 @@ void MainWindow::setupMenuAndToolbars() {
         });
     actEditSelectedText->setObjectName(QStringLiteral("actEditSelectedText"));
     btnWriting->setMenu(mWritingMenu);
+    installStylusSafeMenuButton(btnWriting);
     tbTools->addWidget(btnWriting);
     registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
                        QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
     registerToolAction(QStringLiteral("∑ Mates"), ToolKind::MathPen,
                        QStringLiteral("Pluma Matemática (9): integrales con límites, fracciones, raíces, sumatorias y símbolos en tu fuente"), QStringLiteral("9"));
 
+    auto* actFormulaBtn = new QAction(QStringLiteral("∑ Fórmulas"), this);
+    actFormulaBtn->setObjectName(QStringLiteral("actOpenFreeformFormulaToolbar"));
+    actFormulaBtn->setToolTip(QStringLiteral("Constructor Libre de Fórmulas y Símbolos (usa ▾ para editar fórmula seleccionada)"));
+    connect(actFormulaBtn, &QAction::triggered, this, [this]() {
+        openFreeformFormulaDialog();
+    });
+
     auto* btnFormulaMenu = new QToolButton(this);
     btnFormulaMenu->setObjectName(QStringLiteral("btnFormulaMenu"));
-    btnFormulaMenu->setText(QStringLiteral("∑ Fórmulas"));
-    btnFormulaMenu->setToolTip(QStringLiteral("Plantillas de Mate 1–4 y Física 1–3 con campos editables y vista previa en tamaño actual"));
-    btnFormulaMenu->setPopupMode(QToolButton::InstantPopup);
+    btnFormulaMenu->setDefaultAction(actFormulaBtn);
+    btnFormulaMenu->setPopupMode(QToolButton::MenuButtonPopup);
     btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto* mFormulas = new QMenu(btnFormulaMenu);
-    mFormulas->addAction(actWrapMathParens);
-    mFormulas->addAction(actWrapMathBrackets);
-    mFormulas->addAction(actWrapMathAngles);
-    auto* actFreeformFormula = mFormulas->addAction(QStringLiteral("∞ Constructor libre (varias fracciones, vectores, colores)…"));
+    auto* actFreeformFormula = mFormulas->addAction(QStringLiteral("∞ Constructor libre de fórmulas y símbolos…"));
     actFreeformFormula->setObjectName(QStringLiteral("actOpenFreeformFormula"));
     connect(actFreeformFormula, &QAction::triggered, this, [this]() {
         openFreeformFormulaDialog();
@@ -854,84 +858,9 @@ void MainWindow::setupMenuAndToolbars() {
     auto* actEditSelectedMath = mFormulas->addAction(
         QStringLiteral("✎ Editar fórmula seleccionada…"), this, &MainWindow::openEditSelectedMathDialog);
     actEditSelectedMath->setObjectName(QStringLiteral("actEditSelectedMath"));
-    mFormulas->addSeparator();
-
-    const QList<QPair<QString, QString>> quickFormulas = {
-        {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
-        {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
-        {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
-        {QStringLiteral("±    Más menos (a ± b)"), QStringLiteral("mas_menos")},
-        {QStringLiteral("‖x‖  Magnitud / Norma de vector"), QStringLiteral("magnitud_norma")},
-        {QStringLiteral("‖x‖² Magnitud al cuadrado"), QStringLiteral("magnitud_cuadrada")},
-        {QStringLiteral("|x|   Valor absoluto"), QStringLiteral("valor_absoluto")},
-        {QStringLiteral("√x   Raíz cuadrada"), QStringLiteral("raiz_cuadrada")},
-        {QStringLiteral("a/b  Fracción"), QStringLiteral("fraccion")},
-        {QStringLiteral("∫ₐᵇ  Integral definida"), QStringLiteral("integral_def")},
-        {QStringLiteral("∬ₐᵇ  Integral doble con límites"), QStringLiteral("integral_doble_lim")},
-        {QStringLiteral("∭ₐᵇ  Integral triple con límites"), QStringLiteral("integral_triple_lim")},
-        {QStringLiteral("lím  Límite"), QStringLiteral("limite")},
-    };
-    for (const auto& qf : quickFormulas) {
-        auto* qAct = mFormulas->addAction(qf.first);
-        const QString tmplId = qf.second;
-        connect(qAct, &QAction::triggered, this, [this, tmplId]() {
-            openMathTemplateDialog(tmplId);
-        });
-    }
-    mFormulas->addSeparator();
-    auto* actOpenBuilder = mFormulas->addAction(QStringLiteral("✎ Abrir constructor completo..."));
-    connect(actOpenBuilder, &QAction::triggered, this, [this]() {
-        openMathTemplateDialog(QStringLiteral("integral_def"));
-    });
-    mFormulas->addSeparator();
-    for (const QString& cat : MathFormulaCatalog::categories()) {
-        auto* sub = mFormulas->addMenu(cat);
-        for (const auto& tmpl : MathFormulaCatalog::templates()) {
-            if (tmpl.category != cat) {
-                continue;
-            }
-            auto* act = sub->addAction(tmpl.name);
-            act->setStatusTip(tmpl.description);
-            const QString tmplId = tmpl.id;
-            connect(act, &QAction::triggered, this, [this, tmplId]() {
-                openMathTemplateDialog(tmplId);
-            });
-        }
-    }
     btnFormulaMenu->setMenu(mFormulas);
     installStylusSafeMenuButton(btnFormulaMenu);
     tbTools->addWidget(btnFormulaMenu);
-
-    // Math Symbols quick dropdown (Greek angles, operators, geometry, relations, sets)
-    auto* btnMathSymbols = new QToolButton(this);
-    btnMathSymbols->setObjectName(QStringLiteral("btnMathSymbols"));
-    btnMathSymbols->setText(QStringLiteral("θ Símbolos"));
-    btnMathSymbols->setToolTip(QStringLiteral("Insertar símbolos matemáticos y letras griegas (θ, α, °, π, ⊥, ∞, …) en el tamaño actual"));
-    btnMathSymbols->setPopupMode(QToolButton::InstantPopup);
-    btnMathSymbols->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto* mSymbols = new QMenu(btnMathSymbols);
-
-    auto addSymbolAction = [&](QMenu* menu, const MathSymbolItem& item) {
-        QAction* act = menu->addAction(item.label);
-        act->setData(item.latex);
-        connect(act, &QAction::triggered, this, [this, item]() {
-            insertMathSymbol(item.glyph, item.latex, item.label);
-        });
-    };
-
-    for (const auto& qs : MathFormulaCatalog::quickSymbols()) {
-        addSymbolAction(mSymbols, qs);
-    }
-    mSymbols->addSeparator();
-    for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
-        QMenu* sub = mSymbols->addMenu(cat.title);
-        for (const auto& it : cat.items) {
-            addSymbolAction(sub, it);
-        }
-    }
-    btnMathSymbols->setMenu(mSymbols);
-    installStylusSafeMenuButton(btnMathSymbols);
-    tbTools->addWidget(btnMathSymbols);
 
     tbTools->addSeparator();
     auto* actWordHl = registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
@@ -2834,8 +2763,8 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
     if (dlg.exec() != QDialog::Accepted) {
         return;
     }
-    const QString expr = dlg.resultLatex();
-    if (expr.isEmpty()) {
+    const QVector<MathItem> composedItems = dlg.resultMathItems();
+    if (composedItems.isEmpty()) {
         return;
     }
     const double chosenSize = dlg.selectedFontSize();
@@ -2850,9 +2779,11 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
             }
         }
     }
-    m_canvas->insertMathLatex(expr, chosenSize);
+    m_canvas->insertComposedMathItems(composedItems, dlg.usedHorizontalComposerLayout());
     showFooterMessage(
-        QStringLiteral("Ecuación libre insertada (%1 pt).").arg(QString::number(chosenSize, 'g', 3)),
+        composedItems.size() > 1
+            ? QStringLiteral("Composición de %1 fórmulas insertada (%2 pt).").arg(composedItems.size()).arg(QString::number(chosenSize, 'g', 3))
+            : QStringLiteral("Ecuación libre insertada (%1 pt).").arg(QString::number(chosenSize, 'g', 3)),
         3500);
 }
 
@@ -2980,9 +2911,16 @@ void MainWindow::openTextBuilderDialog(bool editSelected) {
     if (editSelected && !replaceIds.isEmpty()) {
         m_canvas->replaceSelectedTextsWithItem(editPageIdx, replaceIds, built);
         showFooterMessage(QStringLiteral("Texto actualizado (%1 pt).").arg(QString::number(chosenSize, 'g', 3)), 3000);
-    } else if (!built.text.trimmed().isEmpty()) {
-        m_canvas->insertRichTextItem(built);
-        showFooterMessage(QStringLiteral("Texto insertado (%1 pt).").arg(QString::number(chosenSize, 'g', 3)), 3000);
+    } else {
+        const QVector<TextItem> composedTexts = dlg.resultTextItems();
+        if (!composedTexts.isEmpty()) {
+            m_canvas->insertComposedTextItems(composedTexts, dlg.usedHorizontalComposerLayout());
+            showFooterMessage(
+                composedTexts.size() > 1
+                    ? QStringLiteral("Bloque de %1 textos insertado (%2 pt).").arg(composedTexts.size()).arg(QString::number(chosenSize, 'g', 3))
+                    : QStringLiteral("Texto insertado (%1 pt).").arg(QString::number(chosenSize, 'g', 3)),
+                3000);
+        }
     }
 }
 

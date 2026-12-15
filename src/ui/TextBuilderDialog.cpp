@@ -3,6 +3,8 @@
 #include "ml/HandwritingRecognizer.h"
 #include "ui/ColorPaletteDialog.h"
 #include "ui/MathEditorWidgets.h"
+#include "ui/MathTemplateDialog.h"
+#include "ui/SheetComposerWidget.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/StylusPopupHelper.h"
 
@@ -11,10 +13,14 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -138,12 +144,13 @@ TextBuilderDialog::TextBuilderDialog(const QString& fontFamily,
     setWindowTitle(editExistingMode
                        ? QStringLiteral("Editar Texto Seleccionado — JuDa Notes")
                        : QStringLiteral("Constructor de Texto — JuDa Notes"));
-    setMinimumSize(840, 520);
-    resize(980, 620);
+    setMinimumSize(880, 560);
+    resize(1020, 680);
     setupUi(initialItem, editExistingMode);
     if (!initialItem.text.isEmpty()) {
         populateEditorFromItem(initialItem);
     }
+    syncComposerFromActive();
 }
 
 void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMode) {
@@ -154,7 +161,10 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
         "QPushButton, QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
         "border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
         "QPushButton:hover, QToolButton:hover { background: #2d384d; border-color: #60a5fa; }"
-        "QToolButton:checked { background: #1f4f9c; color: #ffffff; border-color: #60a5fa; }"));
+        "QToolButton:checked { background: #1f4f9c; color: #ffffff; border-color: #60a5fa; }"
+        "QTabWidget::pane { border: 1px solid #2e3748; border-radius: 6px; background: #1a202b; }"
+        "QTabBar::tab { background: #141922; color: #94a3b8; padding: 4px 10px; border-radius: 4px; margin-right: 2px; font-size: 11.5px; }"
+        "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }"));
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(12, 10, 12, 10);
@@ -217,13 +227,86 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_vSplitter->addWidget(m_sheetPanel);
 
     auto* editorPane = new QWidget(m_vSplitter);
-    auto* body = new QHBoxLayout(editorPane);
-    body->setContentsMargins(0, 4, 0, 0);
-    body->setSpacing(12);
+    auto* editorLay = new QVBoxLayout(editorPane);
+    editorLay->setContentsMargins(0, 2, 0, 0);
+    editorLay->setSpacing(6);
 
-    // ── Left Column: Colors + Common Text Tools + Rich Text Editor ──
+    // ── Full-Width 1-Line Expandable Sheet Preview Composer ──
+    auto* grpComposer = new QFrame(editorPane);
+    grpComposer->setObjectName(QStringLiteral("cardPanel"));
+    grpComposer->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
+    auto* compLay = new QVBoxLayout(grpComposer);
+    compLay->setContentsMargins(8, 5, 8, 6);
+    compLay->setSpacing(4);
+
+    auto* compHeader = new QHBoxLayout();
+    compHeader->setSpacing(5);
+    auto* lblComp = new QLabel(
+        QStringLiteral("Vista previa en renglón completo (arrastra para acomodar · doble clic fija y mueve):"),
+        grpComposer);
+    lblComp->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: 600;"));
+
+    m_btnComposerAddLine = new QToolButton(grpComposer);
+    m_btnComposerAddLine->setObjectName(QStringLiteral("btnTextBuilderAddLine"));
+    m_btnComposerAddLine->setText(QStringLiteral("+ Línea"));
+    m_btnComposerAddLine->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerAddLine->setMinimumHeight(24);
+    m_btnComposerAddLine->setToolTip(QStringLiteral("Añadir una línea más a la vista previa del renglón"));
+
+    m_btnComposerRemLine = new QToolButton(grpComposer);
+    m_btnComposerRemLine->setObjectName(QStringLiteral("btnTextBuilderRemoveLine"));
+    m_btnComposerRemLine->setText(QStringLiteral("− Línea"));
+    m_btnComposerRemLine->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerRemLine->setMinimumHeight(24);
+    m_btnComposerRemLine->setEnabled(false);
+
+    m_btnComposerCommit = new QPushButton(QStringLiteral("✓ Fijar y nueva"), grpComposer);
+    m_btnComposerCommit->setObjectName(QStringLiteral("btnTextBuilderCommitPiece"));
+    m_btnComposerCommit->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerCommit->setMinimumHeight(24);
+    m_btnComposerCommit->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #1e463a; color: #bbf7d0; border: 1px solid #22c55e; "
+        "font-weight: 600; padding: 2px 9px; border-radius: 5px; }"
+        "QPushButton:hover { background: #26594a; }"));
+    m_btnComposerCommit->setToolTip(QStringLiteral("Soltar este texto en su posición y empezar uno nuevo al lado o en otra línea"));
+
+    m_btnComposerClear = new QToolButton(grpComposer);
+    m_btnComposerClear->setObjectName(QStringLiteral("btnTextBuilderClearComposer"));
+    m_btnComposerClear->setText(QStringLiteral("↺ Limpiar vista"));
+    m_btnComposerClear->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerClear->setMinimumHeight(24);
+    m_btnComposerClear->setEnabled(false);
+
+    compHeader->addWidget(lblComp, 1);
+    compHeader->addWidget(m_btnComposerAddLine);
+    compHeader->addWidget(m_btnComposerRemLine);
+    compHeader->addWidget(m_btnComposerCommit);
+    compHeader->addWidget(m_btnComposerClear);
+    compLay->addLayout(compHeader);
+
+    m_composer = new SheetComposerWidget();
+    m_composer->setObjectName(QStringLiteral("textBuilderSheetComposer"));
+    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
+
+    m_composerScroll = new QScrollArea(grpComposer);
+    m_composerScroll->setObjectName(QStringLiteral("textBuilderSheetComposerScroll"));
+    m_composerScroll->setWidgetResizable(true);
+    m_composerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_composerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_composerScroll->setFrameShape(QFrame::NoFrame);
+    m_composerScroll->setWidget(m_composer);
+    m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+    compLay->addWidget(m_composerScroll);
+    editorLay->addWidget(grpComposer);
+
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(0, 2, 0, 0);
+    body->setSpacing(10);
+    editorLay->addLayout(body, 1);
+
+    // ── Left Column: Colors + Tabbed Text Tools & Full Symbols + Rich Text Editor ──
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(7);
+    leftCol->setSpacing(6);
 
     // Card A: Color strip (same cohesive harmony + Botón 5/6)
     auto* grpColor = new QFrame(editorPane);
@@ -286,35 +369,38 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     colorLay->addWidget(m_lblActiveColorChip);
     leftCol->addWidget(grpColor);
 
-    // Card B: Text punctuation, brackets, common symbols & actions
-    auto* grpTools = new QFrame(editorPane);
-    grpTools->setObjectName(QStringLiteral("cardPanel"));
-    grpTools->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
-    auto* toolsLay = new QVBoxLayout(grpTools);
-    toolsLay->setContentsMargins(9, 7, 9, 7);
+    // Card B: Tabbed Text Punctuation/Signs + Complete Searchable Symbols
+    auto* toolsTabs = new QTabWidget(editorPane);
+    toolsTabs->setObjectName(QStringLiteral("textBuilderToolsTabs"));
+    toolsTabs->setUsesScrollButtons(false);
+    toolsTabs->tabBar()->setExpanding(false);
+
+    auto* tabSigns = new QWidget(toolsTabs);
+    auto* toolsLay = new QVBoxLayout(tabSigns);
+    toolsLay->setContentsMargins(7, 6, 7, 6);
     toolsLay->setSpacing(5);
 
     auto* actionRow = new QHBoxLayout();
     actionRow->setSpacing(5);
-    auto* btnUndo = new QPushButton(QStringLiteral("↩ Deshacer"), grpTools);
+    auto* btnUndo = new QPushButton(QStringLiteral("↩ Deshacer"), tabSigns);
     btnUndo->setObjectName(QStringLiteral("btnTextBuilderUndo"));
     btnUndo->setFocusPolicy(Qt::NoFocus);
     btnUndo->setEnabled(false);
 
-    auto* btnRedo = new QPushButton(QStringLiteral("↪ Rehacer"), grpTools);
+    auto* btnRedo = new QPushButton(QStringLiteral("↪ Rehacer"), tabSigns);
     btnRedo->setObjectName(QStringLiteral("btnTextBuilderRedo"));
     btnRedo->setFocusPolicy(Qt::NoFocus);
     btnRedo->setEnabled(false);
 
-    auto* btnBullet = new QPushButton(QStringLiteral("• Viñeta"), grpTools);
+    auto* btnBullet = new QPushButton(QStringLiteral("• Viñeta"), tabSigns);
     btnBullet->setFocusPolicy(Qt::NoFocus);
     connect(btnBullet, &QPushButton::clicked, this, [this]() { insertTextToken(QStringLiteral("• ")); });
 
-    auto* btnClear = new QPushButton(QStringLiteral("Limpiar"), grpTools);
+    auto* btnClear = new QPushButton(QStringLiteral("Limpiar"), tabSigns);
     btnClear->setFocusPolicy(Qt::NoFocus);
 
     for (QPushButton* b : {btnUndo, btnRedo, btnBullet, btnClear}) {
-        b->setMinimumHeight(25);
+        b->setMinimumHeight(24);
         b->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     }
     actionRow->addWidget(btnUndo);
@@ -338,12 +424,12 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     };
     for (int i = 0; i < wrapPairs.size(); ++i) {
         const auto& wp = wrapPairs[i];
-        auto* b = new QToolButton(grpTools);
+        auto* b = new QToolButton(tabSigns);
         b->setText(wp.first);
         b->setToolTip(QStringLiteral("Envuelve el texto seleccionado con %1%2 o inserta el par")
                           .arg(wp.second.first, wp.second.second));
         b->setFocusPolicy(Qt::NoFocus);
-        b->setMinimumHeight(25);
+        b->setMinimumHeight(24);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(b, &QToolButton::clicked, this, [this, op = wp.second.first, cl = wp.second.second]() {
             insertPairOrWrap(op, cl);
@@ -365,7 +451,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     };
     for (int i = 0; i < commonSymbols.size(); ++i) {
         const QString sym = commonSymbols[i];
-        auto* b = new QToolButton(grpTools);
+        auto* b = new QToolButton(tabSigns);
         b->setText(sym);
         b->setFocusPolicy(Qt::NoFocus);
         b->setMinimumHeight(24);
@@ -374,7 +460,105 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
         symGrid->addWidget(b, i / 12, i % 12);
     }
     toolsLay->addLayout(symGrid);
-    leftCol->addWidget(grpTools);
+    toolsTabs->addTab(tabSigns, QStringLiteral("Texto y Signos"));
+
+    // Tab 2: All Symbols (searchable, no truncation)
+    auto* tabAllSym = new QWidget(toolsTabs);
+    auto* allSymLay = new QVBoxLayout(tabAllSym);
+    allSymLay->setContentsMargins(6, 5, 6, 5);
+    allSymLay->setSpacing(4);
+
+    auto* filterEdit = new QLineEdit(tabAllSym);
+    filterEdit->setObjectName(QStringLiteral("editTextBuilderSymbolFilter"));
+    filterEdit->setPlaceholderText(QStringLiteral("Filtrar símbolo (ej. theta, grado, flecha, ±…)"));
+    filterEdit->setClearButtonEnabled(true);
+    filterEdit->setStyleSheet(QStringLiteral(
+        "QLineEdit { background: #10141c; color: #f8fafc; border: 1px solid #323c4e; "
+        "border-radius: 5px; padding: 3px 8px; font-size: 11px; }"));
+    allSymLay->addWidget(filterEdit);
+
+    auto* symScroll = new QScrollArea(tabAllSym);
+    symScroll->setObjectName(QStringLiteral("scrollTextBuilderSymbols"));
+    symScroll->setWidgetResizable(true);
+    symScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    symScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    symScroll->setFrameShape(QFrame::NoFrame);
+    symScroll->setMinimumHeight(105);
+
+    auto* symContainer = new QWidget();
+    auto* symContainerLay = new QVBoxLayout(symContainer);
+    symContainerLay->setContentsMargins(2, 2, 4, 2);
+    symContainerLay->setSpacing(5);
+
+    struct TextSymEntry {
+        QToolButton* btn = nullptr;
+        QString blob;
+    };
+    struct TextSymCat {
+        QLabel* header = nullptr;
+        QVector<TextSymEntry> entries;
+    };
+    auto textCatUis = std::make_shared<QVector<TextSymCat>>();
+    for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+        auto* catHdr = new QLabel(cat.title, symContainer);
+        catHdr->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 10.5px; margin-top: 2px;"));
+        symContainerLay->addWidget(catHdr);
+
+        auto* grid = new QGridLayout();
+        grid->setSpacing(4);
+        TextSymCat tc;
+        tc.header = catHdr;
+        int col = 0;
+        int row = 0;
+        constexpr int kCols = 4;
+        for (const auto& item : cat.items) {
+            const QString insertSym = item.glyph.isEmpty() ? item.latex : item.glyph;
+            auto* b = new QToolButton(symContainer);
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setMinimumHeight(24);
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            QString shortDesc = item.label;
+            const int p = shortDesc.indexOf(QLatin1Char('('));
+            if (p > 1) {
+                shortDesc = shortDesc.left(p).trimmed();
+            }
+            if (shortDesc.size() > 13) {
+                shortDesc = shortDesc.left(12) + QStringLiteral("…");
+            }
+            b->setText(QStringLiteral("%1 %2").arg(insertSym, shortDesc));
+            b->setToolTip(item.label);
+            connect(b, &QToolButton::clicked, this, [this, insertSym]() { insertTextToken(insertSym); });
+            grid->addWidget(b, row, col);
+            tc.entries.push_back({b, (item.label + QLatin1Char(' ') + insertSym + QLatin1Char(' ') + item.latex).toLower()});
+            if (++col >= kCols) {
+                col = 0;
+                ++row;
+            }
+        }
+        symContainerLay->addLayout(grid);
+        textCatUis->push_back(std::move(tc));
+    }
+    symContainerLay->addStretch(1);
+    symScroll->setWidget(symContainer);
+    allSymLay->addWidget(symScroll, 1);
+
+    connect(filterEdit, &QLineEdit::textChanged, this, [textCatUis](const QString& q) {
+        const QString needle = q.trimmed().toLower();
+        for (const auto& tc : *textCatUis) {
+            int vis = 0;
+            for (const auto& e : tc.entries) {
+                const bool m = needle.isEmpty() || e.blob.contains(needle);
+                e.btn->setVisible(m);
+                if (m) {
+                    ++vis;
+                }
+            }
+            tc.header->setVisible(vis > 0);
+        }
+    });
+
+    toolsTabs->addTab(tabAllSym, QStringLiteral("θ Símbolos (Todos)"));
+    leftCol->addWidget(toolsTabs);
 
     // Card C: Rich WYSIWYG text editor on white sheet background
     auto* grpEdit = new QFrame(editorPane);
@@ -393,7 +577,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_textEdit = new QTextEdit(grpEdit);
     m_textEdit->setObjectName(QStringLiteral("textBuilderEditor"));
     m_textEdit->setAcceptRichText(false);
-    m_textEdit->setMinimumHeight(175);
+    m_textEdit->setMinimumHeight(110);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
         "border-radius: 6px; padding: 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
@@ -453,7 +637,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     body->addLayout(rightCol, 3);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({120, 440});
+    m_vSplitter->setSizes({112, 480});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -486,6 +670,48 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
             m_sheetPanel->setVisible(visible);
         }
     });
+    if (m_btnComposerAddLine) {
+        connect(m_btnComposerAddLine, &QToolButton::clicked, this, &TextBuilderDialog::addComposerLine);
+    }
+    if (m_btnComposerRemLine) {
+        connect(m_btnComposerRemLine, &QToolButton::clicked, this, &TextBuilderDialog::removeComposerLine);
+    }
+    if (m_btnComposerCommit) {
+        connect(m_btnComposerCommit, &QPushButton::clicked, this, &TextBuilderDialog::commitActivePieceAndStartNew);
+    }
+    if (m_btnComposerClear) {
+        connect(m_btnComposerClear, &QToolButton::clicked, this, [this]() {
+            if (m_composer) {
+                m_composer->clearAllPieces();
+                syncComposerFromActive();
+            }
+        });
+    }
+    if (m_composer) {
+        connect(m_composer, &SheetComposerWidget::layoutHeightChanged, this, [this]() {
+            refreshComposerBarControls();
+        });
+        connect(m_composer, &SheetComposerWidget::committedPieceClicked, this,
+                &TextBuilderDialog::swapActiveWithCommitted);
+        connect(m_composer, &SheetComposerWidget::doubleClickedEmptySpace, this, [this](QPointF pagePos) {
+            if (!m_composer || !m_textEdit) {
+                return;
+            }
+            const TextItem activeItem = resultTextItem();
+            if (!activeItem.text.trimmed().isEmpty()) {
+                ComposerPiece piece;
+                piece.kind = ComposerPiece::Kind::Text;
+                piece.textItem = activeItem;
+                piece.textItem.pos = m_composer->activeAnchorPos();
+                m_composer->addCommittedPiece(piece);
+                m_textEdit->clear();
+            }
+            m_composer->setActiveAnchorPos(pagePos);
+            syncComposerFromActive();
+            m_textEdit->setFocus();
+        });
+    }
+    connect(m_textEdit, &QTextEdit::textChanged, this, &TextBuilderDialog::syncComposerFromActive);
     connect(m_textEdit, &QTextEdit::undoAvailable, btnUndo, &QPushButton::setEnabled);
     connect(m_textEdit, &QTextEdit::redoAvailable, btnRedo, &QPushButton::setEnabled);
     connect(m_textEdit, &QTextEdit::cursorPositionChanged, this, [this]() {
@@ -574,6 +800,7 @@ void TextBuilderDialog::refreshEditorFont() {
                 .arg(m_fontFamily)
                 .arg(QString::number(m_fontSizePt, 'g', 3)));
     }
+    syncComposerFromActive();
 }
 
 void TextBuilderDialog::updateActiveColorBadge() {
@@ -604,6 +831,7 @@ void TextBuilderDialog::applySelectionOrCursorColor(const QColor& color) {
     } else {
         m_textEdit->mergeCurrentCharFormat(fmt);
     }
+    syncComposerFromActive();
     m_textEdit->setFocus();
 }
 
@@ -688,9 +916,161 @@ void TextBuilderDialog::setSheetSnapshot(const QPixmap& snapshot) {
     m_btnToggleSheet->setVisible(hasSnap);
     m_btnToggleSheet->setChecked(hasSnap);
     m_sheetPanel->setVisible(hasSnap);
-    if (m_vSplitter) {
-        m_vSplitter->setSizes(hasSnap ? QList<int>{130, 450} : QList<int>{0, 560});
+    if (hasSnap) {
+        resize(std::max(width(), 1020), std::max(height(), 680));
     }
+    if (m_vSplitter) {
+        m_vSplitter->setSizes(hasSnap ? QList<int>{124, std::max(460, height() - 190)} : QList<int>{0, 560});
+    }
+}
+
+void TextBuilderDialog::refreshComposerBarControls() {
+    if (!m_composer) {
+        return;
+    }
+    if (m_btnComposerRemLine) {
+        m_btnComposerRemLine->setEnabled(m_composer->lineCount() > 1);
+    }
+    if (m_btnComposerClear) {
+        m_btnComposerClear->setEnabled(!m_composer->committedPieces().isEmpty() || m_composer->lineCount() > 1);
+    }
+    if (m_composerScroll) {
+        m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+    }
+}
+
+void TextBuilderDialog::syncComposerFromActive() {
+    if (!m_composer) {
+        return;
+    }
+    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
+    const TextItem activeItem = resultTextItem();
+    ComposerPiece active;
+    active.kind = ComposerPiece::Kind::Text;
+    active.textItem = activeItem;
+    m_composer->setActivePiece(active, !activeItem.text.trimmed().isEmpty());
+    refreshComposerBarControls();
+}
+
+void TextBuilderDialog::commitActivePieceAndStartNew() {
+    if (!m_composer || !m_textEdit) {
+        return;
+    }
+    const TextItem activeItem = resultTextItem();
+    if (activeItem.text.trimmed().isEmpty()) {
+        m_textEdit->setFocus();
+        return;
+    }
+    ComposerPiece piece;
+    piece.kind = ComposerPiece::Kind::Text;
+    piece.textItem = activeItem;
+    piece.textItem.pos = m_composer->activeAnchorPos();
+    m_composer->addCommittedPiece(piece);
+
+    const QPointF nextPt = m_composer->suggestedNextAnchorAfter(piece);
+    const int neededLine = static_cast<int>(
+        std::floor((nextPt.y() - SheetComposerWidget::kTopPadPt + 1.0) / m_composer->lineStepPt())) + 1;
+    if (neededLine > m_composer->lineCount()) {
+        m_composer->setLineCount(neededLine);
+    }
+    m_composer->setActiveAnchorPos(nextPt);
+    m_textEdit->clear();
+    syncComposerFromActive();
+    m_textEdit->setFocus();
+}
+
+void TextBuilderDialog::addComposerLine() {
+    if (!m_composer) {
+        return;
+    }
+    m_composer->setLineCount(m_composer->lineCount() + 1);
+    if (resultTextItem().text.trimmed().isEmpty()) {
+        m_composer->setActiveAnchorPos(m_composer->suggestedNewLineAnchor(m_composer->lineCount() - 1));
+    }
+    refreshComposerBarControls();
+}
+
+void TextBuilderDialog::removeComposerLine() {
+    if (!m_composer || m_composer->lineCount() <= 1) {
+        return;
+    }
+    m_composer->setLineCount(m_composer->lineCount() - 1);
+    const double maxTop = m_composer->lineBaselineTopY(m_composer->lineCount() - 1);
+    const QPointF cur = m_composer->activeAnchorPos();
+    if (cur.y() > maxTop) {
+        m_composer->setActiveAnchorPos(QPointF(cur.x(), maxTop));
+    }
+    refreshComposerBarControls();
+}
+
+void TextBuilderDialog::swapActiveWithCommitted(int committedIdx) {
+    if (!m_composer || !m_textEdit) {
+        return;
+    }
+    QVector<ComposerPiece> pieces = m_composer->committedPieces();
+    if (committedIdx < 0 || committedIdx >= pieces.size()) {
+        return;
+    }
+    const ComposerPiece picked = pieces[committedIdx];
+    pieces.removeAt(committedIdx);
+
+    const TextItem activeItem = resultTextItem();
+    if (!activeItem.text.trimmed().isEmpty()) {
+        ComposerPiece curPiece;
+        curPiece.kind = ComposerPiece::Kind::Text;
+        curPiece.textItem = activeItem;
+        curPiece.textItem.pos = m_composer->activeAnchorPos();
+        pieces.push_back(curPiece);
+    }
+
+    m_composer->setCommittedPieces(pieces);
+    if (picked.textItem.fontSize > 0.0) {
+        m_fontSizePt = picked.textItem.fontSize;
+        if (m_cmbFontSize) {
+            int bestIdx = m_cmbFontSize->currentIndex();
+            double bestDiff = 1e9;
+            for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+                const double d = std::abs(m_cmbFontSize->itemData(i).toDouble() - m_fontSizePt);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    bestIdx = i;
+                }
+            }
+            const QSignalBlocker b(m_cmbFontSize);
+            m_cmbFontSize->setCurrentIndex(bestIdx);
+        }
+        refreshEditorFont();
+    }
+    m_composer->setActiveAnchorPos(picked.textItem.pos);
+    populateEditorFromItem(picked.textItem);
+    syncComposerFromActive();
+}
+
+QVector<TextItem> TextBuilderDialog::resultTextItems() const {
+    QVector<TextItem> out;
+    if (m_composer) {
+        for (const auto& piece : m_composer->committedPieces()) {
+            if (piece.kind == ComposerPiece::Kind::Text && !piece.textItem.text.trimmed().isEmpty()) {
+                out.push_back(piece.textItem);
+            }
+        }
+    }
+    TextItem active = resultTextItem();
+    if (!active.text.trimmed().isEmpty()) {
+        active.pos = m_composer ? m_composer->activeAnchorPos()
+                                : QPointF(SheetComposerWidget::kLeftMarginPt, SheetComposerWidget::kTopPadPt);
+        out.push_back(std::move(active));
+    }
+    return out;
+}
+
+bool TextBuilderDialog::usedHorizontalComposerLayout() const {
+    if (!m_composer) {
+        return false;
+    }
+    return !m_composer->committedPieces().isEmpty()
+           || m_composer->userPositionedActiveHorizontally()
+           || m_composer->lineCount() > 1;
 }
 
 bool TextBuilderDialog::hasSheetSnapshot() const {

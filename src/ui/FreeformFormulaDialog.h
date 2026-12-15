@@ -1,16 +1,20 @@
 #pragma once
 
+#include "model/NoteTypes.h"
+
 #include <QColor>
 #include <QDialog>
 #include <QPointer>
 #include <QRect>
 #include <QString>
+#include <QVector>
 
 class QComboBox;
 class QLabel;
 class QPixmap;
 class QPlainTextEdit;
 class QPushButton;
+class QScrollArea;
 class QSpinBox;
 class QSplitter;
 class QToolButton;
@@ -22,6 +26,7 @@ class HandwritingRecognizer;
 class MathPreviewWidget;
 class MathRecognizer;
 class MiniInkPadWidget;
+class SheetComposerWidget;
 class SheetReferencePanel;
 
 /// Unlimited multi-term math expression builder with inline per-part colors,
@@ -39,7 +44,13 @@ public:
                                    QWidget* parent = nullptr);
 
     QString resultLatex() const;
+    QVector<MathItem> resultMathItems() const;
+    bool usedHorizontalComposerLayout() const;
     double selectedFontSize() const { return m_fontSizePt; }
+
+    void commitActivePieceAndStartNew();
+    void addComposerLine();
+    void removeComposerLine();
 
     void setSheetSnapshot(const QPixmap& snapshot);
     bool hasSheetSnapshot() const;
@@ -74,6 +85,9 @@ private:
     void insertMatrixOrCases(bool isPiecewise, const QString& envName);
     void jumpCursorFromPreviewHit(int cleanStart, int cleanEnd, bool isSlot, bool rightEdge);
     void selectRangeInPreviewCoords(int cleanStart, int cleanEnd);
+    void syncComposerFromActive();
+    void swapActiveWithCommitted(int committedIdx);
+    void refreshComposerBarControls();
 
     QString m_fontFamily;
     QColor m_baseInkColor = QColor(18, 22, 32);
@@ -85,6 +99,14 @@ private:
     QToolButton* m_btnToggleSheet = nullptr;
     QSplitter* m_vSplitter = nullptr;
     SheetReferencePanel* m_sheetPanel = nullptr;
+
+    QScrollArea* m_composerScroll = nullptr;
+    SheetComposerWidget* m_composer = nullptr;
+    QToolButton* m_btnComposerAddLine = nullptr;
+    QToolButton* m_btnComposerRemLine = nullptr;
+    QPushButton* m_btnComposerCommit = nullptr;
+    QToolButton* m_btnComposerClear = nullptr;
+    QLabel* m_lblComposerInfo = nullptr;
 
     QPlainTextEdit* m_latexEdit = nullptr;
     QSpinBox* m_spinVecCount = nullptr;

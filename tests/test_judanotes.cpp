@@ -10,6 +10,7 @@
 #include "ui/MainWindow.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
+#include "ui/SheetComposerWidget.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/TextBuilderDialog.h"
 
@@ -3029,70 +3030,73 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     REQUIRE(widthCombos.first()->isVisible());
     REQUIRE(widthCombos.first()->geometry().right() <= tbTools->rect().right());
 
-    // Verify quick formula menu exposes top-level Magnitude entry without hunting through submenus
-    auto* btnFormulaMenu = tbTools->findChild<QToolButton*>(QStringLiteral("btnFormulaMenu"));
-    REQUIRE(btnFormulaMenu != nullptr && btnFormulaMenu->menu() != nullptr);
-    bool hasTopLevelMagnitude = false;
-    for (QAction* a : btnFormulaMenu->menu()->actions()) {
-        if (a->text().contains(QStringLiteral("Magnitud"), Qt::CaseInsensitive) && !a->menu()) {
-            hasTopLevelMagnitude = true;
-            break;
-        }
-    }
-    REQUIRE(hasTopLevelMagnitude);
-
-    // Verify math symbols dropdown exists, stays unclipped at 1280x720, names symbols clearly, and respects selected font size
+    // Verify streamlined toolbar: separate btnMathSymbols removed; btnFormulaMenu is compact MenuButtonPopup
+    // whose main click opens FreeformFormulaDialog and whose dropdown exposes only Freeform + Edit Selected Math.
     auto* btnSymbols = tbTools->findChild<QToolButton*>(QStringLiteral("btnMathSymbols"));
-    REQUIRE(btnSymbols != nullptr && btnSymbols->isVisible() && btnSymbols->menu() != nullptr);
-    REQUIRE(btnSymbols->geometry().right() <= tbTools->rect().right());
+    REQUIRE(btnSymbols == nullptr);
 
-    QAction* actTheta = nullptr;
-    QAction* actDegree = nullptr;
-    int submenusCount = 0;
-    int namedSymbolsCount = 0;
+    auto* btnWriting = tbTools->findChild<QToolButton*>(QStringLiteral("btnWritingMenu"));
+    REQUIRE(btnWriting != nullptr && btnWriting->isVisible() && btnWriting->menu() != nullptr);
+    REQUIRE(btnWriting->geometry().right() <= tbTools->rect().right());
+
+    auto* btnFormulaMenu = tbTools->findChild<QToolButton*>(QStringLiteral("btnFormulaMenu"));
+    REQUIRE(btnFormulaMenu != nullptr && btnFormulaMenu->isVisible() && btnFormulaMenu->menu() != nullptr);
+    REQUIRE(btnFormulaMenu->popupMode() == QToolButton::MenuButtonPopup);
+    REQUIRE(btnFormulaMenu->geometry().right() <= tbTools->rect().right());
+    REQUIRE(btnFormulaMenu->menu()->actions().size() == 2);
+    REQUIRE(btnFormulaMenu->menu()->findChild<QAction*>() != nullptr ||
+            (btnFormulaMenu->menu()->actions()[0]->objectName() == QStringLiteral("actOpenFreeformFormula") &&
+             btnFormulaMenu->menu()->actions()[1]->objectName() == QStringLiteral("actEditSelectedMath")));
+
+    // Complete symbol palette lives inside FreeformFormulaDialog ("θ Símbolos" tab), respecting active font size!
     auto* canvasPtr = win.findChild<CanvasWidget*>();
-    REQUIRE(canvasPtr != nullptr);
-
-    for (QAction* a : btnSymbols->menu()->actions()) {
-        if (a->menu()) {
-            ++submenusCount;
-            for (QAction* subAct : a->menu()->actions()) {
-                if (!subAct->isSeparator() && !subAct->data().toString().isEmpty()) {
-                    ++namedSymbolsCount;
-                    REQUIRE(subAct->text().size() >= 5);  // Includes symbol + human-readable name
-                    MathItem symTest;
-                    symTest.id = 1;
-                    symTest.latex = subAct->data().toString();
-                    symTest.fontFamily = QStringLiteral("Coming Soon");
-                    symTest.fontSize = 15.0;
-                    const QRectF b = MathLayout::bounds(symTest);
-                    REQUIRE(b.width() > 1.0 && b.height() > 2.0);
-                    if (subAct->data().toString() == QStringLiteral("\\degree")) {
-                        actDegree = subAct;
-                    }
-                }
-            }
-        } else if (!a->isSeparator() && a->data().toString() == QStringLiteral("\\theta")) {
-            actTheta = a;
-        }
-    }
-    REQUIRE(submenusCount == 5);
-    REQUIRE(namedSymbolsCount >= 40);
-    REQUIRE(actTheta != nullptr && actDegree != nullptr);
-
-    // Selected font size preset is respected when inserting a symbol
     auto* actTitle = win.findChild<QAction*>(QStringLiteral("actSizeTitle"));
     auto* actMini = win.findChild<QAction*>(QStringLiteral("actSizeMini"));
-    REQUIRE(actTitle && actMini);
+    auto* actOpenFreeform = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormula"));
+    REQUIRE(canvasPtr && actTitle && actMini && actOpenFreeform);
+
+    {
+        FreeformFormulaDialog symCheckDlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        auto* pTabs = symCheckDlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
+        REQUIRE(pTabs && pTabs->count() == 3);
+        auto* symScroll = pTabs->widget(2)->findChild<QScrollArea*>(QStringLiteral("scrollFreeformSymbols"));
+        REQUIRE(symScroll != nullptr && symScroll->widget() != nullptr);
+        const auto symBtns = symScroll->widget()->findChildren<QToolButton*>();
+        REQUIRE(symBtns.size() >= 40);
+        bool sawTheta = false;
+        bool sawDegree = false;
+        for (QToolButton* sb : symBtns) {
+            REQUIRE(sb->text().size() >= 3);
+            if (sb->text().contains(QStringLiteral("Theta"))) {
+                sawTheta = true;
+            }
+            if (sb->text().contains(QStringLiteral("Grado"))) {
+                sawDegree = true;
+            }
+        }
+        REQUIRE(sawTheta && sawDegree);
+    }
+
+    auto insertSymbolFromFreeform = [&](const QString& latexTok) {
+        QTimer::singleShot(40, [&]() {
+            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
+            if (fdlg && fdlg->isVisible()) {
+                fdlg->setLatexText(latexTok);
+                fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
+            }
+        });
+        actOpenFreeform->trigger();
+    };
+
     actTitle->trigger();  // 24 pt
-    actTheta->trigger();
+    insertSymbolFromFreeform(QStringLiteral("\\theta"));
     REQUIRE(canvasPtr->notebook() != nullptr);
     REQUIRE(canvasPtr->notebook()->pages[0].maths.size() == 1);
     REQUIRE(canvasPtr->notebook()->pages[0].maths[0].latex == QStringLiteral("\\theta"));
     REQUIRE(std::abs(canvasPtr->notebook()->pages[0].maths[0].fontSize - 24.0) < 0.01);
 
     actMini->trigger();   // 10 pt
-    actDegree->trigger();
+    insertSymbolFromFreeform(QStringLiteral("\\degree"));
     REQUIRE(canvasPtr->notebook()->pages[0].maths.size() == 2);
     REQUIRE(std::abs(canvasPtr->notebook()->pages[0].maths[1].fontSize - 10.0) < 0.01);
 
@@ -3719,39 +3723,41 @@ static void testStylusSafeFormulaAndSymbolPickers() {
         win.show();
         QApplication::processEvents();
 
-        auto* btnSymbols = win.findChild<QToolButton*>(QStringLiteral("btnMathSymbols"));
         auto* btnFormulas = win.findChild<QToolButton*>(QStringLiteral("btnFormulaMenu"));
-        REQUIRE(btnSymbols && btnSymbols->menu());
+        auto* btnWriting = win.findChild<QToolButton*>(QStringLiteral("btnWritingMenu"));
         REQUIRE(btnFormulas && btnFormulas->menu());
+        REQUIRE(btnWriting && btnWriting->menu());
 
-        const QPointF lp(btnSymbols->width() * 0.5, btnSymbols->height() * 0.5);
-        const QPointF gp = btnSymbols->mapToGlobal(lp.toPoint());
+        // Stylus tap on right-side dropdown arrow of MenuButtonPopup btnFormulaMenu:
+        // opens ONLY after Release and survives immediate stray synthesized release!
+        const QPointF lp(btnFormulas->width() - 6.0, btnFormulas->height() * 0.5);
+        const QPointF gp = btnFormulas->mapToGlobal(lp.toPoint());
         QMouseEvent pressOnly(QEvent::MouseButtonPress, lp, lp, gp,
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier,
                               Qt::MouseEventSynthesizedByQt);
-        QApplication::sendEvent(btnSymbols, &pressOnly);
+        QApplication::sendEvent(btnFormulas, &pressOnly);
         QApplication::processEvents();
-        REQUIRE(!btnSymbols->menu()->isVisible());  // Must NOT open while stylus is still pressed!
+        REQUIRE(!btnFormulas->menu()->isVisible());  // Must NOT open while stylus is still pressed!
 
         QMouseEvent releaseAfter(QEvent::MouseButtonRelease, lp, lp, gp,
                                  Qt::LeftButton, Qt::NoButton, Qt::NoModifier,
                                  Qt::MouseEventSynthesizedByQt);
-        QApplication::sendEvent(btnSymbols, &releaseAfter);
+        QApplication::sendEvent(btnFormulas, &releaseAfter);
         QApplication::processEvents();
 
         QEventLoop waitOpen;
         QTimer::singleShot(50, &waitOpen, &QEventLoop::quit);
         waitOpen.exec();
-        REQUIRE(btnSymbols->menu()->isVisible());
+        REQUIRE(btnFormulas->menu()->isVisible());
 
         // An accidental synthesized release within <180ms of show MUST be absorbed, keeping menu open!
         QMouseEvent strayRel(QEvent::MouseButtonRelease, QPointF(2, 2), QPointF(2, 2), gp + QPointF(2, 2),
                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier,
                              Qt::MouseEventSynthesizedByQt);
-        QApplication::sendEvent(btnSymbols->menu(), &strayRel);
+        QApplication::sendEvent(btnFormulas->menu(), &strayRel);
         QApplication::processEvents();
-        REQUIRE(btnSymbols->menu()->isVisible());
-        btnSymbols->menu()->close();
+        REQUIRE(btnFormulas->menu()->isVisible());
+        btnFormulas->menu()->close();
     }
 
     std::cout << "[PASS] testStylusSafeFormulaAndSymbolPickers\n";
@@ -4990,6 +4996,180 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
     std::cout << "[PASS] testEditSelectedFormulaAndTextBuilderDialog\n";
 }
 
+static void testSheetLineComposerAndStreamlinedToolbar() {
+    // 1) FreeformFormulaDialog 1-line expandable SheetComposerWidget + multi-line/piece composition + canvas insert
+    {
+        FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        QPixmap fakeSnap(900, 150);
+        fakeSnap.fill(Qt::white);
+        fdlg.setSheetSnapshot(fakeSnap);
+        fdlg.resize(1040, 680);
+        fdlg.show();
+        QApplication::processEvents();
+
+        auto* comp = fdlg.findChild<SheetComposerWidget*>(QStringLiteral("freeformSheetComposer"));
+        auto* scroll = fdlg.findChild<QScrollArea*>(QStringLiteral("freeformSheetComposerScroll"));
+        auto* btnAddLine = fdlg.findChild<QToolButton*>(QStringLiteral("btnFreeformAddLine"));
+        auto* btnRemLine = fdlg.findChild<QToolButton*>(QStringLiteral("btnFreeformRemoveLine"));
+        auto* btnCommit = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformCommitPiece"));
+        auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
+        REQUIRE(comp && scroll && btnAddLine && btnRemLine && btnCommit && edit);
+
+        // Starts compact at 1 single line
+        REQUIRE(comp->lineCount() == 1);
+        REQUIRE(scroll->height() <= 96);
+        REQUIRE(!btnRemLine->isEnabled());
+
+        for (QAbstractButton* b : QList<QAbstractButton*>{btnAddLine, btnRemLine, btnCommit}) {
+            REQUIRE(b->height() >= 24);
+            REQUIRE(b->width() + 2 >= b->minimumSizeHint().width());
+        }
+        auto* pTabs = fdlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
+        REQUIRE(pTabs != nullptr);
+        for (auto* tb : pTabs->widget(0)->findChildren<QAbstractButton*>()) {
+            REQUIRE(tb->height() >= 24);
+        }
+
+        // Compose 2 formulas on Line 1 + 1 formula on Line 2
+        fdlg.setLatexText(QStringLiteral("\\vec{u} = \\left\\langle 1, 2 \\right\\rangle"));
+        btnCommit->click();
+        QApplication::processEvents();
+        REQUIRE(comp->committedPieces().size() == 1);
+        REQUIRE(edit->toPlainText().trimmed().isEmpty());
+        REQUIRE(comp->activeAnchorPos().x() > comp->committedPieces()[0].mathItem.pos.x() + 15.0);
+        REQUIRE(std::abs(comp->activeAnchorPos().y() - comp->committedPieces()[0].mathItem.pos.y()) < 1.0);
+
+        fdlg.setLatexText(QStringLiteral("\\vec{v} = \\left\\langle 3, 4 \\right\\rangle"));
+        btnCommit->click();
+        QApplication::processEvents();
+        REQUIRE(comp->committedPieces().size() == 2);
+
+        btnAddLine->click();
+        QApplication::processEvents();
+        REQUIRE(comp->lineCount() == 2);
+        REQUIRE(btnRemLine->isEnabled());
+        REQUIRE(scroll->height() > 96);
+        REQUIRE(comp->activeAnchorPos().y() >= comp->lineBaselineTopY(1) - 1.0);
+        REQUIRE(std::abs(comp->activeAnchorPos().x() - SheetComposerWidget::kLeftMarginPt) < 1.0);
+
+        fdlg.setLatexText(QStringLiteral("\\vec{u}\\cdot\\vec{v} = 11"));
+        QApplication::processEvents();
+
+        REQUIRE(fdlg.usedHorizontalComposerLayout());
+        const QVector<MathItem> items = fdlg.resultMathItems();
+        REQUIRE(items.size() == 3);
+        REQUIRE(std::abs(items[0].pos.y() - items[1].pos.y()) < 1.0);
+        REQUIRE(items[1].pos.x() > items[0].pos.x() + 15.0);
+        REQUIRE(items[2].pos.y() > items[0].pos.y() + 15.0);
+
+        // Clicking a committed piece swaps it back into the editor cleanly
+        emit comp->committedPieceClicked(0);
+        QApplication::processEvents();
+        REQUIRE(fdlg.resultLatex().contains(QStringLiteral("\\vec{u}")));
+        REQUIRE(comp->committedPieces().size() == 2);
+
+        // Insert composed items onto CanvasWidget in a single undoable step
+        CanvasWidget canvas;
+        Notebook nb;
+        nb.title = QStringLiteral("ComposedMath");
+        nb.pages.push_back(Page{});
+        canvas.setNotebook(&nb);
+        canvas.resize(900, 700);
+        canvas.show();
+        QApplication::processEvents();
+
+        canvas.insertComposedMathItems(items, true);
+        REQUIRE(nb.pages[0].maths.size() == 3);
+        REQUIRE(nb.pages[0].maths[1].pos.x() > nb.pages[0].maths[0].pos.x() + 15.0);
+        REQUIRE(nb.pages[0].maths[2].pos.y() > nb.pages[0].maths[0].pos.y() + 15.0);
+        canvas.undoStack()->undo();
+        REQUIRE(nb.pages[0].maths.isEmpty());
+    }
+
+    // 2) TextBuilderDialog 1-line SheetComposerWidget + Full Searchable Symbol Tab + Multi-Line Insert
+    {
+        TextBuilderDialog tdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        QPixmap fakeSnap(900, 150);
+        fakeSnap.fill(Qt::white);
+        tdlg.setSheetSnapshot(fakeSnap);
+        tdlg.resize(1020, 680);
+        tdlg.show();
+        QApplication::processEvents();
+
+        auto* comp = tdlg.findChild<SheetComposerWidget*>(QStringLiteral("textBuilderSheetComposer"));
+        auto* scroll = tdlg.findChild<QScrollArea*>(QStringLiteral("textBuilderSheetComposerScroll"));
+        auto* btnAddLine = tdlg.findChild<QToolButton*>(QStringLiteral("btnTextBuilderAddLine"));
+        auto* btnCommit = tdlg.findChild<QPushButton*>(QStringLiteral("btnTextBuilderCommitPiece"));
+        auto* ed = tdlg.findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
+        auto* toolsTabs = tdlg.findChild<QTabWidget*>(QStringLiteral("textBuilderToolsTabs"));
+        REQUIRE(comp && scroll && btnAddLine && btnCommit && ed && toolsTabs && toolsTabs->count() == 2);
+
+        REQUIRE(comp->lineCount() == 1);
+        REQUIRE(scroll->height() <= 96);
+
+        for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
+            REQUIRE(b->height() >= 24);
+        }
+
+        // Write colored header on line 1, commit, add line 2, and insert symbol from "θ Símbolos (Todos)"
+        ed->setPlainText(QStringLiteral("Ángulo:"));
+        QTextCursor sc = ed->textCursor();
+        sc.select(QTextCursor::Document);
+        ed->setTextCursor(sc);
+        tdlg.applySelectionOrCursorColor(QColor(43, 76, 126));
+        btnCommit->click();
+        QApplication::processEvents();
+        REQUIRE(comp->committedPieces().size() == 1);
+
+        btnAddLine->click();
+        QApplication::processEvents();
+        REQUIRE(comp->lineCount() == 2);
+        REQUIRE(comp->activeAnchorPos().y() >= comp->lineBaselineTopY(1) - 1.0);
+
+        auto* symFilter = tdlg.findChild<QLineEdit*>(QStringLiteral("editTextBuilderSymbolFilter"));
+        auto* symScroll = tdlg.findChild<QScrollArea*>(QStringLiteral("scrollTextBuilderSymbols"));
+        REQUIRE(symFilter && symScroll && symScroll->widget());
+        toolsTabs->setCurrentIndex(1);
+        symFilter->setText(QStringLiteral("theta"));
+        QApplication::processEvents();
+        QToolButton* visibleTheta = nullptr;
+        for (auto* b : symScroll->widget()->findChildren<QToolButton*>()) {
+            if (!b->isHidden() && b->text().contains(QStringLiteral("θ"))) {
+                visibleTheta = b;
+                break;
+            }
+        }
+        REQUIRE(visibleTheta != nullptr);
+        visibleTheta->click();
+        tdlg.insertTextToken(QStringLiteral(" = 45°"));
+        QApplication::processEvents();
+
+        const QVector<TextItem> tItems = tdlg.resultTextItems();
+        REQUIRE(tItems.size() == 2);
+        REQUIRE(tItems[0].text == QStringLiteral("Ángulo:"));
+        REQUIRE(tItems[0].color == QColor(43, 76, 126));
+        REQUIRE(tItems[1].text.contains(QStringLiteral("θ")));
+        REQUIRE(tItems[1].pos.y() > tItems[0].pos.y() + 15.0);
+
+        CanvasWidget canvas;
+        Notebook nb;
+        nb.title = QStringLiteral("ComposedText");
+        nb.pages.push_back(Page{});
+        canvas.setNotebook(&nb);
+        canvas.resize(900, 700);
+        canvas.show();
+        QApplication::processEvents();
+
+        canvas.insertComposedTextItems(tItems, true);
+        REQUIRE(nb.pages[0].texts.size() == 2);
+        REQUIRE(nb.pages[0].texts[1].pos.y() > nb.pages[0].texts[0].pos.y() + 15.0);
+        canvas.undoStack()->undo();
+        REQUIRE(nb.pages[0].texts.isEmpty());
+    }
+
+    std::cout << "[PASS] testSheetLineComposerAndStreamlinedToolbar\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5031,6 +5211,7 @@ int main(int argc, char* argv[]) {
     testAngleBracketsInTemplatesFreeformAndCanvas();
     testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus();
     testEditSelectedFormulaAndTextBuilderDialog();
+    testSheetLineComposerAndStreamlinedToolbar();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

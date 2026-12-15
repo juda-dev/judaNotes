@@ -6,6 +6,7 @@
 #include "ui/ColorPaletteDialog.h"
 #include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
+#include "ui/SheetComposerWidget.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/StylusPopupHelper.h"
 
@@ -16,9 +17,11 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QSplitter>
@@ -390,8 +393,8 @@ FreeformFormulaDialog::FreeformFormulaDialog(const QString& fontFamily,
       m_mathRecognizer(mathRecognizer) {
     setObjectName(QStringLiteral("FreeformFormulaDialog"));
     setWindowTitle(QStringLiteral("Constructor Libre de Ecuaciones (sin límites) — JuDa Notes"));
-    setMinimumSize(920, 600);
-    resize(1080, 700);
+    setMinimumSize(920, 620);
+    resize(1080, 730);
     setupUi(initialLatex);
     updatePreview();
 }
@@ -411,8 +414,8 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
         "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }"));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(10, 6, 10, 6);
+    root->setSpacing(5);
 
     // ── Header Bar ──
     auto* topBar = new QHBoxLayout();
@@ -470,20 +473,96 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     m_vSplitter->addWidget(m_sheetPanel);
 
     auto* editorPane = new QWidget(m_vSplitter);
-    auto* body = new QHBoxLayout(editorPane);
-    body->setContentsMargins(0, 4, 0, 0);
-    body->setSpacing(12);
+    auto* editorLay = new QVBoxLayout(editorPane);
+    editorLay->setContentsMargins(0, 2, 0, 0);
+    editorLay->setSpacing(4);
+
+    // ── Full-Width 1-Line Expandable Sheet Preview Composer ──
+    auto* grpComposer = new QFrame(editorPane);
+    grpComposer->setObjectName(QStringLiteral("cardPanel"));
+    grpComposer->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
+    auto* compLay = new QVBoxLayout(grpComposer);
+    compLay->setContentsMargins(7, 4, 7, 5);
+    compLay->setSpacing(3);
+
+    auto* compHeader = new QHBoxLayout();
+    compHeader->setSpacing(5);
+    m_lblComposerInfo = new QLabel(
+        QStringLiteral("Renglón completo (arrastra para ubicar · doble clic en vacío fija y pasa al punto):"),
+        grpComposer);
+    m_lblComposerInfo->setObjectName(QStringLiteral("lblFreeformComposerInfo"));
+    m_lblComposerInfo->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: 600;"));
+
+    m_btnComposerAddLine = new QToolButton(grpComposer);
+    m_btnComposerAddLine->setObjectName(QStringLiteral("btnFreeformAddLine"));
+    m_btnComposerAddLine->setText(QStringLiteral("+ Línea"));
+    m_btnComposerAddLine->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerAddLine->setMinimumHeight(24);
+    m_btnComposerAddLine->setToolTip(QStringLiteral("Añadir una línea adicional a la vista previa del renglón"));
+
+    m_btnComposerRemLine = new QToolButton(grpComposer);
+    m_btnComposerRemLine->setObjectName(QStringLiteral("btnFreeformRemoveLine"));
+    m_btnComposerRemLine->setText(QStringLiteral("− Línea"));
+    m_btnComposerRemLine->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerRemLine->setMinimumHeight(24);
+    m_btnComposerRemLine->setEnabled(false);
+    m_btnComposerRemLine->setToolTip(QStringLiteral("Reducir líneas visibles (mínimo 1)"));
+
+    m_btnComposerCommit = new QPushButton(QStringLiteral("✓ Fijar y nueva"), grpComposer);
+    m_btnComposerCommit->setObjectName(QStringLiteral("btnFreeformCommitPiece"));
+    m_btnComposerCommit->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerCommit->setMinimumHeight(24);
+    m_btnComposerCommit->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #1e463a; color: #bbf7d0; border: 1px solid #22c55e; "
+        "font-weight: 600; padding: 2px 9px; border-radius: 5px; }"
+        "QPushButton:hover { background: #26594a; }"));
+    m_btnComposerCommit->setToolTip(QStringLiteral("Soltar la fórmula actual en este renglón y empezar otra al lado o en otra línea"));
+
+    m_btnComposerClear = new QToolButton(grpComposer);
+    m_btnComposerClear->setObjectName(QStringLiteral("btnFreeformClearComposer"));
+    m_btnComposerClear->setText(QStringLiteral("↺ Limpiar vista"));
+    m_btnComposerClear->setFocusPolicy(Qt::NoFocus);
+    m_btnComposerClear->setMinimumHeight(24);
+    m_btnComposerClear->setEnabled(false);
+    m_btnComposerClear->setToolTip(QStringLiteral("Quitar fórmulas fijadas previamente en este renglón"));
+
+    compHeader->addWidget(m_lblComposerInfo, 1);
+    compHeader->addWidget(m_btnComposerAddLine);
+    compHeader->addWidget(m_btnComposerRemLine);
+    compHeader->addWidget(m_btnComposerCommit);
+    compHeader->addWidget(m_btnComposerClear);
+    compLay->addLayout(compHeader);
+
+    m_composer = new SheetComposerWidget();
+    m_composer->setObjectName(QStringLiteral("freeformSheetComposer"));
+    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
+
+    m_composerScroll = new QScrollArea(grpComposer);
+    m_composerScroll->setObjectName(QStringLiteral("freeformSheetComposerScroll"));
+    m_composerScroll->setWidgetResizable(true);
+    m_composerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_composerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_composerScroll->setFrameShape(QFrame::NoFrame);
+    m_composerScroll->setWidget(m_composer);
+    m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+    compLay->addWidget(m_composerScroll);
+    editorLay->addWidget(grpComposer);
+
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(10);
+    editorLay->addLayout(body, 1);
 
     // ── Left Builder Column ──
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(7);
+    leftCol->setSpacing(4);
 
     // Card A: Per-part color strip
     auto* grpColor = new QFrame(editorPane);
     grpColor->setObjectName(QStringLiteral("cardPanel"));
     grpColor->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* colorLay = new QHBoxLayout(grpColor);
-    colorLay->setContentsMargins(9, 6, 9, 6);
+    colorLay->setContentsMargins(7, 4, 7, 4);
     colorLay->setSpacing(5);
 
     auto* lblColor = new QLabel(QStringLiteral("Color de parte:"), grpColor);
@@ -607,7 +686,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     m_latexEdit = new QPlainTextEdit(grpExpr);
     m_latexEdit->setObjectName(QStringLiteral("freeformLatexEdit"));
-    m_latexEdit->setFixedHeight(56);
+    m_latexEdit->setFixedHeight(48);
     m_latexEdit->setPlaceholderText(
         QStringLiteral("Construye aquí libremente: ej. u_a = \\left(\\frac{1}{\\sqrt{6}}, \\frac{2}{\\sqrt{6}}, \\frac{-1}{\\sqrt{6}}\\right)"));
     QFont mono(QStringLiteral("DejaVu Sans Mono"));
@@ -640,7 +719,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     prevHeadRow->addWidget(m_lblCursorContext);
 
     m_preview = new MathPreviewWidget(editorPane);
-    m_preview->setMinimumSize(270, 185);
+    m_preview->setMinimumSize(260, 172);
     m_lblScaleInfo = new QLabel(editorPane);
     m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
 
@@ -652,8 +731,8 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     grpInk->setObjectName(QStringLiteral("cardPanel"));
     grpInk->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* inkLay = new QVBoxLayout(grpInk);
-    inkLay->setContentsMargins(8, 6, 8, 7);
-    inkLay->setSpacing(5);
+    inkLay->setContentsMargins(7, 4, 7, 5);
+    inkLay->setSpacing(3);
 
     auto* inkHeader = new QHBoxLayout();
     auto* lblInkTitle = new QLabel(QStringLiteral("Escribir término a mano (lápiz o ratón):"), grpInk);
@@ -673,6 +752,8 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     inkLay->addLayout(inkHeader);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
+    m_inkPad->setMinimumHeight(58);
+    m_inkPad->setMaximumHeight(68);
     inkLay->addWidget(m_inkPad);
     m_lblInkHint = new QLabel(QStringLiteral("Dibuja un número, raíz, letra o igualdad y pulsa 'Pasar al cursor'."), grpInk);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
@@ -682,7 +763,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({118, 482});
+    m_vSplitter->setSizes({112, 510});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -711,6 +792,55 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
             m_sheetPanel->setVisible(visible);
         }
     });
+    if (m_btnComposerAddLine) {
+        connect(m_btnComposerAddLine, &QToolButton::clicked, this, &FreeformFormulaDialog::addComposerLine);
+    }
+    if (m_btnComposerRemLine) {
+        connect(m_btnComposerRemLine, &QToolButton::clicked, this, &FreeformFormulaDialog::removeComposerLine);
+    }
+    if (m_btnComposerCommit) {
+        connect(m_btnComposerCommit, &QPushButton::clicked, this, &FreeformFormulaDialog::commitActivePieceAndStartNew);
+    }
+    if (m_btnComposerClear) {
+        connect(m_btnComposerClear, &QToolButton::clicked, this, [this]() {
+            if (m_composer) {
+                m_composer->clearAllPieces();
+                updatePreview();
+                refreshComposerBarControls();
+            }
+        });
+    }
+    if (m_composer) {
+        connect(m_composer, &SheetComposerWidget::layoutHeightChanged, this, [this]() {
+            if (m_composerScroll && m_composer) {
+                m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+            }
+            refreshComposerBarControls();
+        });
+        connect(m_composer, &SheetComposerWidget::committedPieceClicked, this,
+                &FreeformFormulaDialog::swapActiveWithCommitted);
+        connect(m_composer, &SheetComposerWidget::doubleClickedEmptySpace, this, [this](QPointF pagePos) {
+            if (!m_composer || !m_latexEdit) {
+                return;
+            }
+            const QString activeClean = resultLatex();
+            if (!activeClean.trimmed().isEmpty()) {
+                ComposerPiece piece;
+                piece.kind = ComposerPiece::Kind::Math;
+                piece.mathItem.latex = MathLayout::normalizeLatex(activeClean);
+                piece.mathItem.color = m_baseInkColor;
+                piece.mathItem.fontSize = m_fontSizePt;
+                piece.mathItem.fontFamily = m_fontFamily;
+                piece.mathItem.pos = m_composer->activeAnchorPos();
+                m_composer->addCommittedPiece(piece);
+                m_latexEdit->clear();
+            }
+            m_composer->setActiveAnchorPos(pagePos);
+            updatePreview();
+            refreshComposerBarControls();
+            m_latexEdit->setFocus();
+        });
+    }
     connect(m_latexEdit, &QPlainTextEdit::textChanged, this, &FreeformFormulaDialog::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::cursorPositionChanged, this, &FreeformFormulaDialog::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::selectionChanged, this, &FreeformFormulaDialog::updatePreview);
@@ -779,7 +909,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
             b->setObjectName(objName);
         }
         b->setFocusPolicy(Qt::NoFocus);
-        b->setMinimumHeight(26);
+        b->setMinimumHeight(24);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(b, &QToolButton::clicked, this, [this, latex]() {
             insertSnippet(latex);
@@ -790,8 +920,8 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     // Tab 1: Basic, Fractions, Delimiters, Operators, and N-component Vectors
     auto* tabBasic = new QWidget(tabs);
     auto* bLay = new QVBoxLayout(tabBasic);
-    bLay->setContentsMargins(7, 7, 7, 7);
-    bLay->setSpacing(6);
+    bLay->setContentsMargins(5, 4, 5, 4);
+    bLay->setSpacing(3);
 
     auto* gStruct = new QGridLayout();
     gStruct->setSpacing(4);
@@ -963,6 +1093,8 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     btnPMat->setFocusPolicy(Qt::NoFocus);
     auto* btnBMat = new QPushButton(QStringLiteral("[ ] Matriz"), tabCalc);
     btnBMat->setFocusPolicy(Qt::NoFocus);
+    auto* btnVMat = new QPushButton(QStringLiteral("| | Det."), tabCalc);
+    btnVMat->setFocusPolicy(Qt::NoFocus);
     auto* btnCases = new QPushButton(QStringLiteral("{ A trozos / Sistema"), tabCalc);
     btnCases->setFocusPolicy(Qt::NoFocus);
 
@@ -970,6 +1102,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     matRow->addWidget(m_spinMatCols);
     matRow->addWidget(btnPMat);
     matRow->addWidget(btnBMat);
+    matRow->addWidget(btnVMat);
     matRow->addWidget(btnCases);
     matRow->addStretch(1);
     cLay->addLayout(matRow);
@@ -977,46 +1110,107 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
 
     connect(btnPMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("pmatrix")); });
     connect(btnBMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("bmatrix")); });
+    connect(btnVMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("vmatrix")); });
     connect(btnCases, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(true, QStringLiteral("cases")); });
 
     tabs->addTab(tabCalc, QStringLiteral("Cálculo / Matrices"));
 
-    // Tab 3: Complete Inline Symbols Grid
+    // Tab 3: Complete Searchable Symbols Palette (All categories, zero truncation, no horizontal scroll)
     auto* tabSym = new QWidget(tabs);
     auto* sLay = new QVBoxLayout(tabSym);
-    sLay->setContentsMargins(8, 8, 8, 8);
+    sLay->setContentsMargins(6, 6, 6, 6);
     sLay->setSpacing(5);
 
-    auto* gSym = new QGridLayout();
-    gSym->setSpacing(4);
-    int col = 0;
-    int row = 0;
-    const int maxCols = 8;
+    auto* filterEdit = new QLineEdit(tabSym);
+    filterEdit->setObjectName(QStringLiteral("editFreeformSymbolFilter"));
+    filterEdit->setPlaceholderText(QStringLiteral("Filtrar símbolo (ej. theta, ángulo, ±, forall, pi…)"));
+    filterEdit->setClearButtonEnabled(true);
+    filterEdit->setStyleSheet(QStringLiteral(
+        "QLineEdit { background: #10141c; color: #f8fafc; border: 1px solid #323c4e; "
+        "border-radius: 5px; padding: 3px 8px; font-size: 11px; }"));
+    sLay->addWidget(filterEdit);
+
+    auto* symScroll = new QScrollArea(tabSym);
+    symScroll->setObjectName(QStringLiteral("scrollFreeformSymbols"));
+    symScroll->setWidgetResizable(true);
+    symScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    symScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    symScroll->setFrameShape(QFrame::NoFrame);
+
+    auto* symContainer = new QWidget();
+    auto* symContainerLay = new QVBoxLayout(symContainer);
+    symContainerLay->setContentsMargins(2, 2, 4, 2);
+    symContainerLay->setSpacing(6);
+
+    struct SymEntryUi {
+        QToolButton* btn = nullptr;
+        QString searchBlob;
+    };
+    struct SymCatUi {
+        QLabel* header = nullptr;
+        QVector<SymEntryUi> entries;
+    };
+    auto catUis = std::make_shared<QVector<SymCatUi>>();
+
     for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+        auto* catLbl = new QLabel(cat.title, symContainer);
+        catLbl->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 10.5px; margin-top: 2px;"));
+        symContainerLay->addWidget(catLbl);
+
+        auto* grid = new QGridLayout();
+        grid->setSpacing(4);
+        SymCatUi cui;
+        cui.header = catLbl;
+        int col = 0;
+        int row = 0;
+        constexpr int kCols = 4;
         for (const auto& item : cat.items) {
-            auto* b = new QToolButton(tabSym);
-            const QString shortTxt = item.glyph.isEmpty() ? item.latex : item.glyph;
-            b->setText(shortTxt);
-            b->setToolTip(item.label);
+            auto* b = new QToolButton(symContainer);
             b->setFocusPolicy(Qt::NoFocus);
+            b->setMinimumHeight(24);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            const QString glyphTxt = item.glyph.isEmpty() ? item.latex : item.glyph;
+            QString shortDesc = item.label;
+            const int parenPos = shortDesc.indexOf(QLatin1Char('('));
+            if (parenPos > 1) {
+                shortDesc = shortDesc.left(parenPos).trimmed();
+            }
+            if (shortDesc.size() > 13) {
+                shortDesc = shortDesc.left(12) + QStringLiteral("…");
+            }
+            b->setText(QStringLiteral("%1 %2").arg(glyphTxt, shortDesc));
+            b->setToolTip(QStringLiteral("%1\nLaTeX: %2").arg(item.label, item.latex));
             const QString tok = item.latex + QLatin1Char(' ');
             connect(b, &QToolButton::clicked, this, [this, tok]() { insertSnippet(tok); });
-            gSym->addWidget(b, row, col);
-            if (++col >= maxCols) {
+            grid->addWidget(b, row, col);
+            cui.entries.push_back({b, (item.label + QLatin1Char(' ') + item.latex + QLatin1Char(' ') + item.glyph).toLower()});
+            if (++col >= kCols) {
                 col = 0;
                 ++row;
             }
-            if (row >= 5) {
-                break;
-            }
         }
-        if (row >= 5) {
-            break;
-        }
+        symContainerLay->addLayout(grid);
+        catUis->push_back(std::move(cui));
     }
-    sLay->addLayout(gSym);
-    sLay->addStretch(1);
+    symContainerLay->addStretch(1);
+    symScroll->setWidget(symContainer);
+    sLay->addWidget(symScroll, 1);
+
+    connect(filterEdit, &QLineEdit::textChanged, this, [catUis](const QString& q) {
+        const QString needle = q.trimmed().toLower();
+        for (const auto& cui : *catUis) {
+            int visibleCount = 0;
+            for (const auto& entry : cui.entries) {
+                const bool match = needle.isEmpty() || entry.searchBlob.contains(needle);
+                entry.btn->setVisible(match);
+                if (match) {
+                    ++visibleCount;
+                }
+            }
+            cui.header->setVisible(visibleCount > 0);
+        }
+    });
+
     tabs->addTab(tabSym, QStringLiteral("θ Símbolos"));
 
     leftCol->addWidget(tabs);
@@ -1535,6 +1729,175 @@ QString FreeformFormulaDialog::resultLatex() const {
     return m_latexEdit ? MathLayout::stripPreviewMarkers(m_latexEdit->toPlainText()) : QString();
 }
 
+QVector<MathItem> FreeformFormulaDialog::resultMathItems() const {
+    QVector<MathItem> out;
+    if (m_composer) {
+        for (const auto& piece : m_composer->committedPieces()) {
+            if (piece.kind == ComposerPiece::Kind::Math && !piece.mathItem.latex.trimmed().isEmpty()) {
+                out.push_back(piece.mathItem);
+            }
+        }
+    }
+    const QString activeClean = resultLatex();
+    if (!activeClean.trimmed().isEmpty()) {
+        MathItem item;
+        item.latex = MathLayout::normalizeLatex(activeClean);
+        item.fontFamily = m_fontFamily;
+        item.color = m_baseInkColor;
+        item.fontSize = m_fontSizePt;
+        item.pos = m_composer ? m_composer->activeAnchorPos()
+                              : QPointF(SheetComposerWidget::kLeftMarginPt, SheetComposerWidget::kTopPadPt);
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+bool FreeformFormulaDialog::usedHorizontalComposerLayout() const {
+    if (!m_composer) {
+        return false;
+    }
+    return !m_composer->committedPieces().isEmpty()
+           || m_composer->userPositionedActiveHorizontally()
+           || m_composer->lineCount() > 1;
+}
+
+void FreeformFormulaDialog::commitActivePieceAndStartNew() {
+    if (!m_composer || !m_latexEdit) {
+        return;
+    }
+    const QString activeClean = resultLatex();
+    if (activeClean.trimmed().isEmpty()) {
+        m_latexEdit->setFocus();
+        return;
+    }
+    ComposerPiece piece;
+    piece.kind = ComposerPiece::Kind::Math;
+    piece.mathItem.latex = MathLayout::normalizeLatex(activeClean);
+    piece.mathItem.fontFamily = m_fontFamily;
+    piece.mathItem.color = m_baseInkColor;
+    piece.mathItem.fontSize = m_fontSizePt;
+    piece.mathItem.pos = m_composer->activeAnchorPos();
+    m_composer->addCommittedPiece(piece);
+
+    const QPointF nextPt = m_composer->suggestedNextAnchorAfter(piece);
+    const int neededLine = static_cast<int>(
+        std::floor((nextPt.y() - SheetComposerWidget::kTopPadPt + 1.0) / m_composer->lineStepPt())) + 1;
+    if (neededLine > m_composer->lineCount()) {
+        m_composer->setLineCount(neededLine);
+    }
+    m_composer->setActiveAnchorPos(nextPt);
+    m_latexEdit->clear();
+    updatePreview();
+    refreshComposerBarControls();
+    m_latexEdit->setFocus();
+}
+
+void FreeformFormulaDialog::addComposerLine() {
+    if (!m_composer) {
+        return;
+    }
+    const int prevCount = m_composer->lineCount();
+    m_composer->setLineCount(prevCount + 1);
+    if (resultLatex().trimmed().isEmpty()) {
+        m_composer->setActiveAnchorPos(m_composer->suggestedNewLineAnchor(m_composer->lineCount() - 1));
+    }
+    refreshComposerBarControls();
+}
+
+void FreeformFormulaDialog::removeComposerLine() {
+    if (!m_composer || m_composer->lineCount() <= 1) {
+        return;
+    }
+    m_composer->setLineCount(m_composer->lineCount() - 1);
+    const double maxTop = m_composer->lineBaselineTopY(m_composer->lineCount() - 1);
+    const QPointF cur = m_composer->activeAnchorPos();
+    if (cur.y() > maxTop) {
+        m_composer->setActiveAnchorPos(QPointF(cur.x(), maxTop));
+    }
+    refreshComposerBarControls();
+}
+
+void FreeformFormulaDialog::swapActiveWithCommitted(int committedIdx) {
+    if (!m_composer || !m_latexEdit) {
+        return;
+    }
+    QVector<ComposerPiece> pieces = m_composer->committedPieces();
+    if (committedIdx < 0 || committedIdx >= pieces.size()) {
+        return;
+    }
+    const ComposerPiece picked = pieces[committedIdx];
+    pieces.removeAt(committedIdx);
+
+    const QString activeClean = resultLatex();
+    if (!activeClean.trimmed().isEmpty()) {
+        ComposerPiece curPiece;
+        curPiece.kind = ComposerPiece::Kind::Math;
+        curPiece.mathItem.latex = MathLayout::normalizeLatex(activeClean);
+        curPiece.mathItem.fontFamily = m_fontFamily;
+        curPiece.mathItem.color = m_baseInkColor;
+        curPiece.mathItem.fontSize = m_fontSizePt;
+        curPiece.mathItem.pos = m_composer->activeAnchorPos();
+        pieces.push_back(curPiece);
+    }
+
+    m_composer->setCommittedPieces(pieces);
+    if (picked.mathItem.fontSize > 0.0) {
+        m_fontSizePt = picked.mathItem.fontSize;
+        if (m_cmbFontSize) {
+            int bestIdx = m_cmbFontSize->currentIndex();
+            double bestDiff = 1e9;
+            for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+                const double d = std::abs(m_cmbFontSize->itemData(i).toDouble() - m_fontSizePt);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    bestIdx = i;
+                }
+            }
+            const QSignalBlocker b(m_cmbFontSize);
+            m_cmbFontSize->setCurrentIndex(bestIdx);
+        }
+    }
+    m_composer->setActiveAnchorPos(picked.mathItem.pos);
+    m_latexEdit->setPlainText(picked.mathItem.latex);
+    QTextCursor c = m_latexEdit->textCursor();
+    c.movePosition(QTextCursor::End);
+    m_latexEdit->setTextCursor(c);
+    m_latexEdit->setFocus();
+    updatePreview();
+    refreshComposerBarControls();
+}
+
+void FreeformFormulaDialog::refreshComposerBarControls() {
+    if (!m_composer) {
+        return;
+    }
+    if (m_btnComposerRemLine) {
+        m_btnComposerRemLine->setEnabled(m_composer->lineCount() > 1);
+    }
+    if (m_btnComposerClear) {
+        m_btnComposerClear->setEnabled(!m_composer->committedPieces().isEmpty() || m_composer->lineCount() > 1);
+    }
+    if (m_composerScroll) {
+        m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
+    }
+}
+
+void FreeformFormulaDialog::syncComposerFromActive() {
+    if (!m_composer) {
+        return;
+    }
+    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
+    ComposerPiece active;
+    active.kind = ComposerPiece::Kind::Math;
+    const QString clean = resultLatex();
+    active.mathItem.latex = MathLayout::normalizeLatex(clean);
+    active.mathItem.fontFamily = m_fontFamily;
+    active.mathItem.color = m_baseInkColor;
+    active.mathItem.fontSize = m_fontSizePt;
+    m_composer->setActivePiece(active, !clean.trimmed().isEmpty());
+    refreshComposerBarControls();
+}
+
 void FreeformFormulaDialog::setSheetSnapshot(const QPixmap& snapshot) {
     if (!m_sheetPanel || !m_btnToggleSheet) {
         return;
@@ -1545,9 +1908,9 @@ void FreeformFormulaDialog::setSheetSnapshot(const QPixmap& snapshot) {
     m_btnToggleSheet->setChecked(hasSnap);
     m_sheetPanel->setVisible(hasSnap);
     if (hasSnap) {
-        resize(std::max(width(), 1000), std::max(height(), 700));
+        resize(std::max(width(), 1040), std::max(height(), 720));
         if (m_vSplitter) {
-            m_vSplitter->setSizes({148, std::max(450, height() - 210)});
+            m_vSplitter->setSizes({112, std::max(510, height() - 180)});
         }
     }
 }
@@ -1669,6 +2032,7 @@ void FreeformFormulaDialog::updatePreview() {
                 .arg(QString::number(m_fontSizePt, 'g', 3))
                 .arg(qRound(scalePct)));
     }
+    syncComposerFromActive();
 }
 
 }  // namespace judanotes

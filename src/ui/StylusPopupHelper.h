@@ -98,8 +98,10 @@ protected:
             auto* me = static_cast<QMouseEvent*>(event);
             const bool isStylus = (me->source() != Qt::MouseEventNotSynthesized) ||
                                   (m_recentTabletTimer.isValid() && m_recentTabletTimer.elapsed() < 80);
-            if (isStylus && me->button() == Qt::LeftButton && m_btn->menu() &&
-                m_btn->popupMode() == QToolButton::InstantPopup) {
+            const bool isInstant = (m_btn->popupMode() == QToolButton::InstantPopup);
+            const bool isMenuArrow = (m_btn->popupMode() == QToolButton::MenuButtonPopup) &&
+                                     (me->position().x() >= m_btn->width() - 16);
+            if (isStylus && me->button() == Qt::LeftButton && m_btn->menu() && (isInstant || isMenuArrow)) {
                 // Defer opening until AFTER the stylus lifts (MouseButtonRelease) so TabletRelease
                 // cannot dismiss the newly mapped QMenu/xdg_popup.
                 m_pendingStylusPopup = true;

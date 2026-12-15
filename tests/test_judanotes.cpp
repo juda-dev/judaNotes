@@ -8,9 +8,9 @@
 #include "ui/CanvasWidget.h"
 #include "ui/FreeformFormulaDialog.h"
 #include "ui/MainWindow.h"
+#include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
-#include "ui/SheetComposerWidget.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/TextBuilderDialog.h"
 
@@ -4997,136 +4997,134 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
 }
 
 static void testSheetLineComposerAndStreamlinedToolbar() {
-    // 1) FreeformFormulaDialog 1-line expandable SheetComposerWidget + multi-line/piece composition + canvas insert
+    // 1) Unified FreeformFormulaDialog SheetReferenceWidget vertical-only composer + full palette visibility + exact canvas placement
     {
+        CanvasWidget canvas;
+        Notebook nb;
+        nb.title = QStringLiteral("ComposedMath");
+        Page pg;
+        pg.maths.push_back({nextItemId(), QPointF(42.0, 48.0), QStringLiteral("4x + 2y = 10"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        nb.pages.push_back(pg);
+        canvas.setNotebook(&nb);
+        canvas.resize(960, 700);
+        canvas.show();
+        QApplication::processEvents();
+
+        QSizeF pageSz(612.0, 792.0);
+        QPointF anchorPt(40.0, 120.0);
+        const QPixmap pagePix = canvas.renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
+        REQUIRE(!pagePix.isNull());
+
         FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
-        QPixmap fakeSnap(900, 150);
-        fakeSnap.fill(Qt::white);
-        fdlg.setSheetSnapshot(fakeSnap);
-        fdlg.resize(1040, 680);
+        fdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+        fdlg.resize(1060, 720);
         fdlg.show();
         QApplication::processEvents();
 
-        auto* comp = fdlg.findChild<SheetComposerWidget*>(QStringLiteral("freeformSheetComposer"));
-        auto* scroll = fdlg.findChild<QScrollArea*>(QStringLiteral("freeformSheetComposerScroll"));
-        auto* btnAddLine = fdlg.findChild<QToolButton*>(QStringLiteral("btnFreeformAddLine"));
-        auto* btnRemLine = fdlg.findChild<QToolButton*>(QStringLiteral("btnFreeformRemoveLine"));
+        // Separate 'Renglón completo' card is gone; everything lives inside SheetReferenceWidget
+        REQUIRE(fdlg.findChild<QWidget*>(QStringLiteral("freeformSheetComposerScroll")) == nullptr);
+        auto* sheetCard = fdlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* sv = fdlg.findChild<SheetReferenceWidget*>(QStringLiteral("sheetReferenceCanvas"));
         auto* btnCommit = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformCommitPiece"));
+        auto* btnClearFixed = fdlg.findChild<QToolButton*>(QStringLiteral("btnFreeformClearComposer"));
         auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
-        REQUIRE(comp && scroll && btnAddLine && btnRemLine && btnCommit && edit);
-
-        // Zero scrollbar-width oscillation across laptop/desktop dialog widths (regression for 74px threshold)
-        int layoutChanges = 0;
-        QObject::connect(comp, &SheetComposerWidget::layoutHeightChanged, comp, [&]() { ++layoutChanges; });
-        for (int testW : {940, 960, 980, 1020, 1140, 1280}) {
-            layoutChanges = 0;
-            fdlg.resize(testW, 690);
-            QApplication::processEvents();
-            QEventLoop settle;
-            QTimer::singleShot(30, &settle, &QEventLoop::quit);
-            settle.exec();
-            REQUIRE(layoutChanges <= 2);
-        }
-        fdlg.resize(1040, 680);
-        QApplication::processEvents();
-
-        // Starts compact at 1 single line
-        REQUIRE(comp->lineCount() == 1);
-        REQUIRE(scroll->height() <= 96);
-        REQUIRE(!btnRemLine->isEnabled());
-
-        for (QAbstractButton* b : QList<QAbstractButton*>{btnAddLine, btnRemLine, btnCommit}) {
-            REQUIRE(b->height() >= 24);
-            REQUIRE(b->width() + 2 >= b->minimumSizeHint().width());
-        }
         auto* pTabs = fdlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
-        REQUIRE(pTabs != nullptr);
+        REQUIRE(sheetCard && sv && btnCommit && btnClearFixed && edit && pTabs);
+        REQUIRE(sv->isComposeMode() && sv->hasFullPageContext());
+        REQUIRE(pTabs->height() >= 145);
         for (auto* tb : pTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(tb->height() >= 24);
         }
 
-        // Compose 2 formulas on Line 1 + 1 formula on Line 2
+        // Compose 2 items on one line + 1 item placed lower on sheet WITHOUT auto-jumping vertical pan or squashing tabs
+        const int cardHBefore = sheetCard->height();
+        const double panBefore = sv->verticalPanPx();
         fdlg.setLatexText(QStringLiteral("\\vec{u} = \\left\\langle 1, 2 \\right\\rangle"));
         btnCommit->click();
         QApplication::processEvents();
-        REQUIRE(comp->committedPieces().size() == 1);
+        REQUIRE(sv->committedPieces().size() == 1);
         REQUIRE(edit->toPlainText().trimmed().isEmpty());
-        REQUIRE(comp->activeAnchorPos().x() > comp->committedPieces()[0].mathItem.pos.x() + 15.0);
-        REQUIRE(std::abs(comp->activeAnchorPos().y() - comp->committedPieces()[0].mathItem.pos.y()) < 1.0);
+        REQUIRE(sheetCard->height() == cardHBefore);
+        REQUIRE(std::abs(sv->verticalPanPx() - panBefore) < 0.01);
+        REQUIRE(sv->activeAnchorPos().x() > sv->committedPieces()[0].mathItem.pos.x() + 15.0);
 
         fdlg.setLatexText(QStringLiteral("\\vec{v} = \\left\\langle 3, 4 \\right\\rangle"));
         btnCommit->click();
         QApplication::processEvents();
-        REQUIRE(comp->committedPieces().size() == 2);
+        REQUIRE(sv->committedPieces().size() == 2);
+        REQUIRE(btnClearFixed->isEnabled());
 
-        btnAddLine->click();
-        QApplication::processEvents();
-        REQUIRE(comp->lineCount() == 2);
-        REQUIRE(btnRemLine->isEnabled());
-        REQUIRE(scroll->height() > 96);
-        REQUIRE(comp->activeAnchorPos().y() >= comp->lineBaselineTopY(1) - 1.0);
-        REQUIRE(std::abs(comp->activeAnchorPos().x() - SheetComposerWidget::kLeftMarginPt) < 1.0);
-
+        // Move active anchor lower manually (e.g. clicking another part of the sheet)
+        sv->setActiveAnchorPos(QPointF(48.0, 260.0));
         fdlg.setLatexText(QStringLiteral("\\vec{u}\\cdot\\vec{v} = 11"));
         QApplication::processEvents();
+        REQUIRE(pTabs->height() >= 145);
+
+        // Vertical scroll works cleanly (X stays locked; only verticalPanPx moves)
+        sv->scrollVerticallyBy(-60.0);
+        const double panScrolled = sv->verticalPanPx();
+        REQUIRE(panScrolled != panBefore || panScrolled <= 0.0);
 
         REQUIRE(fdlg.usedHorizontalComposerLayout());
         const QVector<MathItem> items = fdlg.resultMathItems();
         REQUIRE(items.size() == 3);
         REQUIRE(std::abs(items[0].pos.y() - items[1].pos.y()) < 1.0);
         REQUIRE(items[1].pos.x() > items[0].pos.x() + 15.0);
-        REQUIRE(items[2].pos.y() > items[0].pos.y() + 15.0);
+        REQUIRE(std::abs(items[2].pos.y() - 260.0) < 1.0);
 
-        // Clicking a committed piece swaps it back into the editor cleanly
-        emit comp->committedPieceClicked(0);
+        // Clicking any fixed piece loads it back into editor for modification
+        emit sv->committedPieceClicked(0);
         QApplication::processEvents();
         REQUIRE(fdlg.resultLatex().contains(QStringLiteral("\\vec{u}")));
-        REQUIRE(comp->committedPieces().size() == 2);
+        REQUIRE(sv->committedPieces().size() == 2);
 
-        // Insert composed items onto CanvasWidget in a single undoable step
+        // Insert composed items onto CanvasWidget preserving exact sheet positions in 1 undoable step
+        canvas.insertComposedMathItems(items, true);
+        REQUIRE(nb.pages[0].maths.size() == 4);
+        REQUIRE(nb.pages[0].maths[2].pos.x() > nb.pages[0].maths[1].pos.x() + 15.0);
+        REQUIRE(std::abs(nb.pages[0].maths[3].pos.y() - 260.0) < 1.0);
+        canvas.undoStack()->undo();
+        REQUIRE(nb.pages[0].maths.size() == 1);
+    }
+
+    // 2) TextBuilderDialog unified SheetReferenceWidget + wide MiniInkPadWidget + Full Searchable Symbol Tab
+    {
         CanvasWidget canvas;
         Notebook nb;
-        nb.title = QStringLiteral("ComposedMath");
+        nb.title = QStringLiteral("ComposedText");
         nb.pages.push_back(Page{});
         canvas.setNotebook(&nb);
-        canvas.resize(900, 700);
+        canvas.resize(960, 700);
         canvas.show();
         QApplication::processEvents();
 
-        canvas.insertComposedMathItems(items, true);
-        REQUIRE(nb.pages[0].maths.size() == 3);
-        REQUIRE(nb.pages[0].maths[1].pos.x() > nb.pages[0].maths[0].pos.x() + 15.0);
-        REQUIRE(nb.pages[0].maths[2].pos.y() > nb.pages[0].maths[0].pos.y() + 15.0);
-        canvas.undoStack()->undo();
-        REQUIRE(nb.pages[0].maths.isEmpty());
-    }
+        QSizeF pageSz(612.0, 792.0);
+        QPointF anchorPt(40.0, 95.0);
+        const QPixmap pagePix = canvas.renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
 
-    // 2) TextBuilderDialog 1-line SheetComposerWidget + Full Searchable Symbol Tab + Multi-Line Insert
-    {
         TextBuilderDialog tdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
-        QPixmap fakeSnap(900, 150);
-        fakeSnap.fill(Qt::white);
-        tdlg.setSheetSnapshot(fakeSnap);
-        tdlg.resize(1020, 680);
+        tdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+        tdlg.resize(1080, 720);
         tdlg.show();
         QApplication::processEvents();
 
-        auto* comp = tdlg.findChild<SheetComposerWidget*>(QStringLiteral("textBuilderSheetComposer"));
-        auto* scroll = tdlg.findChild<QScrollArea*>(QStringLiteral("textBuilderSheetComposerScroll"));
-        auto* btnAddLine = tdlg.findChild<QToolButton*>(QStringLiteral("btnTextBuilderAddLine"));
+        REQUIRE(tdlg.findChild<QWidget*>(QStringLiteral("textBuilderSheetComposerScroll")) == nullptr);
+        auto* sv = tdlg.findChild<SheetReferenceWidget*>(QStringLiteral("sheetReferenceCanvas"));
         auto* btnCommit = tdlg.findChild<QPushButton*>(QStringLiteral("btnTextBuilderCommitPiece"));
         auto* ed = tdlg.findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
         auto* toolsTabs = tdlg.findChild<QTabWidget*>(QStringLiteral("textBuilderToolsTabs"));
-        REQUIRE(comp && scroll && btnAddLine && btnCommit && ed && toolsTabs && toolsTabs->count() == 2);
+        auto* inkPad = tdlg.findChild<MiniInkPadWidget*>();
+        REQUIRE(sv && btnCommit && ed && toolsTabs && toolsTabs->count() == 2 && inkPad);
 
-        REQUIRE(comp->lineCount() == 1);
-        REQUIRE(scroll->height() <= 96);
+        // Handwriting ink pad inside TextBuilderDialog is now wide & tall for long handwritten text
+        REQUIRE(inkPad->width() >= 360);
+        REQUIRE(inkPad->height() >= 150);
 
         for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(b->height() >= 24);
         }
 
-        // Write colored header on line 1, commit, add line 2, and insert symbol from "θ Símbolos (Todos)"
+        // Write colored header, commit on sheet preview, move to new Y spot, and insert symbol from "θ Símbolos (Todos)"
         ed->setPlainText(QStringLiteral("Ángulo:"));
         QTextCursor sc = ed->textCursor();
         sc.select(QTextCursor::Document);
@@ -5134,12 +5132,9 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         tdlg.applySelectionOrCursorColor(QColor(43, 76, 126));
         btnCommit->click();
         QApplication::processEvents();
-        REQUIRE(comp->committedPieces().size() == 1);
+        REQUIRE(sv->committedPieces().size() == 1);
 
-        btnAddLine->click();
-        QApplication::processEvents();
-        REQUIRE(comp->lineCount() == 2);
-        REQUIRE(comp->activeAnchorPos().y() >= comp->lineBaselineTopY(1) - 1.0);
+        sv->setActiveAnchorPos(QPointF(44.0, 210.0));
 
         auto* symFilter = tdlg.findChild<QLineEdit*>(QStringLiteral("editTextBuilderSymbolFilter"));
         auto* symScroll = tdlg.findChild<QScrollArea*>(QStringLiteral("scrollTextBuilderSymbols"));
@@ -5164,20 +5159,11 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         REQUIRE(tItems[0].text == QStringLiteral("Ángulo:"));
         REQUIRE(tItems[0].color == QColor(43, 76, 126));
         REQUIRE(tItems[1].text.contains(QStringLiteral("θ")));
-        REQUIRE(tItems[1].pos.y() > tItems[0].pos.y() + 15.0);
-
-        CanvasWidget canvas;
-        Notebook nb;
-        nb.title = QStringLiteral("ComposedText");
-        nb.pages.push_back(Page{});
-        canvas.setNotebook(&nb);
-        canvas.resize(900, 700);
-        canvas.show();
-        QApplication::processEvents();
+        REQUIRE(std::abs(tItems[1].pos.y() - 210.0) < 1.0);
 
         canvas.insertComposedTextItems(tItems, true);
         REQUIRE(nb.pages[0].texts.size() == 2);
-        REQUIRE(nb.pages[0].texts[1].pos.y() > nb.pages[0].texts[0].pos.y() + 15.0);
+        REQUIRE(std::abs(nb.pages[0].texts[1].pos.y() - 210.0) < 1.0);
         canvas.undoStack()->undo();
         REQUIRE(nb.pages[0].texts.isEmpty());
     }

@@ -1082,7 +1082,9 @@ void MainWindow::setupMenuAndToolbars() {
                        "QPushButton:hover { background: #374156; }"));
     connect(btnCustomPop, &QPushButton::clicked, this, [this, mColorMenu]() {
         mColorMenu->close();
-        const QColor c = QColorDialog::getColor(m_canvas->color(), this, QStringLiteral("Elegir color personalizado"));
+        const QColor c = QColorDialog::getColor(
+            m_canvas->color(), this, QStringLiteral("Elegir color personalizado"),
+            QColorDialog::DontUseNativeDialog);
         if (c.isValid()) {
             applySelectedColor(c);
         }
@@ -2748,7 +2750,9 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
     }
 
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt(40.0, 80.0);
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
 
     FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
                               m_canvas->color(),
@@ -2757,8 +2761,8 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
                               &m_mathRecognizer,
                               initialLatex,
                               this);
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2827,7 +2831,9 @@ void MainWindow::openEditSelectedMathDialog() {
     }
 
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt = base.pos;
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, nullptr);
 
     FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
                               baseColor,
@@ -2837,8 +2843,8 @@ void MainWindow::openEditSelectedMathDialog() {
                               parts.join(QLatin1Char(' ')),
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->replaceSelectedMathsWithLatex(pgIdx, ids, dlg.resultLatex(), dlg.selectedFontSize());
@@ -2878,7 +2884,12 @@ void MainWindow::openTextBuilderDialog(bool editSelected) {
     }
 
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt(40.0, 80.0);
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
+    if (editSelected && !seed.pos.isNull()) {
+        anchorPt = seed.pos;
+    }
 
     TextBuilderDialog dlg(editSelected && !seed.fontFamily.isEmpty() ? seed.fontFamily : m_canvas->textFontFamily(),
                           editSelected && seed.color.isValid() ? seed.color : m_canvas->color(),
@@ -2887,8 +2898,8 @@ void MainWindow::openTextBuilderDialog(bool editSelected) {
                           seed,
                           editSelected,
                           this);
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 860, 1080, 680, 560);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 920, 1120, 700, 580);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2943,7 +2954,9 @@ void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
     }
 
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt = existing.pos;
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, nullptr);
 
     FreeformFormulaDialog dlg(m_canvas->textFontFamily(),
                               existing.color.isValid() ? existing.color : m_canvas->color(),
@@ -2953,8 +2966,8 @@ void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
                               existing.latex,
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 920, 1140, 710, 580);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updateMathItem(pageIdx, mathId, dlg.resultLatex(), dlg.selectedFontSize());

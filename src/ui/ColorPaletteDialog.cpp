@@ -2,6 +2,7 @@
 
 #include <QColorDialog>
 #include <QDialog>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -55,6 +56,7 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
     }
     dlg.setObjectName(QStringLiteral("ColorPaletteDialog"));
     dlg.setWindowTitle(QStringLiteral("Paleta armónica y guía de uso — JuDa Notes"));
+    dlg.setWindowModality(Qt::WindowModal);
     dlg.setMinimumWidth(740);
     dlg.setStyleSheet(QStringLiteral("QDialog { background: #161b24; color: #f1f5f9; }"));
 
@@ -98,6 +100,7 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
             auto* card = new QPushButton(colWidget);
             card->setObjectName(QStringLiteral("swatchCard_") + sp.color.name().mid(1));
             card->setCursor(Qt::PointingHandCursor);
+            card->setFocusPolicy(Qt::NoFocus);
             card->setMinimumSize(330, 58);
             card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
             card->setStyleSheet(
@@ -171,11 +174,14 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
 
     auto* footer = new QHBoxLayout();
     auto* btnCustom = new QPushButton(QStringLiteral("+ Elegir otro color personalizado..."), &dlg);
+    btnCustom->setFocusPolicy(Qt::NoFocus);
     btnCustom->setStyleSheet(
         QStringLiteral("QPushButton { background: #242c3b; color: #e2e8f0; border: 1px solid #475569; border-radius: 5px; padding: 6px 12px; }"
                        "QPushButton:hover { background: #303b4f; }"));
     QObject::connect(btnCustom, &QPushButton::clicked, &dlg, [&]() {
-        const QColor c = QColorDialog::getColor(resolvedActive, &dlg, QStringLiteral("Elegir color personalizado"));
+        const QColor c = QColorDialog::getColor(
+            resolvedActive, &dlg, QStringLiteral("Elegir color personalizado"),
+            QColorDialog::DontUseNativeDialog);
         if (c.isValid()) {
             chosenColorOut = c;
             if (chosenNameOut) *chosenNameOut = QStringLiteral("Color personalizado");
@@ -185,6 +191,7 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
         }
     });
     auto* btnClose = new QPushButton(QStringLiteral("Cerrar (Esc)"), &dlg);
+    btnClose->setFocusPolicy(Qt::NoFocus);
     btnClose->setStyleSheet(
         QStringLiteral("QPushButton { background: #242c3b; color: #cbd5e1; border: 1px solid #475569; border-radius: 5px; padding: 6px 14px; }"
                        "QPushButton:hover { background: #303b4f; }"));
@@ -214,7 +221,7 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
     }
 
     dlg.adjustSize();
-    if (parent) {
+    if (parent && !QGuiApplication::platformName().contains(QStringLiteral("wayland"), Qt::CaseInsensitive)) {
         dlg.move(parent->window()->geometry().center() - QPoint(dlg.width() / 2, dlg.height() / 2));
     }
     dlg.exec();

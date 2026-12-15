@@ -4330,11 +4330,11 @@ void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
     emit statusMessage(QStringLiteral("Símbolo / fórmula insertada (%1 pt). Arrástrala para ubicarla.").arg(QString::number(mi.fontSize, 'g', 3)));
 }
 
-void CanvasWidget::insertComposedMathItems(QVector<MathItem> items, bool preserveLineX) {
+void CanvasWidget::insertComposedMathItems(QVector<MathItem> items, bool preservePagePositions) {
     if (items.isEmpty() || !m_notebook || m_notebook->pages.isEmpty()) {
         return;
     }
-    if (items.size() == 1 && !preserveLineX) {
+    if (items.size() == 1 && !preservePagePositions) {
         insertMathLatex(items.first().latex, items.first().fontSize);
         return;
     }
@@ -4343,33 +4343,24 @@ void CanvasWidget::insertComposedMathItems(QVector<MathItem> items, bool preserv
     Page& pg = m_notebook->pages[pgIdx];
     Page before = pg;
 
-    double minY = 1e9;
-    double maxY = -1e9;
-    for (auto& m : items) {
-        m.latex = MathLayout::normalizeLatex(m.latex);
-        if (m.fontFamily.isEmpty()) {
-            m.fontFamily = m_textFontFamily;
-        }
-        const QRectF b = MathLayout::bounds(m);
-        minY = std::min(minY, b.top());
-        maxY = std::max(maxY, b.bottom());
-    }
-    const double groupH = std::max(16.0, maxY - minY);
-    const QPointF center = preferredPageInsertionCenter(pgIdx);
-    const double targetTopY = std::clamp(center.y() - 0.5 * groupH, 24.0, std::max(24.0, pg.height - groupH - 24.0));
-    const double xScale = pg.width / 612.0;
-
     clearSelection(false);
     m_selectionPage = pgIdx;
     for (auto& m : items) {
+        m.latex = MathLayout::normalizeLatex(m.latex);
         if (m.latex.isEmpty()) {
             continue;
         }
+        if (m.fontFamily.isEmpty()) {
+            m.fontFamily = m_textFontFamily;
+        }
         m.id = nextItemId();
-        m.pos = QPointF(std::clamp(m.pos.x() * xScale, 16.0, std::max(16.0, pg.width - 40.0)),
-                        targetTopY + (m.pos.y() - minY));
+        m.pos = QPointF(std::clamp(m.pos.x(), 14.0, std::max(16.0, pg.width - 36.0)),
+                        std::clamp(m.pos.y(), 12.0, std::max(14.0, pg.height - 24.0)));
         pg.maths.push_back(m);
         m_selectedMathIds.insert(m.id);
+    }
+    if (m_selectedMathIds.isEmpty()) {
+        return;
     }
     m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Insertar fórmulas compuestas"), before);
@@ -4462,6 +4453,26 @@ bool CanvasWidget::wrapSelectedMathInDelimiters(const QString& openDelim, const 
     emit selectionChanged(true);
     emit statusMessage(QStringLiteral("Fórmulas unidas y envueltas en un solo paréntesis adaptable."));
     return true;
+}
+
+QPixmap CanvasWidget::renderPageComposeSnapshot(int targetWidthPx,
+                                                  QSizeF* pageSizePtOut,
+                                                  QPointF* initialAnchorPtOut) {
+    if (!m_notebook || m_notebook->pages.isEmpty()) {
+        return {};
+    }
+    const int pgIdx = std::clamp(visibleCenterPage(), 0, static_cast<int>(m_notebook->pages.size()) - 1);
+    const Page& pg = m_notebook->pages[pgIdx];
+    if (pageSizePtOut) {
+        *pageSizePtOut = QSizeF(pg.width, pg.height);
+    }
+    if (initialAnchorPtOut) {
+        const QPointF visCenter = preferredPageInsertionCenter(pgIdx);
+        *initialAnchorPtOut = QPointF(36.0, std::clamp(visCenter.y(), 24.0, std::max(24.0, pg.height - 40.0)));
+    }
+    const int reqW = std::clamp(targetWidthPx, 480, 1600);
+    const int reqH = std::max(300, static_cast<int>(std::round(reqW * (pg.height / std::max(100.0, pg.width)))));
+    return renderThumbnail(pgIdx, QSize(reqW, reqH));
 }
 
 QPixmap CanvasWidget::grabVisibleSheetFragment() {
@@ -4754,11 +4765,11 @@ void CanvasWidget::insertRichTextItem(const TextItem& item) {
     emit statusMessage(QStringLiteral("Texto insertado. Arrastra para ubicarlo."));
 }
 
-void CanvasWidget::insertComposedTextItems(QVector<TextItem> items, bool preserveLineX) {
+void CanvasWidget::insertComposedTextItems(QVector<TextItem> items, bool preservePagePositions) {
     if (items.isEmpty() || !m_notebook || m_notebook->pages.isEmpty()) {
         return;
     }
-    if (items.size() == 1 && !preserveLineX) {
+    if (items.size() == 1 && !preservePagePositions) {
         insertRichTextItem(items.first());
         return;
     }
@@ -4767,8 +4778,8 @@ void CanvasWidget::insertComposedTextItems(QVector<TextItem> items, bool preserv
     Page& pg = m_notebook->pages[pgIdx];
     Page before = pg;
 
-    double minY = 1e9;
-    double maxY = -1e9;
+    clearSelection(false);
+    m_selectionPage = pgIdx;
     for (auto& t : items) {
         if (t.text.trimmed().isEmpty()) {
             continue;
@@ -4777,29 +4788,14 @@ void CanvasWidget::insertComposedTextItems(QVector<TextItem> items, bool preserv
             t.fontFamily = m_textFontFamily;
         }
         t.fontSize = std::clamp(t.fontSize > 0.0 ? t.fontSize : 15.0, 6.0, 72.0);
-        const QRectF b = textItemBounds(t, pg.width);
-        minY = std::min(minY, b.top());
-        maxY = std::max(maxY, b.bottom());
-    }
-    if (minY > maxY) {
-        return;
-    }
-    const double groupH = std::max(16.0, maxY - minY);
-    const QPointF center = preferredPageInsertionCenter(pgIdx);
-    const double targetTopY = std::clamp(center.y() - 0.5 * groupH, 24.0, std::max(24.0, pg.height - groupH - 24.0));
-    const double xScale = pg.width / 612.0;
-
-    clearSelection(false);
-    m_selectionPage = pgIdx;
-    for (auto& t : items) {
-        if (t.text.trimmed().isEmpty()) {
-            continue;
-        }
         t.id = nextItemId();
-        t.pos = QPointF(std::clamp(t.pos.x() * xScale, 16.0, std::max(16.0, pg.width - 40.0)),
-                        targetTopY + (t.pos.y() - minY));
+        t.pos = QPointF(std::clamp(t.pos.x(), 14.0, std::max(16.0, pg.width - 36.0)),
+                        std::clamp(t.pos.y(), 12.0, std::max(14.0, pg.height - 24.0)));
         pg.texts.push_back(t);
         m_selectedTextIds.insert(t.id);
+    }
+    if (m_selectedTextIds.isEmpty()) {
+        return;
     }
     m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Insertar bloque de texto"), before);

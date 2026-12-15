@@ -283,7 +283,9 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     };
     syncPtColorBtn();
     connect(m_btnPtColor, &QToolButton::clicked, this, [this, syncPtColorBtn]() {
-        const QColor c = QColorDialog::getColor(m_activePointColor, this, QStringLiteral("Color del punto"));
+        const QColor c = QColorDialog::getColor(
+            m_activePointColor, this, QStringLiteral("Color del punto"),
+            QColorDialog::DontUseNativeDialog);
         if (c.isValid()) {
             m_activePointColor = c;
             syncPtColorBtn();

@@ -4,7 +4,6 @@
 #include "ui/ColorPaletteDialog.h"
 #include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
-#include "ui/SheetComposerWidget.h"
 #include "ui/SheetReferenceWidget.h"
 #include "ui/StylusPopupHelper.h"
 
@@ -144,8 +143,9 @@ TextBuilderDialog::TextBuilderDialog(const QString& fontFamily,
     setWindowTitle(editExistingMode
                        ? QStringLiteral("Editar Texto Seleccionado — JuDa Notes")
                        : QStringLiteral("Constructor de Texto — JuDa Notes"));
-    setMinimumSize(880, 560);
-    resize(1020, 680);
+    setWindowModality(Qt::WindowModal);
+    setMinimumSize(900, 580);
+    resize(1080, 710);
     setupUi(initialItem, editExistingMode);
     if (!initialItem.text.isEmpty()) {
         populateEditorFromItem(initialItem);
@@ -223,86 +223,20 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_vSplitter->setChildrenCollapsible(false);
 
     m_sheetPanel = new SheetReferencePanel(m_vSplitter);
+    m_sheetPanel->setComposeMode(true);
+    if (m_sheetPanel->commitButton()) {
+        m_sheetPanel->commitButton()->setObjectName(QStringLiteral("btnTextBuilderCommitPiece"));
+    }
+    if (m_sheetPanel->clearPiecesButton()) {
+        m_sheetPanel->clearPiecesButton()->setObjectName(QStringLiteral("btnTextBuilderClearComposer"));
+    }
     m_sheetPanel->setVisible(false);
     m_vSplitter->addWidget(m_sheetPanel);
 
     auto* editorPane = new QWidget(m_vSplitter);
-    auto* editorLay = new QVBoxLayout(editorPane);
-    editorLay->setContentsMargins(0, 2, 0, 0);
-    editorLay->setSpacing(6);
-
-    // ── Full-Width 1-Line Expandable Sheet Preview Composer ──
-    auto* grpComposer = new QFrame(editorPane);
-    grpComposer->setObjectName(QStringLiteral("cardPanel"));
-    grpComposer->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
-    auto* compLay = new QVBoxLayout(grpComposer);
-    compLay->setContentsMargins(8, 5, 8, 6);
-    compLay->setSpacing(4);
-
-    auto* compHeader = new QHBoxLayout();
-    compHeader->setSpacing(5);
-    auto* lblComp = new QLabel(
-        QStringLiteral("Vista previa en renglón completo (arrastra para acomodar · doble clic fija y mueve):"),
-        grpComposer);
-    lblComp->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: 600;"));
-
-    m_btnComposerAddLine = new QToolButton(grpComposer);
-    m_btnComposerAddLine->setObjectName(QStringLiteral("btnTextBuilderAddLine"));
-    m_btnComposerAddLine->setText(QStringLiteral("+ Línea"));
-    m_btnComposerAddLine->setFocusPolicy(Qt::NoFocus);
-    m_btnComposerAddLine->setMinimumHeight(24);
-    m_btnComposerAddLine->setToolTip(QStringLiteral("Añadir una línea más a la vista previa del renglón"));
-
-    m_btnComposerRemLine = new QToolButton(grpComposer);
-    m_btnComposerRemLine->setObjectName(QStringLiteral("btnTextBuilderRemoveLine"));
-    m_btnComposerRemLine->setText(QStringLiteral("− Línea"));
-    m_btnComposerRemLine->setFocusPolicy(Qt::NoFocus);
-    m_btnComposerRemLine->setMinimumHeight(24);
-    m_btnComposerRemLine->setEnabled(false);
-
-    m_btnComposerCommit = new QPushButton(QStringLiteral("✓ Fijar y nueva"), grpComposer);
-    m_btnComposerCommit->setObjectName(QStringLiteral("btnTextBuilderCommitPiece"));
-    m_btnComposerCommit->setFocusPolicy(Qt::NoFocus);
-    m_btnComposerCommit->setMinimumHeight(24);
-    m_btnComposerCommit->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #1e463a; color: #bbf7d0; border: 1px solid #22c55e; "
-        "font-weight: 600; padding: 2px 9px; border-radius: 5px; }"
-        "QPushButton:hover { background: #26594a; }"));
-    m_btnComposerCommit->setToolTip(QStringLiteral("Soltar este texto en su posición y empezar uno nuevo al lado o en otra línea"));
-
-    m_btnComposerClear = new QToolButton(grpComposer);
-    m_btnComposerClear->setObjectName(QStringLiteral("btnTextBuilderClearComposer"));
-    m_btnComposerClear->setText(QStringLiteral("↺ Limpiar vista"));
-    m_btnComposerClear->setFocusPolicy(Qt::NoFocus);
-    m_btnComposerClear->setMinimumHeight(24);
-    m_btnComposerClear->setEnabled(false);
-
-    compHeader->addWidget(lblComp, 1);
-    compHeader->addWidget(m_btnComposerAddLine);
-    compHeader->addWidget(m_btnComposerRemLine);
-    compHeader->addWidget(m_btnComposerCommit);
-    compHeader->addWidget(m_btnComposerClear);
-    compLay->addLayout(compHeader);
-
-    m_composer = new SheetComposerWidget();
-    m_composer->setObjectName(QStringLiteral("textBuilderSheetComposer"));
-    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
-
-    m_composerScroll = new QScrollArea(grpComposer);
-    m_composerScroll->setObjectName(QStringLiteral("textBuilderSheetComposerScroll"));
-    m_composerScroll->setWidgetResizable(true);
-    m_composerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_composerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_composerScroll->setFrameShape(QFrame::NoFrame);
-    m_composerScroll->setWidget(m_composer);
-    m_composerScroll->setFixedHeight(m_composer->preferredMaxViewportHeight());
-    compLay->addWidget(m_composerScroll);
-    editorLay->addWidget(grpComposer);
-
-    auto* body = new QHBoxLayout();
-    body->setContentsMargins(0, 2, 0, 0);
+    auto* body = new QHBoxLayout(editorPane);
+    body->setContentsMargins(0, 4, 0, 0);
     body->setSpacing(10);
-    editorLay->addLayout(body, 1);
 
     // ── Left Column: Colors + Tabbed Text Tools & Full Symbols + Rich Text Editor ──
     auto* leftCol = new QVBoxLayout();
@@ -589,9 +523,9 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     editLay->addWidget(m_lblCharInfo);
     leftCol->addWidget(grpEdit, 1);
 
-    body->addLayout(leftCol, 7);
+    body->addLayout(leftCol, 6);
 
-    // ── Right Column: Optional Handwriting Ink Pad ──
+    // ── Right Column: Wide Handwriting Ink Pad (equal/larger width for long handwritten notes) ──
     auto* rightCol = new QVBoxLayout();
     rightCol->setSpacing(6);
 
@@ -602,12 +536,12 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     inkLay->setContentsMargins(9, 8, 9, 8);
     inkLay->setSpacing(6);
 
-    auto* lblInkTitle = new QLabel(QStringLiteral("Escribir palabra a mano (lápiz):"), grpInk);
+    auto* lblInkTitle = new QLabel(QStringLiteral("Escribir texto a mano (lápiz o ratón):"), grpInk);
     lblInkTitle->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
     inkLay->addWidget(lblInkTitle);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumHeight(130);
+    m_inkPad->setMinimumSize(360, 170);
     inkLay->addWidget(m_inkPad, 1);
 
     auto* inkBtns = new QHBoxLayout();
@@ -634,10 +568,10 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     inkLay->addWidget(m_lblInkHint);
 
     rightCol->addWidget(grpInk, 1);
-    body->addLayout(rightCol, 3);
+    body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({112, 480});
+    m_vSplitter->setSizes({175, 455});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -670,46 +604,37 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
             m_sheetPanel->setVisible(visible);
         }
     });
-    if (m_btnComposerAddLine) {
-        connect(m_btnComposerAddLine, &QToolButton::clicked, this, &TextBuilderDialog::addComposerLine);
-    }
-    if (m_btnComposerRemLine) {
-        connect(m_btnComposerRemLine, &QToolButton::clicked, this, &TextBuilderDialog::removeComposerLine);
-    }
-    if (m_btnComposerCommit) {
-        connect(m_btnComposerCommit, &QPushButton::clicked, this, &TextBuilderDialog::commitActivePieceAndStartNew);
-    }
-    if (m_btnComposerClear) {
-        connect(m_btnComposerClear, &QToolButton::clicked, this, [this]() {
-            if (m_composer) {
-                m_composer->clearAllPieces();
+    if (m_sheetPanel) {
+        connect(m_sheetPanel, &SheetReferencePanel::commitRequested,
+                this, &TextBuilderDialog::commitActivePieceAndStartNew);
+        connect(m_sheetPanel, &SheetReferencePanel::clearPiecesRequested, this, [this]() {
+            if (m_sheetPanel && m_sheetPanel->viewer()) {
+                m_sheetPanel->viewer()->clearCommittedPieces();
                 syncComposerFromActive();
             }
         });
-    }
-    if (m_composer) {
-        connect(m_composer, &SheetComposerWidget::layoutHeightChanged, this, [this]() {
-            refreshComposerBarControls();
-        });
-        connect(m_composer, &SheetComposerWidget::committedPieceClicked, this,
-                &TextBuilderDialog::swapActiveWithCommitted);
-        connect(m_composer, &SheetComposerWidget::doubleClickedEmptySpace, this, [this](QPointF pagePos) {
-            if (!m_composer || !m_textEdit) {
-                return;
-            }
-            const TextItem activeItem = resultTextItem();
-            if (!activeItem.text.trimmed().isEmpty()) {
-                ComposerPiece piece;
-                piece.kind = ComposerPiece::Kind::Text;
-                piece.textItem = activeItem;
-                piece.textItem.pos = m_composer->activeAnchorPos();
-                m_composer->addCommittedPiece(piece);
-                m_textEdit->clear();
-            }
-            m_composer->setActiveAnchorPos(pagePos);
-            syncComposerFromActive();
-            m_textEdit->setFocus();
-        });
+        if (SheetReferenceWidget* sv = m_sheetPanel->viewer()) {
+            connect(sv, &SheetReferenceWidget::committedPieceClicked,
+                    this, &TextBuilderDialog::swapActiveWithCommitted);
+            connect(sv, &SheetReferenceWidget::doubleClickedEmptySpace, this, [this](QPointF pagePos) {
+                if (!m_sheetPanel || !m_sheetPanel->viewer() || !m_textEdit) {
+                    return;
+                }
+                SheetReferenceWidget* viewer = m_sheetPanel->viewer();
+                const TextItem activeItem = resultTextItem();
+                if (!activeItem.text.trimmed().isEmpty()) {
+                    SheetComposePiece piece;
+                    piece.kind = SheetComposePiece::Kind::Text;
+                    piece.textItem = activeItem;
+                    piece.textItem.pos = viewer->activeAnchorPos();
+                    viewer->addCommittedPiece(piece);
+                    m_textEdit->clear();
+                }
+                viewer->setActiveAnchorPos(pagePos);
+                syncComposerFromActive();
+                m_textEdit->setFocus();
+            });
+        }
     }
     connect(m_textEdit, &QTextEdit::textChanged, this, &TextBuilderDialog::syncComposerFromActive);
     connect(m_textEdit, &QTextEdit::undoAvailable, btnUndo, &QPushButton::setEnabled);
@@ -917,116 +842,96 @@ void TextBuilderDialog::setSheetSnapshot(const QPixmap& snapshot) {
     m_btnToggleSheet->setChecked(hasSnap);
     m_sheetPanel->setVisible(hasSnap);
     if (hasSnap) {
-        resize(std::max(width(), 1020), std::max(height(), 680));
+        resize(std::max(width(), 1060), std::max(height(), 700));
     }
     if (m_vSplitter) {
-        m_vSplitter->setSizes(hasSnap ? QList<int>{124, std::max(460, height() - 190)} : QList<int>{0, 560});
+        m_vSplitter->setSizes(hasSnap ? QList<int>{170, std::max(450, height() - 220)} : QList<int>{0, 560});
     }
 }
 
-void TextBuilderDialog::refreshComposerBarControls() {
-    if (!m_composer) {
+void TextBuilderDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
+                                            const QSizeF& pageSizePt,
+                                            const QPointF& initialAnchorPt) {
+    if (!m_sheetPanel || !m_btnToggleSheet) {
         return;
     }
-    if (m_btnComposerRemLine) {
-        m_btnComposerRemLine->setEnabled(m_composer->lineCount() > 1);
+    m_sheetPanel->setPageComposeContext(fullPageSnapshot, pageSizePt, initialAnchorPt);
+    m_btnToggleSheet->setVisible(true);
+    m_btnToggleSheet->setChecked(true);
+    m_sheetPanel->setVisible(true);
+    resize(std::max(width(), 1080), std::max(height(), 720));
+    if (m_vSplitter) {
+        m_vSplitter->setSizes({185, std::max(460, height() - 235)});
     }
-    if (m_btnComposerClear) {
-        m_btnComposerClear->setEnabled(!m_composer->committedPieces().isEmpty() || m_composer->lineCount() > 1);
-    }
-    if (m_composerScroll) {
-        const int targetH = m_composer->preferredMaxViewportHeight();
-        if (m_composerScroll->minimumHeight() != targetH || m_composerScroll->maximumHeight() != targetH) {
-            m_composerScroll->setFixedHeight(targetH);
-        }
-    }
+    syncComposerFromActive();
 }
 
 void TextBuilderDialog::syncComposerFromActive() {
-    if (!m_composer) {
+    SheetReferenceWidget* sv = m_sheetPanel ? m_sheetPanel->viewer() : nullptr;
+    if (!sv) {
         return;
     }
-    m_composer->setFontStyle(m_fontFamily, m_fontSizePt);
+    sv->setFontStyle(m_fontFamily, m_fontSizePt);
     const TextItem activeItem = resultTextItem();
-    ComposerPiece active;
-    active.kind = ComposerPiece::Kind::Text;
+    SheetComposePiece active;
+    active.kind = SheetComposePiece::Kind::Text;
     active.textItem = activeItem;
-    m_composer->setActivePiece(active, !activeItem.text.trimmed().isEmpty());
-    refreshComposerBarControls();
+    sv->setActivePiece(active, !activeItem.text.trimmed().isEmpty());
 }
 
 void TextBuilderDialog::commitActivePieceAndStartNew() {
-    if (!m_composer || !m_textEdit) {
+    SheetReferenceWidget* sv = m_sheetPanel ? m_sheetPanel->viewer() : nullptr;
+    if (!sv || !m_textEdit) {
         return;
+    }
+    if (!m_sheetPanel->isVisible()) {
+        m_sheetPanel->setComposeMode(true);
+        m_sheetPanel->setVisible(true);
+        if (m_btnToggleSheet) {
+            m_btnToggleSheet->setVisible(true);
+            m_btnToggleSheet->setChecked(true);
+        }
     }
     const TextItem activeItem = resultTextItem();
     if (activeItem.text.trimmed().isEmpty()) {
         m_textEdit->setFocus();
         return;
     }
-    ComposerPiece piece;
-    piece.kind = ComposerPiece::Kind::Text;
+    SheetComposePiece piece;
+    piece.kind = SheetComposePiece::Kind::Text;
     piece.textItem = activeItem;
-    piece.textItem.pos = m_composer->activeAnchorPos();
-    m_composer->addCommittedPiece(piece);
+    piece.textItem.pos = sv->activeAnchorPos();
+    sv->addCommittedPiece(piece);
 
-    const QPointF nextPt = m_composer->suggestedNextAnchorAfter(piece);
-    const int neededLine = static_cast<int>(
-        std::floor((nextPt.y() - SheetComposerWidget::kTopPadPt + 1.0) / m_composer->lineStepPt())) + 1;
-    if (neededLine > m_composer->lineCount()) {
-        m_composer->setLineCount(neededLine);
-    }
-    m_composer->setActiveAnchorPos(nextPt);
+    const QPointF nextPt = sv->suggestedNextAnchorAfter(piece);
+    sv->setActiveAnchorPos(nextPt);
     m_textEdit->clear();
     syncComposerFromActive();
     m_textEdit->setFocus();
 }
 
-void TextBuilderDialog::addComposerLine() {
-    if (!m_composer) {
-        return;
-    }
-    m_composer->setLineCount(m_composer->lineCount() + 1);
-    if (resultTextItem().text.trimmed().isEmpty()) {
-        m_composer->setActiveAnchorPos(m_composer->suggestedNewLineAnchor(m_composer->lineCount() - 1));
-    }
-    refreshComposerBarControls();
-}
-
-void TextBuilderDialog::removeComposerLine() {
-    if (!m_composer || m_composer->lineCount() <= 1) {
-        return;
-    }
-    m_composer->setLineCount(m_composer->lineCount() - 1);
-    const double maxTop = m_composer->lineBaselineTopY(m_composer->lineCount() - 1);
-    const QPointF cur = m_composer->activeAnchorPos();
-    if (cur.y() > maxTop) {
-        m_composer->setActiveAnchorPos(QPointF(cur.x(), maxTop));
-    }
-    refreshComposerBarControls();
-}
-
 void TextBuilderDialog::swapActiveWithCommitted(int committedIdx) {
-    if (!m_composer || !m_textEdit) {
+    SheetReferenceWidget* sv = m_sheetPanel ? m_sheetPanel->viewer() : nullptr;
+    if (!sv || !m_textEdit) {
         return;
     }
-    QVector<ComposerPiece> pieces = m_composer->committedPieces();
+    QVector<SheetComposePiece> pieces = sv->committedPieces();
     if (committedIdx < 0 || committedIdx >= pieces.size()) {
         return;
     }
-    const ComposerPiece picked = pieces[committedIdx];
+    const SheetComposePiece picked = pieces[committedIdx];
     pieces.removeAt(committedIdx);
 
     const TextItem activeItem = resultTextItem();
     if (!activeItem.text.trimmed().isEmpty()) {
-        ComposerPiece curPiece;
-        curPiece.kind = ComposerPiece::Kind::Text;
+        SheetComposePiece curPiece;
+        curPiece.kind = SheetComposePiece::Kind::Text;
         curPiece.textItem = activeItem;
-        curPiece.textItem.pos = m_composer->activeAnchorPos();
+        curPiece.textItem.pos = sv->activeAnchorPos();
         pieces.push_back(curPiece);
     }
 
-    m_composer->setCommittedPieces(pieces);
+    sv->setCommittedPieces(pieces);
     if (picked.textItem.fontSize > 0.0) {
         m_fontSizePt = picked.textItem.fontSize;
         if (m_cmbFontSize) {
@@ -1044,36 +949,35 @@ void TextBuilderDialog::swapActiveWithCommitted(int committedIdx) {
         }
         refreshEditorFont();
     }
-    m_composer->setActiveAnchorPos(picked.textItem.pos);
+    sv->setActiveAnchorPos(picked.textItem.pos);
     populateEditorFromItem(picked.textItem);
     syncComposerFromActive();
 }
 
 QVector<TextItem> TextBuilderDialog::resultTextItems() const {
     QVector<TextItem> out;
-    if (m_composer) {
-        for (const auto& piece : m_composer->committedPieces()) {
-            if (piece.kind == ComposerPiece::Kind::Text && !piece.textItem.text.trimmed().isEmpty()) {
+    SheetReferenceWidget* sv = m_sheetPanel ? m_sheetPanel->viewer() : nullptr;
+    if (sv) {
+        for (const auto& piece : sv->committedPieces()) {
+            if (piece.kind == SheetComposePiece::Kind::Text && !piece.textItem.text.trimmed().isEmpty()) {
                 out.push_back(piece.textItem);
             }
         }
     }
     TextItem active = resultTextItem();
     if (!active.text.trimmed().isEmpty()) {
-        active.pos = m_composer ? m_composer->activeAnchorPos()
-                                : QPointF(SheetComposerWidget::kLeftMarginPt, SheetComposerWidget::kTopPadPt);
+        active.pos = sv ? sv->activeAnchorPos() : QPointF(36.0, 80.0);
         out.push_back(std::move(active));
     }
     return out;
 }
 
 bool TextBuilderDialog::usedHorizontalComposerLayout() const {
-    if (!m_composer) {
+    SheetReferenceWidget* sv = m_sheetPanel ? m_sheetPanel->viewer() : nullptr;
+    if (!sv) {
         return false;
     }
-    return !m_composer->committedPieces().isEmpty()
-           || m_composer->userPositionedActiveHorizontally()
-           || m_composer->lineCount() > 1;
+    return !sv->committedPieces().isEmpty() || sv->userPositionedActive();
 }
 
 bool TextBuilderDialog::hasSheetSnapshot() const {

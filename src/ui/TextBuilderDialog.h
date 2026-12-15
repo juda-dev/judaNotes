@@ -5,6 +5,8 @@
 #include <QColor>
 #include <QDialog>
 #include <QPointer>
+#include <QPointF>
+#include <QSizeF>
 #include <QString>
 #include <QVector>
 
@@ -12,7 +14,6 @@ class QComboBox;
 class QLabel;
 class QPixmap;
 class QPushButton;
-class QScrollArea;
 class QSplitter;
 class QTextEdit;
 class QToolButton;
@@ -21,7 +22,6 @@ namespace judanotes {
 
 class HandwritingRecognizer;
 class MiniInkPadWidget;
-class SheetComposerWidget;
 class SheetReferencePanel;
 
 /// Focused note-text builder and rich color editor launched from the Writing Pen dropdown.
@@ -50,10 +50,11 @@ public:
     double selectedFontSize() const { return m_fontSizePt; }
 
     void commitActivePieceAndStartNew();
-    void addComposerLine();
-    void removeComposerLine();
 
     void setSheetSnapshot(const QPixmap& snapshot);
+    void setSheetPageContext(const QPixmap& fullPageSnapshot,
+                             const QSizeF& pageSizePt,
+                             const QPointF& initialAnchorPt);
     bool hasSheetSnapshot() const;
 
     void applySelectionOrCursorColor(const QColor& color);
@@ -71,7 +72,6 @@ private:
     void updateActiveColorBadge();
     void syncComposerFromActive();
     void swapActiveWithCommitted(int committedIdx);
-    void refreshComposerBarControls();
 
     QString m_fontFamily;
     QColor m_baseInkColor = QColor(18, 22, 32);
@@ -83,13 +83,6 @@ private:
     QToolButton* m_btnToggleSheet = nullptr;
     QSplitter* m_vSplitter = nullptr;
     SheetReferencePanel* m_sheetPanel = nullptr;
-
-    QScrollArea* m_composerScroll = nullptr;
-    SheetComposerWidget* m_composer = nullptr;
-    QToolButton* m_btnComposerAddLine = nullptr;
-    QToolButton* m_btnComposerRemLine = nullptr;
-    QPushButton* m_btnComposerCommit = nullptr;
-    QToolButton* m_btnComposerClear = nullptr;
 
     QTextEdit* m_textEdit = nullptr;
     QLabel* m_lblActiveColorChip = nullptr;

@@ -4999,11 +4999,13 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
 static void testSheetLineComposerAndStreamlinedToolbar() {
     // 1) Unified FreeformFormulaDialog SheetReferenceWidget vertical-only composer + full palette visibility + exact canvas placement
     {
+        // Create existing content lower on the page (y=520) so opening builder centers automatically on the last written zone!
         CanvasWidget canvas;
         Notebook nb;
         nb.title = QStringLiteral("ComposedMath");
         Page pg;
         pg.maths.push_back({nextItemId(), QPointF(42.0, 48.0), QStringLiteral("4x + 2y = 10"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        pg.maths.push_back({nextItemId(), QPointF(42.0, 520.0), QStringLiteral("x^2 + y^2 = 25"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
         nb.pages.push_back(pg);
         canvas.setNotebook(&nb);
         canvas.resize(960, 700);
@@ -5014,6 +5016,7 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         QPointF anchorPt(40.0, 120.0);
         const QPixmap pagePix = canvas.renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
         REQUIRE(!pagePix.isNull());
+        REQUIRE(anchorPt.y() >= 520.0);
 
         FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
         fdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
@@ -5031,6 +5034,48 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* pTabs = fdlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
         REQUIRE(sheetCard && sv && btnCommit && btnClearFixed && edit && pTabs);
         REQUIRE(sv->isComposeMode() && sv->hasFullPageContext());
+        // Must have automatically scrolled down near the last written zone (y >= 520) on first render!
+        REQUIRE(sv->verticalPanPx() < -200.0);
+
+        // Empty 'Aquí' box can be dragged directly right from the start without typing first
+        const QPointF origEmptyAnchor = sv->activeAnchorPos();
+        const double scaleW = std::max(0.1, (sv->width() - 10.0) / pageSz.width());
+        const QPointF aquiScreenPt(5.0 + (origEmptyAnchor.x() + 12.0) * scaleW,
+                                   5.0 + sv->verticalPanPx() + (origEmptyAnchor.y() + 8.0) * scaleW);
+        {
+            QMouseEvent pEv(QEvent::MouseButtonPress, aquiScreenPt, aquiScreenPt, sv->mapToGlobal(aquiScreenPt.toPoint()),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &pEv);
+            const QPointF dragTarget = aquiScreenPt + QPointF(48.0, 22.0);
+            QMouseEvent mEv(QEvent::MouseMove, dragTarget, dragTarget, sv->mapToGlobal(dragTarget.toPoint()),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &mEv);
+            QMouseEvent rEv(QEvent::MouseButtonRelease, dragTarget, dragTarget, sv->mapToGlobal(dragTarget.toPoint()),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &rEv);
+        }
+        REQUIRE(sv->activeAnchorPos().x() > origEmptyAnchor.x() + 10.0);
+        REQUIRE(sv->activeAnchorPos().y() > origEmptyAnchor.y() + 5.0);
+
+        // Click-drag panning on empty sheet area moves >= 2.4x pixels vertically for snappy navigation
+        const double panBeforeDrag = sv->verticalPanPx();
+        {
+            const QPointF blankPt(sv->width() * 0.72, sv->height() * 0.30);
+            QMouseEvent pEv(QEvent::MouseButtonPress, blankPt, blankPt, sv->mapToGlobal(blankPt.toPoint()),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &pEv);
+            const QPointF moveTarget = blankPt + QPointF(0.0, 50.0);
+            QMouseEvent mEv(QEvent::MouseMove, moveTarget, moveTarget, sv->mapToGlobal(moveTarget.toPoint()),
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &mEv);
+            QMouseEvent rEv(QEvent::MouseButtonRelease, moveTarget, moveTarget, sv->mapToGlobal(moveTarget.toPoint()),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(sv, &rEv);
+        }
+        REQUIRE(sv->verticalPanPx() - panBeforeDrag >= 110.0);
+
+        // Reset active anchor near top for deterministic multi-item verification
+        sv->setActiveAnchorPos(QPointF(36.0, 120.0));
         REQUIRE(pTabs->height() >= 145);
         for (auto* tb : pTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(tb->height() >= 24);
@@ -5080,11 +5125,11 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
 
         // Insert composed items onto CanvasWidget preserving exact sheet positions in 1 undoable step
         canvas.insertComposedMathItems(items, true);
-        REQUIRE(nb.pages[0].maths.size() == 4);
-        REQUIRE(nb.pages[0].maths[2].pos.x() > nb.pages[0].maths[1].pos.x() + 15.0);
-        REQUIRE(std::abs(nb.pages[0].maths[3].pos.y() - 260.0) < 1.0);
+        REQUIRE(nb.pages[0].maths.size() == 5);
+        REQUIRE(nb.pages[0].maths[3].pos.x() > nb.pages[0].maths[2].pos.x() + 15.0);
+        REQUIRE(std::abs(nb.pages[0].maths[4].pos.y() - 260.0) < 1.0);
         canvas.undoStack()->undo();
-        REQUIRE(nb.pages[0].maths.size() == 1);
+        REQUIRE(nb.pages[0].maths.size() == 2);
     }
 
     // 2) TextBuilderDialog unified SheetReferenceWidget + wide MiniInkPadWidget + Full Searchable Symbol Tab

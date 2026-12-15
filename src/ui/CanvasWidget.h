@@ -364,6 +364,9 @@ private:
     bool m_hasTapSinceCopy = false;
     int m_pasteCascadeCount = 0;
 
+    int m_lastWrittenPage = -1;
+    QRectF m_lastWrittenRect;
+
     int m_searchFlashPage = -1;
     QPointF m_searchFlashPagePos;
     QTimer m_searchFlashTimer;

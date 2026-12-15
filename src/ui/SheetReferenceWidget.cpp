@@ -131,7 +131,9 @@ void SheetReferenceWidget::setPageComposeContext(const QPixmap& fullPageSnapshot
     }
     m_panOffset = QPointF(0.0, 0.0);
     m_pendingCenterPageY = m_initialAnchorPt.y();
-    ensureInitialVerticalFocus();
+    if (isVisible() && width() >= 240) {
+        ensureInitialVerticalFocus();
+    }
     update();
     emit compositionStateChanged();
 }
@@ -273,7 +275,7 @@ SheetReferenceWidget::ComposeTransform SheetReferenceWidget::computeComposeTrans
 }
 
 void SheetReferenceWidget::ensureInitialVerticalFocus() {
-    if (m_pendingCenterPageY < 0.0 || height() < 48 || width() < 80) {
+    if (!isVisible() || m_pendingCenterPageY < 0.0 || height() < 48 || width() < 240) {
         return;
     }
     const ComposeTransform tr = computeComposeTransform();
@@ -448,7 +450,7 @@ void SheetReferenceWidget::mousePressEvent(QMouseEvent* ev) {
         m_dragStartPagePt = pagePt;
         m_dragCommittedIdx = -1;
 
-        if (m_activeHasContent && hitTestActive(pagePt)) {
+        if (hitTestActive(pagePt)) {
             m_dragMode = DragMode::MoveActive;
             m_dragOrigAnchor = activeAnchorPos();
             setCursor(Qt::ClosedHandCursor);
@@ -480,7 +482,7 @@ void SheetReferenceWidget::mouseMoveEvent(QMouseEvent* ev) {
     if (usesLockedHorizontalCompose()) {
         const QPointF pagePt = widgetToPage(ev->position());
         if (m_dragMode == DragMode::None) {
-            const bool overPiece = (m_activeHasContent && hitTestActive(pagePt)) || (hitTestCommitted(pagePt) >= 0);
+            const bool overPiece = hitTestActive(pagePt) || (hitTestCommitted(pagePt) >= 0);
             setCursor(overPiece ? Qt::OpenHandCursor : Qt::CrossCursor);
             return;
         }
@@ -501,8 +503,11 @@ void SheetReferenceWidget::mouseMoveEvent(QMouseEvent* ev) {
             update();
             emit committedPieceMoved(m_dragCommittedIdx, clamped);
         } else if (m_dragMode == DragMode::PanVerticalOrPlace && m_didDragMove) {
-            // Strictly vertical pan ONLY (X stays locked to full width!)
-            scrollVerticallyBy(ev->position().y() - m_lastPos.y());
+            // Strictly vertical pan ONLY (X stays locked to full width!), boosted sensitivity for fast page navigation
+            const ComposeTransform tr = computeComposeTransform();
+            const double drawH = m_pageSizePt.height() * tr.scale;
+            const double gain = std::clamp((drawH / std::max(120.0, tr.clipArea.height())) * 0.65, 2.6, 4.5);
+            scrollVerticallyBy((ev->position().y() - m_lastPos.y()) * gain);
             setCursor(Qt::ClosedHandCursor);
         }
         m_lastPos = ev->position();
@@ -575,7 +580,7 @@ void SheetReferenceWidget::wheelEvent(QWheelEvent* ev) {
     if (usesLockedHorizontalCompose()) {
         const int dy = ev->angleDelta().y();
         if (dy != 0) {
-            scrollVerticallyBy(static_cast<double>(dy) * 0.45);
+            scrollVerticallyBy(static_cast<double>(dy) * 1.15);
             ev->accept();
         }
         return;
@@ -688,12 +693,12 @@ SheetReferencePanel::SheetReferencePanel(QWidget* parent) : QFrame(parent) {
     });
     connect(m_btnScrollUp, &QToolButton::clicked, this, [this]() {
         if (m_viewer) {
-            m_viewer->scrollVerticallyBy(72.0);
+            m_viewer->scrollVerticallyBy(160.0);
         }
     });
     connect(m_btnScrollDown, &QToolButton::clicked, this, [this]() {
         if (m_viewer) {
-            m_viewer->scrollVerticallyBy(-72.0);
+            m_viewer->scrollVerticallyBy(-160.0);
         }
     });
     connect(m_btnReset, &QToolButton::clicked, this, [this]() {

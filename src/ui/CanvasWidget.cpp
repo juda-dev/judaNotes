@@ -3382,7 +3382,38 @@ void CanvasWidget::pushPageSnapshot(int pageIdx, const QString& label, const Pag
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         return;
     }
-    undoStack()->push(new PageSnapshotCommand(this, pageIdx, beforeState, m_notebook->pages[pageIdx], label));
+    const Page& after = m_notebook->pages[pageIdx];
+    // Track the most recently written/modified item on this page so Freeform/Text builders open there.
+    QRectF recentRect;
+    auto considerRecent = [&](const QRectF& b) {
+        if (!b.isEmpty()) {
+            recentRect = recentRect.isEmpty() ? b : recentRect.united(b);
+        }
+    };
+    QSet<uint64_t> oldIds;
+    for (const auto& s : beforeState.strokes) oldIds.insert(s.id);
+    for (const auto& t : beforeState.texts) oldIds.insert(t.id);
+    for (const auto& m : beforeState.maths) oldIds.insert(m.id);
+    for (const auto& pl : beforeState.planes) oldIds.insert(pl.id);
+
+    for (const auto& s : after.strokes) {
+        if (!oldIds.contains(s.id) && !s.isHighlighter) considerRecent(s.boundingBox());
+    }
+    for (const auto& t : after.texts) {
+        if (!oldIds.contains(t.id)) considerRecent(textItemBounds(t, after.width));
+    }
+    for (const auto& m : after.maths) {
+        if (!oldIds.contains(m.id)) considerRecent(MathLayout::bounds(m));
+    }
+    for (const auto& pl : after.planes) {
+        if (!oldIds.contains(pl.id)) considerRecent(PlaneRenderer::bounds(pl));
+    }
+    if (!recentRect.isEmpty()) {
+        m_lastWrittenPage = pageIdx;
+        m_lastWrittenRect = recentRect;
+    }
+
+    undoStack()->push(new PageSnapshotCommand(this, pageIdx, beforeState, after, label));
     invalidatePageCache(pageIdx);
     update(pageRectWidget(pageIdx).toAlignedRect());
     emit documentModified();
@@ -4467,8 +4498,38 @@ QPixmap CanvasWidget::renderPageComposeSnapshot(int targetWidthPx,
         *pageSizePtOut = QSizeF(pg.width, pg.height);
     }
     if (initialAnchorPtOut) {
-        const QPointF visCenter = preferredPageInsertionCenter(pgIdx);
-        *initialAnchorPtOut = QPointF(36.0, std::clamp(visCenter.y(), 24.0, std::max(24.0, pg.height - 40.0)));
+        double targetY = -1.0;
+        if (m_lastWrittenPage == pgIdx && m_lastWrittenRect.isValid() && !m_lastWrittenRect.isEmpty()) {
+            targetY = m_lastWrittenRect.bottom() + 8.0;
+        } else {
+            double maxBottomY = -1.0;
+            for (const auto& s : pg.strokes) {
+                if (!s.isHighlighter) {
+                    maxBottomY = std::max(maxBottomY, s.boundingBox().bottom());
+                }
+            }
+            for (const auto& t : pg.texts) {
+                maxBottomY = std::max(maxBottomY, textItemBounds(t, pg.width).bottom());
+            }
+            for (const auto& m : pg.maths) {
+                maxBottomY = std::max(maxBottomY, MathLayout::bounds(m).bottom());
+            }
+            for (const auto& pl : pg.planes) {
+                maxBottomY = std::max(maxBottomY, PlaneRenderer::bounds(pl).bottom());
+            }
+            for (const auto& im : pg.images) {
+                if (im.rect.height() < pg.height * 0.85) {
+                    maxBottomY = std::max(maxBottomY, im.rect.bottom());
+                }
+            }
+            if (maxBottomY > 0.0) {
+                targetY = maxBottomY + 8.0;
+            }
+        }
+        if (targetY < 0.0) {
+            targetY = 38.0;
+        }
+        *initialAnchorPtOut = QPointF(36.0, std::clamp(targetY, 24.0, std::max(24.0, pg.height - 36.0)));
     }
     const int reqW = std::clamp(targetWidthPx, 480, 1600);
     const int reqH = std::max(300, static_cast<int>(std::round(reqW * (pg.height / std::max(100.0, pg.width)))));

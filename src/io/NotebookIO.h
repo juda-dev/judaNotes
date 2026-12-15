@@ -2,8 +2,11 @@
 
 #include "model/NoteTypes.h"
 
+#include <QHash>
+#include <QPointF>
 #include <QString>
 #include <QVector>
+#include <memory>
 
 namespace judanotes {
 
@@ -15,6 +18,9 @@ struct SearchMatch {
     QString bookmarkTitle;
     QStringList tags;
     QString snippet;
+    QPointF matchPos;
+    bool hasMatchPos = false;
+    QString matchKind;
 };
 
 class NotebookIO {
@@ -34,8 +40,12 @@ public:
     static bool importPdfPages(const QString& pdfPath, QVector<Page>& pagesOut,
                                const QVector<int>& pageIndices = {}, QString* errorOut = nullptr);
 
-    /// Searches across all .jdnote (and .tnota) notebooks under rootDir for tags, bookmarks, or text.
-    static QVector<SearchMatch> searchNotebooks(const QString& rootDir, const QString& query);
+    /// Searches across all .jdnote (and .tnota) notebooks under rootDir (plus optional in-memory overrides)
+    /// for words, phrases, math formulas, planes, tags, or bookmarks.
+    static QVector<SearchMatch> searchNotebooks(
+        const QString& rootDir,
+        const QString& query,
+        const QHash<QString, std::shared_ptr<Notebook>>& openOverrides = {});
 };
 
 }  // namespace judanotes

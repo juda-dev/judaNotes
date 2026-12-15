@@ -120,6 +120,26 @@ QString describeCursorLocation(const QString& raw, int selStart, int selEnd) {
             int j = i + 1;
             while (j < raw.size() && raw.at(j).isLetter()) ++j;
             const QString cmd = raw.mid(i + 1, j - (i + 1));
+            if (cmd == QStringLiteral("begin") && j < raw.size() && raw.at(j) == QLatin1Char('{')) {
+                const int endB = raw.indexOf(QLatin1Char('}'), j + 1);
+                if (endB >= 0) {
+                    const QString env = raw.mid(j + 1, endB - (j + 1)).trimmed();
+                    const QString lbl = (env == QStringLiteral("cases"))
+                                            ? QStringLiteral("Dentro de sistema / casos {")
+                                            : QStringLiteral("Dentro de matriz (%1)").arg(env);
+                    stack.push_back({lbl});
+                    i = std::min(pos, endB + 1);
+                    continue;
+                }
+            }
+            if (cmd == QStringLiteral("end") && j < raw.size() && raw.at(j) == QLatin1Char('{')) {
+                const int endB = raw.indexOf(QLatin1Char('}'), j + 1);
+                if (endB >= 0) {
+                    if (!stack.isEmpty()) stack.pop_back();
+                    i = std::min(pos, endB + 1);
+                    continue;
+                }
+            }
             if (cmd == QStringLiteral("left") || cmd == QStringLiteral("right")) {
                 int delEnd = j;
                 QString tok;
@@ -1120,12 +1140,32 @@ bool FreeformFormulaDialog::exitCurrentBlock() {
     QTextCursor cur = m_latexEdit->textCursor();
     int pos = std::clamp(cur.selectionEnd(), 0, static_cast<int>(txt.size()));
 
-    // Walk forward until closing '}' of the current enclosing block OR '\right<delim>'.
+    // Walk forward until closing '}' of the current enclosing block, '\right<delim>', or '\end{...}'.
     int braceBalance = 0;
     int targetPos = -1;
     for (int i = pos; i < txt.size(); ++i) {
         const QChar ch = txt.at(i);
         if (ch == QLatin1Char('\\')) {
+            if (txt.mid(i).startsWith(QStringLiteral("\\begin{"))) {
+                const int endB = txt.indexOf(QLatin1Char('}'), i + 7);
+                if (endB >= 0) {
+                    ++braceBalance;
+                    i = endB;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\end{"))) {
+                const int endB = txt.indexOf(QLatin1Char('}'), i + 5);
+                if (endB >= 0) {
+                    if (braceBalance == 0) {
+                        targetPos = endB + 1;
+                        break;
+                    }
+                    --braceBalance;
+                    i = endB;
+                    continue;
+                }
+            }
             if (txt.mid(i).startsWith(QStringLiteral("\\left"))) {
                 ++braceBalance;
                 i += 5;
@@ -1257,9 +1297,30 @@ bool FreeformFormulaDialog::eraseBlockOrSelection() {
         delEnd = endPos;
         const int origEnd = cur.hasSelection() ? cur.selectionEnd() : cur.position();
 
-        // Check closing \right<delim> (including multi-letter like \right\rangle) -> erase matching \left<delim>...\right<delim>
+        // Check closing \end{env} -> erase matching \begin{env}...\end{env} matrix/cases block
         bool matchedDelimiter = false;
-        const int rIdx = txt.lastIndexOf(QStringLiteral("\\right"), endPos);
+        static const QRegularExpression reEndEnv(QStringLiteral("\\\\end\\{([A-Za-z*]+)\\}$"));
+        const QRegularExpressionMatch endM = reEndEnv.match(txt.left(endPos));
+        if (endM.hasMatch()) {
+            const int endStart = endM.capturedStart(0);
+            int balance = 0;
+            for (int k = endStart; k >= 0; --k) {
+                if (txt.mid(k).startsWith(QStringLiteral("\\end{"))) {
+                    ++balance;
+                } else if (txt.mid(k).startsWith(QStringLiteral("\\begin{"))) {
+                    --balance;
+                    if (balance == 0) {
+                        delStart = k;
+                        delEnd = origEnd;
+                        matchedDelimiter = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Check closing \right<delim> (including multi-letter like \right\rangle) -> erase matching \left<delim>...\right<delim>
+        const int rIdx = matchedDelimiter ? -1 : txt.lastIndexOf(QStringLiteral("\\right"), endPos);
         if (rIdx >= 0) {
             int afterR = rIdx + 6;
             if (afterR < txt.size() && txt.at(afterR) == QLatin1Char('\\')) {

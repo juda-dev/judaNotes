@@ -25,7 +25,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1562,6 +1564,24 @@ static void testSpanishNtildeFontAndHandwriting() {
         }
     }
     REQUIRE(hitMaxX - hitMinX >= b7.width() * 0.45);
+
+    // 1c) Verify customized 'Z' and 'z' glyphs include the middle horizontal crossbar.
+    for (const QString& ch : {QStringLiteral("Z"), QStringLiteral("z")}) {
+        const QVector<quint32> gz = rf.glyphIndexesForString(ch);
+        REQUIRE(gz.size() == 1 && gz[0] != 0);
+        const QPainterPath pz = rf.pathForGlyph(gz[0]);
+        const QRectF bz = pz.boundingRect();
+        const double zMidY = bz.center().y();
+        double zMinX = 1e9, zMaxX = -1e9;
+        for (int sx = 0; sx <= 60; ++sx) {
+            const double px = bz.left() + (bz.width() * sx) / 60.0;
+            if (pz.contains(QPointF(px, zMidY))) {
+                zMinX = std::min(zMinX, px);
+                zMaxX = std::max(zMaxX, px);
+            }
+        }
+        REQUIRE(zMaxX - zMinX >= bz.width() * 0.45);
+    }
 
     // 2) HandwritingRecognizer: "tamaño" with high floating tilde groups into 1 word, and isolated ñ recognizes as "ñ".
     HandwritingRecognizer rec;
@@ -4637,6 +4657,193 @@ static void testAngleBracketsInTemplatesFreeformAndCanvas() {
     std::cout << "[PASS] testAngleBracketsInTemplatesFreeformAndCanvas\n";
 }
 
+static void testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus() {
+    // 1) '±' (mas_menos) formula template & quick symbol
+    {
+        const auto* tPm = MathFormulaCatalog::findById(QStringLiteral("mas_menos"));
+        REQUIRE(tPm != nullptr);
+        REQUIRE(MathFormulaCatalog::buildLatex(*tPm, {QStringLiteral("a"), QStringLiteral("b")}) == QStringLiteral("a \\pm b"));
+        REQUIRE(MathFormulaCatalog::buildLatex(*tPm, {QString(), QStringLiteral("3")}).trimmed() == QStringLiteral("\\pm 3"));
+
+        bool hasQuickPm = false;
+        for (const auto& qs : MathFormulaCatalog::quickSymbols()) {
+            if (qs.latex == QStringLiteral("\\pm")) {
+                hasQuickPm = true;
+                break;
+            }
+        }
+        REQUIRE(hasQuickPm);
+    }
+
+    // 2) FreeformFormulaDialog: Matrix \begin{pmatrix}...\end{pmatrix} exit & Next [ ] & Block Erase
+    {
+        FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        auto* edit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
+        auto* btnExit = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformExitBlock"));
+        auto* btnNext = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformNextSlot"));
+        auto* btnEraseBlock = fdlg.findChild<QPushButton*>(QStringLiteral("btnFreeformEraseBlock"));
+        REQUIRE(edit && btnExit && btnNext && btnEraseBlock);
+
+        // Put a 2x2 pmatrix via its button in Cálculo / Matrices tab
+        QPushButton* btnPMat = nullptr;
+        for (QPushButton* pb : fdlg.findChildren<QPushButton*>()) {
+            if (pb->text() == QStringLiteral("( ) Matriz")) {
+                btnPMat = pb;
+                break;
+            }
+        }
+        REQUIRE(btnPMat != nullptr);
+        btnPMat->click();
+        QApplication::processEvents();
+        REQUIRE(edit->toPlainText().startsWith(QStringLiteral("\\begin{pmatrix}")));
+        REQUIRE(edit->toPlainText().endsWith(QStringLiteral("\\end{pmatrix}")));
+
+        // Walk through the 4 slots inside the matrix
+        for (int s = 1; s <= 4; ++s) {
+            edit->insertPlainText(QString::number(s));
+            QApplication::processEvents();
+            if (s < 4) {
+                btnNext->click();
+                QApplication::processEvents();
+            }
+        }
+        REQUIRE(fdlg.currentCursorContextLabel().contains(QStringLiteral("matriz")));
+
+        // Clicking ↪ Salir while inside last cell jumps strictly AFTER \end{pmatrix}!
+        btnExit->click();
+        QApplication::processEvents();
+        REQUIRE(edit->textCursor().position() == edit->toPlainText().size());
+        edit->insertPlainText(QStringLiteral(" + B"));
+        QApplication::processEvents();
+        REQUIRE(fdlg.resultLatex().endsWith(QStringLiteral("\\end{pmatrix} + B")));
+
+        // Verify ⏭ Sig. [ ] ALSO jumps outside the matrix when no slots remain ahead inside it!
+        fdlg.setLatexText(QStringLiteral("\\begin{bmatrix}1 & 2 \\\\ 3 & 4\\end{bmatrix}"));
+        QTextCursor insideC = edit->textCursor();
+        const int beforeEnd = edit->toPlainText().indexOf(QStringLiteral("\\end{bmatrix}"));
+        REQUIRE(beforeEnd > 0);
+        insideC.setPosition(beforeEnd);
+        edit->setTextCursor(insideC);
+        btnNext->click();
+        QApplication::processEvents();
+        REQUIRE(edit->textCursor().position() == edit->toPlainText().size());
+
+        // Clicking ⌫ Bloque right after \end{bmatrix} deletes the entire matrix block cleanly!
+        btnEraseBlock->click();
+        QApplication::processEvents();
+        REQUIRE(edit->toPlainText().trimmed().isEmpty());
+    }
+
+    // 3) Context-aware Paste: copy at top of page, scroll down to bottom -> pastes in visible bottom area!
+    {
+        QScrollArea sa;
+        sa.setWidgetResizable(false);
+        sa.resize(1000, 520);
+        CanvasWidget canvas;
+        canvas.setParent(&sa);
+        sa.setWidget(&canvas);
+
+        Notebook nb;
+        nb.title = QStringLiteral("PasteContextTest");
+        Page p0;
+        p0.width = 612.0;
+        p0.height = 792.0;
+        TextItem topText{nextItemId(), QPointF(80.0, 55.0), QStringLiteral("Arriba"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        p0.texts.push_back(topText);
+        Page p1;
+        p1.width = 612.0;
+        p1.height = 792.0;
+        nb.pages = {p0, p1};
+
+        canvas.setNotebook(&nb);
+        canvas.setZoomMode(CanvasWidget::ZoomMode::Manual);
+        canvas.setZoom(1.4);
+        sa.show();
+        QApplication::processEvents();
+
+        canvas.selectAllOnCurrentPage();
+        canvas.copySelection();
+        QApplication::processEvents();
+
+        // Scroll far down on page 0 so topText (y=55) is completely offscreen above viewport!
+        sa.verticalScrollBar()->setValue(static_cast<int>(std::round(480.0 * 1.4)));
+        QApplication::processEvents();
+        canvas.pasteClipboard();
+        QApplication::processEvents();
+
+        REQUIRE(nb.pages[0].texts.size() == 2);
+        const TextItem& pastedBot = nb.pages[0].texts[1];
+        REQUIRE(pastedBot.text == QStringLiteral("Arriba"));
+        REQUIRE(pastedBot.pos.y() >= 380.0);
+
+        // Scroll to page 1 -> pastes on page 1 inside visible center!
+        canvas.jumpToPage(1);
+        QApplication::processEvents();
+        canvas.pasteClipboard();
+        QApplication::processEvents();
+        REQUIRE(nb.pages[1].texts.size() == 1);
+        REQUIRE(nb.pages[1].texts[0].text == QStringLiteral("Arriba"));
+    }
+
+    // 4) Notebook Searcher (accent-folded full-text + formula + jump directly to matchPos!)
+    {
+        QTemporaryDir tmpDir;
+        REQUIRE(tmpDir.isValid());
+        const QString jdPath = tmpDir.filePath(QStringLiteral("search_test.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("CalculoVectorial");
+        Page p0;
+        p0.texts.push_back({nextItemId(), QPointF(70.0, 95.0), QStringLiteral("Introducción general"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        Page p1;
+        p1.texts.push_back({nextItemId(), QPointF(85.0, 560.0), QStringLiteral("Ángulo entre vectores unitarios"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        p1.maths.push_back({nextItemId(), QPointF(85.0, 610.0), QStringLiteral("a \\pm b"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        nb.pages = {p0, p1};
+        REQUIRE(NotebookIO::saveNotebook(jdPath, nb));
+
+        MainWindow win(jdPath);
+        win.resize(1280, 760);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* sa = win.findChild<QScrollArea*>();
+        auto* actSearch = win.findChild<QAction*>(QStringLiteral("actQuickSearch"));
+        auto* editSearch = win.findChild<QLineEdit*>(QStringLiteral("editNotebookSearch"));
+        auto* chkCurrentOnly = win.findChild<QCheckBox*>(QStringLiteral("chkSearchCurrentOnly"));
+        auto* lblStatus = win.findChild<QLabel*>(QStringLiteral("lblSearchStatus"));
+        auto* listResults = win.findChild<QListWidget*>(QStringLiteral("listSearchResults"));
+        REQUIRE(canvas && sa && actSearch && editSearch && chkCurrentOnly && lblStatus && listResults);
+
+        canvas->jumpToPage(0);
+        QApplication::processEvents();
+
+        actSearch->trigger();
+        QApplication::processEvents();
+        editSearch->setText(QStringLiteral("angulo"));  // no accent -> exercises 180ms live debounce!
+        QElapsedTimer waitT;
+        waitT.start();
+        while (!lblStatus->text().contains(QStringLiteral("coincidencia(s)")) && waitT.elapsed() < 1500) {
+            QApplication::processEvents(QEventLoop::AllEvents, 30);
+        }
+        REQUIRE(listResults->count() >= 1);
+        REQUIRE(listResults->item(0)->text().contains(QStringLiteral("Ángulo")));
+
+        // Verify "Solo en este cuaderno" filters exclusively to the active notebook
+        chkCurrentOnly->setChecked(true);
+        QApplication::processEvents();
+        REQUIRE(listResults->count() == 1);
+        REQUIRE(listResults->item(0)->text().contains(QStringLiteral("Ángulo entre vectores unitarios")));
+
+        // Clicking search match switches to page 1 and scrolls directly down near y=560!
+        emit listResults->itemClicked(listResults->item(0));
+        QApplication::processEvents();
+        REQUIRE(canvas->currentPageIndex() == 1);
+        REQUIRE(sa->verticalScrollBar()->value() > 200);
+    }
+
+    std::cout << "[PASS] testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -4676,6 +4883,7 @@ int main(int argc, char* argv[]) {
     testDefaultDiminutoEraserAndAutosave();
     testSqrtAndMathNoBrushLeakAfterSinglePointStroke();
     testAngleBracketsInTemplatesFreeformAndCanvas();
+    testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

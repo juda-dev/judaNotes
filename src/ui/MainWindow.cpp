@@ -549,6 +549,10 @@ void MainWindow::setupMenuAndToolbars() {
     actPaste->setObjectName(QStringLiteral("actPaste"));
     actPaste->setShortcuts({QKeySequence::Paste, QKeySequence(Qt::Key_Paste), QKeySequence(Qt::Key_F16), QKeySequence(Qt::Key_Launch7)});
     editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
+    editMenu->addSeparator();
+    auto* actFindNotes = editMenu->addAction(QStringLiteral("🔍 Buscar en cuadernos..."), QKeySequence::Find, this, &MainWindow::openSearchPanel);
+    actFindNotes->setObjectName(QStringLiteral("actFindNotes"));
+    actFindNotes->setToolTip(QStringLiteral("Buscar palabras, frases, fórmulas o etiquetas en tus cuadernos (Ctrl+F)"));
 
     editMenu->addSeparator();
     auto* huionMenu = editMenu->addMenu(QStringLiteral("Botones Huion H640P / Accesos rápidos"));
@@ -768,6 +772,9 @@ void MainWindow::setupMenuAndToolbars() {
         m_actToggleSidebar->setToolTip(QStringLiteral("Mostrar u ocultar panel organizador (F9)"));
         tbMain->addAction(m_actToggleSidebar);
     }
+    auto* actQuickSearch = tbMain->addAction(QStringLiteral("🔍 Buscar"), this, &MainWindow::openSearchPanel);
+    actQuickSearch->setObjectName(QStringLiteral("actQuickSearch"));
+    actQuickSearch->setToolTip(QStringLiteral("Buscar palabras, frases, fórmulas o marcas en tus cuadernos (Ctrl+F)"));
     auto* btnRulers = new QToolButton(this);
     btnRulers->setDefaultAction(actToggleRulers);
     btnRulers->setPopupMode(QToolButton::MenuButtonPopup);
@@ -829,6 +836,7 @@ void MainWindow::setupMenuAndToolbars() {
         {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
         {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
         {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
+        {QStringLiteral("±    Más menos (a ± b)"), QStringLiteral("mas_menos")},
         {QStringLiteral("‖x‖  Magnitud / Norma de vector"), QStringLiteral("magnitud_norma")},
         {QStringLiteral("‖x‖² Magnitud al cuadrado"), QStringLiteral("magnitud_cuadrada")},
         {QStringLiteral("|x|   Valor absoluto"), QStringLiteral("valor_absoluto")},
@@ -1421,12 +1429,56 @@ void MainWindow::setupSidebar() {
     pgLayout->addWidget(m_thumbList, 1);
     m_sidebarTabs->addTab(tabPages, QStringLiteral("Páginas"));
 
-    // Tab 3: Bookmarks, Tags & Search.
+    // Tab 3: Full-text Search + Bookmarks & Tags.
     auto* tabSearch = new QWidget(m_sidebarTabs);
+    m_tabSearch = tabSearch;
     auto* sLayout = new QVBoxLayout(tabSearch);
     sLayout->setContentsMargins(6, 6, 6, 6);
+    sLayout->setSpacing(5);
 
-    sLayout->addWidget(new QLabel(QStringLiteral("<b>Página actual:</b>"), tabSearch));
+    sLayout->addWidget(new QLabel(QStringLiteral("<b>Buscar palabras, frases o fórmulas:</b>"), tabSearch));
+    auto* rowSearch = new QHBoxLayout();
+    m_editSearch = new QLineEdit(tabSearch);
+    m_editSearch->setObjectName(QStringLiteral("editNotebookSearch"));
+    m_editSearch->setClearButtonEnabled(true);
+    m_editSearch->setPlaceholderText(QStringLiteral("Ej: producto punto, ángulo, #parcial…"));
+    m_searchDebounceTimer.setSingleShot(true);
+    m_searchDebounceTimer.setInterval(180);
+    connect(&m_searchDebounceTimer, &QTimer::timeout, this, &MainWindow::onRunSearch);
+    connect(m_editSearch, &QLineEdit::textChanged, this, [this]() {
+        m_searchDebounceTimer.start();
+    });
+    connect(m_editSearch, &QLineEdit::returnPressed, this, &MainWindow::onRunSearch);
+    auto* btnSearch = new QPushButton(QStringLiteral("Buscar"), tabSearch);
+    btnSearch->setObjectName(QStringLiteral("btnRunSearch"));
+    connect(btnSearch, &QPushButton::clicked, this, &MainWindow::onRunSearch);
+    rowSearch->addWidget(m_editSearch, 1);
+    rowSearch->addWidget(btnSearch);
+    sLayout->addLayout(rowSearch);
+
+    m_chkSearchCurrentOnly = new QCheckBox(QStringLiteral("Solo en este cuaderno"), tabSearch);
+    m_chkSearchCurrentOnly->setObjectName(QStringLiteral("chkSearchCurrentOnly"));
+    connect(m_chkSearchCurrentOnly, &QCheckBox::toggled, this, &MainWindow::onRunSearch);
+    sLayout->addWidget(m_chkSearchCurrentOnly);
+
+    m_lblSearchStatus = new QLabel(QStringLiteral("Escribe para buscar en tus apuntes."), tabSearch);
+    m_lblSearchStatus->setObjectName(QStringLiteral("lblSearchStatus"));
+    m_lblSearchStatus->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
+    sLayout->addWidget(m_lblSearchStatus);
+
+    m_searchResults = new QListWidget(tabSearch);
+    m_searchResults->setObjectName(QStringLiteral("listSearchResults"));
+    m_searchResults->setWordWrap(true);
+    connect(m_searchResults, &QListWidget::itemClicked, this, &MainWindow::navigateToSearchMatch);
+    connect(m_searchResults, &QListWidget::itemActivated, this, &MainWindow::navigateToSearchMatch);
+    sLayout->addWidget(m_searchResults, 1);
+
+    auto* sepSearch = new QFrame(tabSearch);
+    sepSearch->setFrameShape(QFrame::HLine);
+    sepSearch->setFrameShadow(QFrame::Sunken);
+    sLayout->addWidget(sepSearch);
+
+    sLayout->addWidget(new QLabel(QStringLiteral("<b>Página actual (marcas / etiquetas):</b>"), tabSearch));
     m_chkBookmarked = new QCheckBox(QStringLiteral("★ Marcar esta página"), tabSearch);
     sLayout->addWidget(m_chkBookmarked);
 
@@ -1442,36 +1494,7 @@ void MainWindow::setupSidebar() {
     connect(btnSaveMarks, &QPushButton::clicked, this, &MainWindow::onUpdateCurrentBookmark);
     sLayout->addWidget(btnSaveMarks);
 
-    sLayout->addSpacing(8);
-    sLayout->addWidget(new QLabel(QStringLiteral("<b>Buscar en todas las materias:</b>"), tabSearch));
-    auto* rowSearch = new QHBoxLayout();
-    m_editSearch = new QLineEdit(tabSearch);
-    m_editSearch->setPlaceholderText(QStringLiteral("Ej: #parcial o palabra..."));
-    connect(m_editSearch, &QLineEdit::returnPressed, this, &MainWindow::onRunSearch);
-    auto* btnSearch = new QPushButton(QStringLiteral("Buscar"), tabSearch);
-    connect(btnSearch, &QPushButton::clicked, this, &MainWindow::onRunSearch);
-    rowSearch->addWidget(m_editSearch, 1);
-    rowSearch->addWidget(btnSearch);
-    sLayout->addLayout(rowSearch);
-
-    m_searchResults = new QListWidget(tabSearch);
-    connect(m_searchResults, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
-        const QString path = item->data(Qt::UserRole).toString();
-        const int pgIdx = item->data(Qt::UserRole + 1).toInt();
-        if (openNotebookFile(path)) {
-            m_canvas->jumpToPage(pgIdx);
-        }
-    });
-    connect(m_searchResults, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        const QString path = item->data(Qt::UserRole).toString();
-        const int pgIdx = item->data(Qt::UserRole + 1).toInt();
-        const auto* tab = activeTab();
-        if (tab && normalizeTabPath(path) == normalizeTabPath(tab->filePath)) {
-            m_canvas->jumpToPage(pgIdx);
-        }
-    });
-    sLayout->addWidget(m_searchResults, 1);
-    m_sidebarTabs->addTab(tabSearch, QStringLiteral("Marcas"));
+    m_sidebarTabs->addTab(tabSearch, QStringLiteral("Buscar / Marcas"));
 
     m_dock->setWidget(m_sidebarTabs);
     addDockWidget(Qt::LeftDockWidgetArea, m_dock);
@@ -2544,16 +2567,80 @@ void MainWindow::onUpdateCurrentBookmark() {
     showFooterMessage(QStringLiteral("Marca y etiquetas guardadas en página %1.").arg(pgIdx + 1), 3000);
 }
 
-void MainWindow::onRunSearch() {
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        if (m_tabs[i].dirty && !m_tabs[i].filePath.isEmpty()) {
-            saveTab(i, false);
+void MainWindow::openSearchPanel() {
+    if (m_dock) {
+        m_dock->show();
+        m_dock->raise();
+    }
+    if (m_sidebarTabs && m_tabSearch) {
+        m_sidebarTabs->setCurrentWidget(m_tabSearch);
+    }
+    if (m_editSearch) {
+        m_editSearch->setFocus();
+        m_editSearch->selectAll();
+    }
+    onRunSearch();
+}
+
+void MainWindow::navigateToSearchMatch(QListWidgetItem* item) {
+    if (!item || !m_canvas) {
+        return;
+    }
+    const QString path = item->data(Qt::UserRole).toString();
+    const int pgIdx = item->data(Qt::UserRole + 1).toInt();
+    const QPointF matchPos = item->data(Qt::UserRole + 2).toPointF();
+    const bool hasPos = item->data(Qt::UserRole + 3).toBool();
+    const auto* tab = activeTab();
+    const bool sameTab = (tab && normalizeTabPath(path) == normalizeTabPath(tab->filePath));
+    if (sameTab || openNotebookFile(path)) {
+        if (hasPos) {
+            m_canvas->jumpToPagePoint(pgIdx, matchPos, true);
+        } else {
+            m_canvas->jumpToPage(pgIdx);
         }
     }
+}
+
+void MainWindow::onRunSearch() {
+    if (!m_searchResults || !m_editSearch) {
+        return;
+    }
+    m_searchDebounceTimer.stop();
+    QHash<QString, std::shared_ptr<Notebook>> openOverrides;
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (!m_tabs[i].isLauncher && !m_tabs[i].filePath.isEmpty() && m_tabs[i].notebook) {
+            openOverrides.insert(m_tabs[i].filePath, m_tabs[i].notebook);
+        }
+    }
+
     m_searchResults->clear();
-    const QVector<SearchMatch> matches = NotebookIO::searchNotebooks(m_workspaceDir, m_editSearch->text());
+    const QString query = m_editSearch->text().trimmed();
+    const bool currentOnly = (m_chkSearchCurrentOnly && m_chkSearchCurrentOnly->isChecked());
+    const auto* curTab = activeTab();
+    const QString curCanon = (curTab && !curTab->filePath.isEmpty()) ? normalizeTabPath(curTab->filePath) : QString();
+
+    const QVector<SearchMatch> allMatches = NotebookIO::searchNotebooks(m_workspaceDir, query, openOverrides);
+    QVector<SearchMatch> matches;
+    matches.reserve(allMatches.size());
+    for (const auto& m : allMatches) {
+        if (currentOnly && !curCanon.isEmpty() && normalizeTabPath(m.filePath) != curCanon) {
+            continue;
+        }
+        matches.push_back(m);
+    }
+    if (!curCanon.isEmpty()) {
+        std::stable_sort(matches.begin(), matches.end(), [&curCanon](const SearchMatch& a, const SearchMatch& b) {
+            const bool aCur = (normalizeTabPath(a.filePath) == curCanon);
+            const bool bCur = (normalizeTabPath(b.filePath) == curCanon);
+            return aCur && !bCur;
+        });
+    }
+
     for (const auto& m : matches) {
-        QString label = QStringLiteral("%1 — Pág %2").arg(m.notebookTitle).arg(m.pageIndex + 1);
+        QString label = QStringLiteral("%1 · Pág %2").arg(m.notebookTitle).arg(m.pageIndex + 1);
+        if (!m.matchKind.isEmpty() && m.matchKind != QStringLiteral("Marca")) {
+            label.prepend(QStringLiteral("[%1] ").arg(m.matchKind));
+        }
         if (m.bookmarked) {
             label.prepend(QStringLiteral("★ "));
         }
@@ -2561,14 +2648,29 @@ void MainWindow::onRunSearch() {
             label += QStringLiteral(" · %1").arg(m.bookmarkTitle);
         }
         if (!m.tags.isEmpty()) {
-            label += QStringLiteral(" [%1]").arg(m.tags.join(QStringLiteral(" ")));
+            label += QStringLiteral(" (%1)").arg(m.tags.join(QStringLiteral(" ")));
         }
         if (!m.snippet.isEmpty()) {
-            label += QStringLiteral(" — \"%1\"").arg(m.snippet);
+            label += QStringLiteral(" — «%1»").arg(m.snippet);
         }
         auto* item = new QListWidgetItem(label, m_searchResults);
         item->setData(Qt::UserRole, m.filePath);
         item->setData(Qt::UserRole + 1, m.pageIndex);
+        item->setData(Qt::UserRole + 2, m.matchPos);
+        item->setData(Qt::UserRole + 3, m.hasMatchPos);
+        item->setToolTip(QStringLiteral("%1\n%2").arg(m.filePath, m.snippet.isEmpty() ? m.bookmarkTitle : m.snippet));
+    }
+
+    if (m_lblSearchStatus) {
+        if (query.isEmpty()) {
+            m_lblSearchStatus->setText(matches.isEmpty()
+                                           ? QStringLiteral("Sin páginas marcadas aún. Escribe para buscar contenido.")
+                                           : QStringLiteral("%1 página(s) marcada(s).").arg(matches.size()));
+        } else {
+            m_lblSearchStatus->setText(matches.isEmpty()
+                                           ? QStringLiteral("Sin coincidencias para «%1».").arg(query)
+                                           : QStringLiteral("%1 coincidencia(s) encontrada(s) — clic para ir.").arg(matches.size()));
+        }
     }
 }
 

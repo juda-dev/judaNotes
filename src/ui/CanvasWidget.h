@@ -118,6 +118,7 @@ public:
 
     int currentPageIndex() const { return m_currentPage; }
     void jumpToPage(int pageIndex);
+    void jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool highlight = true);
     void syncCurrentPageToViewport();
 
     void refreshAllPages();
@@ -239,6 +240,10 @@ private:
     void attachOverlappingHighlightsToSelection(int pageIdx, bool clickOnly);
     void replaceOverlappedHighlighterStrokes(Page& pg, const Stroke& newHlStroke);
     QRect viewportBoundsInWidget() const;
+    QPointF preferredPageInsertionCenter(int pgIdx,
+                                         const QRectF& origBounds = QRectF(),
+                                         int origPage = -1,
+                                         bool* shouldCascadeOut = nullptr) const;
     int hitTestGuide(const QPointF& widgetPos) const;
     int targetGuidePageForWidgetPos(const QPointF& widgetPos) const;
     QPointF snapPointToGuides(int pageIdx, QPointF pt) const;
@@ -339,7 +344,17 @@ private:
     QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
     QVector<PlaneItem> m_clipboardPlanes;
+    QRectF m_clipboardBounds;
+    int m_clipboardSourcePage = -1;
     bool m_internalClipboardActive = false;
+    int m_lastTapPage = -1;
+    QPointF m_lastTapPagePos;
+    bool m_hasTapSinceCopy = false;
+    int m_pasteCascadeCount = 0;
+
+    int m_searchFlashPage = -1;
+    QPointF m_searchFlashPagePos;
+    QTimer m_searchFlashTimer;
 
     bool m_showRulers = true;
     bool m_guidesVisible = true;

@@ -760,56 +760,125 @@ bool NotebookIO::importPdfPages(const QString& pdfPath, QVector<Page>& pagesOut,
     return !pagesOut.isEmpty();
 }
 
-QVector<SearchMatch> NotebookIO::searchNotebooks(const QString& rootDir, const QString& query) {
-    QVector<SearchMatch> matches;
-    const QString q = query.trimmed().toLower();
-    QDirIterator it(rootDir, {QStringLiteral("*.jdnote"), QStringLiteral("*.tnota")},
-                    QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString path = it.next();
-        Notebook nb;
-        if (!loadNotebook(path, nb)) {
-            continue;
+namespace {
+
+QString foldForSearch(const QString& raw) {
+    const QString kd = raw.normalized(QString::NormalizationForm_KD);
+    QString out;
+    out.reserve(kd.size());
+    for (const QChar c : kd) {
+        if (c.category() != QChar::Mark_NonSpacing && c.category() != QChar::Mark_SpacingCombining) {
+            out.append(c.toLower());
         }
+    }
+    return out.simplified();
+}
+
+QString canonNotebookPath(const QString& path) {
+    const QFileInfo fi(path);
+    const QString c = fi.canonicalFilePath();
+    return c.isEmpty() ? QDir::cleanPath(fi.absoluteFilePath()) : c;
+}
+
+}  // namespace
+
+QVector<SearchMatch> NotebookIO::searchNotebooks(
+    const QString& rootDir,
+    const QString& query,
+    const QHash<QString, std::shared_ptr<Notebook>>& openOverrides) {
+    QVector<SearchMatch> matches;
+    const QString q = foldForSearch(query);
+
+    QHash<QString, std::shared_ptr<Notebook>> normOverrides;
+    for (auto it = openOverrides.constBegin(); it != openOverrides.constEnd(); ++it) {
+        if (!it.key().isEmpty() && it.value()) {
+            normOverrides.insert(canonNotebookPath(it.key()), it.value());
+        }
+    }
+
+    auto appendNotebookMatches = [&](const QString& path, const Notebook& nb) {
         for (int i = 0; i < nb.pages.size(); ++i) {
             const Page& pg = nb.pages[i];
-            const bool titleMatch = !q.isEmpty() && nb.title.toLower().contains(q);
-            const bool bmMatch = !q.isEmpty() && pg.bookmarkTitle.toLower().contains(q);
+            if (q.isEmpty()) {
+                if (pg.bookmarked || !pg.tags.isEmpty()) {
+                    SearchMatch m;
+                    m.filePath = path;
+                    m.notebookTitle = nb.title;
+                    m.pageIndex = i;
+                    m.bookmarked = pg.bookmarked;
+                    m.bookmarkTitle = pg.bookmarkTitle;
+                    m.tags = pg.tags;
+                    m.matchKind = QStringLiteral("Marca");
+                    matches.push_back(std::move(m));
+                }
+                continue;
+            }
+
+            const bool titleMatch = foldForSearch(nb.title).contains(q);
+            const bool bmMatch = foldForSearch(pg.bookmarkTitle).contains(q);
             bool tagMatch = false;
             for (const auto& t : pg.tags) {
-                if (!q.isEmpty() && t.toLower().contains(q)) {
+                if (foldForSearch(t).contains(q)) {
                     tagMatch = true;
                     break;
                 }
             }
-            QString textSnippet;
-            for (const auto& txt : pg.texts) {
-                if (!q.isEmpty() && txt.text.toLower().contains(q)) {
-                    textSnippet = txt.text.left(80);
-                    break;
-                }
-            }
-            if (textSnippet.isEmpty() && !q.isEmpty()) {
-                for (const auto& m : pg.maths) {
-                    const QString plain = MathLayout::toSearchableText(m.latex);
-                    if (plain.toLower().contains(q) || m.latex.toLower().contains(q)) {
-                        textSnippet = plain.left(80);
-                        break;
-                    }
-                }
-            }
-            if (textSnippet.isEmpty() && !q.isEmpty()) {
-                for (const auto& pl : pg.planes) {
-                    const QString plain = PlaneRenderer::searchableText(pl);
-                    if (plain.toLower().contains(q)) {
-                        textSnippet = plain.left(80);
-                        break;
-                    }
-                }
-            }
 
-            if ((q.isEmpty() && (pg.bookmarked || !pg.tags.isEmpty())) ||
-                titleMatch || bmMatch || tagMatch || !textSnippet.isEmpty()) {
+            bool addedPageItem = false;
+            for (const auto& txt : pg.texts) {
+                if (foldForSearch(txt.text).contains(q)) {
+                    SearchMatch m;
+                    m.filePath = path;
+                    m.notebookTitle = nb.title;
+                    m.pageIndex = i;
+                    m.bookmarked = pg.bookmarked;
+                    m.bookmarkTitle = pg.bookmarkTitle;
+                    m.tags = pg.tags;
+                    m.snippet = txt.text.simplified().left(85);
+                    m.matchPos = txt.pos;
+                    m.hasMatchPos = true;
+                    m.matchKind = QStringLiteral("Texto");
+                    matches.push_back(std::move(m));
+                    addedPageItem = true;
+                }
+            }
+            for (const auto& math : pg.maths) {
+                const QString plain = MathLayout::toSearchableText(math.latex);
+                if (foldForSearch(plain).contains(q) || foldForSearch(math.latex).contains(q)) {
+                    SearchMatch m;
+                    m.filePath = path;
+                    m.notebookTitle = nb.title;
+                    m.pageIndex = i;
+                    m.bookmarked = pg.bookmarked;
+                    m.bookmarkTitle = pg.bookmarkTitle;
+                    m.tags = pg.tags;
+                    m.snippet = plain.simplified().left(85);
+                    m.matchPos = math.pos;
+                    m.hasMatchPos = true;
+                    m.matchKind = QStringLiteral("Fórmula");
+                    matches.push_back(std::move(m));
+                    addedPageItem = true;
+                }
+            }
+            for (const auto& pl : pg.planes) {
+                const QString plain = PlaneRenderer::searchableText(pl);
+                if (foldForSearch(plain).contains(q)) {
+                    SearchMatch m;
+                    m.filePath = path;
+                    m.notebookTitle = nb.title;
+                    m.pageIndex = i;
+                    m.bookmarked = pg.bookmarked;
+                    m.bookmarkTitle = pg.bookmarkTitle;
+                    m.tags = pg.tags;
+                    m.snippet = plain.simplified().left(85);
+                    m.matchPos = pl.originPage;
+                    m.hasMatchPos = true;
+                    m.matchKind = QStringLiteral("Plano");
+                    matches.push_back(std::move(m));
+                    addedPageItem = true;
+                }
+            }
+            if (!addedPageItem && (titleMatch || bmMatch || tagMatch)) {
                 SearchMatch m;
                 m.filePath = path;
                 m.notebookTitle = nb.title;
@@ -817,9 +886,40 @@ QVector<SearchMatch> NotebookIO::searchNotebooks(const QString& rootDir, const Q
                 m.bookmarked = pg.bookmarked;
                 m.bookmarkTitle = pg.bookmarkTitle;
                 m.tags = pg.tags;
-                m.snippet = textSnippet;
+                m.matchKind = bmMatch || tagMatch ? QStringLiteral("Marca") : QStringLiteral("Cuaderno");
                 matches.push_back(std::move(m));
             }
+        }
+    };
+
+    QSet<QString> seenCanon;
+    QDirIterator it(rootDir, {QStringLiteral("*.jdnote"), QStringLiteral("*.tnota")},
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString canon = canonNotebookPath(path);
+        if (seenCanon.contains(canon)) {
+            continue;
+        }
+        seenCanon.insert(canon);
+        if (const auto ovIt = normOverrides.constFind(canon); ovIt != normOverrides.constEnd()) {
+            appendNotebookMatches(path, *ovIt.value());
+            continue;
+        }
+        Notebook nb;
+        if (!loadNotebook(path, nb)) {
+            continue;
+        }
+        appendNotebookMatches(path, nb);
+    }
+    for (auto it = openOverrides.constBegin(); it != openOverrides.constEnd(); ++it) {
+        if (it.key().isEmpty() || !it.value()) {
+            continue;
+        }
+        const QString canon = canonNotebookPath(it.key());
+        if (!seenCanon.contains(canon)) {
+            seenCanon.insert(canon);
+            appendNotebookMatches(it.key(), *it.value());
         }
     }
     return matches;

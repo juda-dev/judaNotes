@@ -24,6 +24,7 @@ class QFileSystemModel;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
@@ -71,6 +72,7 @@ private slots:
     void onBeautifyInkClicked();
     void onUpdateCurrentBookmark();
     void onRunSearch();
+    void openSearchPanel();
     void onPageJumpSpinChanged(int pageOneBased);
     void onScrollBarMoved();
 
@@ -117,6 +119,7 @@ private:
 
     void refreshThumbnails();
     void syncPageInspector();
+    void navigateToSearchMatch(QListWidgetItem* item);
     void updateWindowTitle();
     void applySelectedColor(const QColor& c);
     void selectFontSizePreset(double pointSize);
@@ -167,8 +170,12 @@ private:
     QCheckBox* m_chkBookmarked = nullptr;
     QLineEdit* m_editBookmarkTitle = nullptr;
     QLineEdit* m_editPageTags = nullptr;
+    QWidget* m_tabSearch = nullptr;
     QLineEdit* m_editSearch = nullptr;
+    QCheckBox* m_chkSearchCurrentOnly = nullptr;
+    QLabel* m_lblSearchStatus = nullptr;
     QListWidget* m_searchResults = nullptr;
+    QTimer m_searchDebounceTimer;
 
     QActionGroup* m_toolGroup = nullptr;
     QHash<int, QAction*> m_toolActions;

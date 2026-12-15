@@ -474,6 +474,13 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     m_mathConvertTimer.setInterval(1300);
     connect(&m_mathConvertTimer, &QTimer::timeout, this, &CanvasWidget::commitPendingMath);
 
+    m_searchFlashTimer.setSingleShot(true);
+    m_searchFlashTimer.setInterval(2200);
+    connect(&m_searchFlashTimer, &QTimer::timeout, this, [this]() {
+        m_searchFlashPage = -1;
+        update();
+    });
+
     if (const auto* cb = QApplication::clipboard()) {
         connect(cb, &QClipboard::dataChanged, this, [this]() {
             m_internalClipboardActive = false;
@@ -531,6 +538,12 @@ void CanvasWidget::setNotebookSession(Notebook* nb,
     m_selectionPage = -1;
     clearSelection(false);
     m_pageCache.clear();
+    m_clipboardBounds = QRectF();
+    m_clipboardSourcePage = -1;
+    m_hasTapSinceCopy = false;
+    m_pasteCascadeCount = 0;
+    m_searchFlashPage = -1;
+    m_searchFlashTimer.stop();
     m_preFitAnchor = ViewportAnchor{};
     m_pendingScrollAnchor = ViewportAnchor{};
 
@@ -1115,6 +1128,38 @@ void CanvasWidget::jumpToPage(int pageIndex) {
         }
         sa->verticalScrollBar()->setValue(std::max(0, targetY));
     }
+}
+
+void CanvasWidget::jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool highlight) {
+    if (!m_notebook || pageIndex < 0 || pageIndex >= m_layouts.size()) {
+        return;
+    }
+    m_preFitAnchor.valid = false;
+    m_pendingScrollAnchor.valid = false;
+    m_currentPage = pageIndex;
+    emit currentPageChanged(pageIndex);
+
+    if (QScrollArea* sa = findParentScrollArea()) {
+        const double vpH = sa->viewport() ? sa->viewport()->height() : height();
+        const double vpW = sa->viewport() ? sa->viewport()->width() : width();
+        const double topReserve = m_showRulers ? std::max(14.0, kRulerSizePx + 8.0) : 16.0;
+        const double leftReserve = m_showRulers ? std::max(14.0, kRulerSizePx + 8.0) : 16.0;
+        const QPointF wPt = pageToWidget(pageIndex, pagePos);
+        const int targetY = std::clamp(
+            static_cast<int>(std::round(wPt.y() - topReserve - vpH * 0.24)),
+            0, sa->verticalScrollBar()->maximum());
+        const int targetX = std::clamp(
+            static_cast<int>(std::round(wPt.x() - leftReserve - vpW * 0.35)),
+            0, sa->horizontalScrollBar()->maximum());
+        sa->verticalScrollBar()->setValue(targetY);
+        sa->horizontalScrollBar()->setValue(targetX);
+    }
+    if (highlight) {
+        m_searchFlashPage = pageIndex;
+        m_searchFlashPagePos = pagePos;
+        m_searchFlashTimer.start();
+    }
+    update();
 }
 
 int CanvasWidget::visibleCenterPage() const {
@@ -2155,6 +2200,17 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
 
     drawRulersAndGuides(p);
 
+    if (m_searchFlashPage >= 0 && m_searchFlashPage < m_layouts.size()) {
+        const QPointF wPt = pageToWidget(m_searchFlashPage, m_searchFlashPagePos);
+        const QRectF haloRect(wPt.x() - 18.0, wPt.y() - 12.0, std::max(130.0, 140.0 * m_zoom), std::max(28.0, 30.0 * m_zoom));
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(37, 99, 235, 220), 2.2));
+        p.setBrush(QColor(59, 130, 246, 36));
+        p.drawRoundedRect(haloRect, 7.0, 7.0);
+        p.restore();
+    }
+
     if (m_hoverVisible && (m_tool == ToolKind::Eraser || m_hoverEraser ||
                            (m_drawing && m_activeEffectiveTool == ToolKind::Eraser))) {
         const double rPx = std::max(2.5, m_eraserRadius * m_zoom);
@@ -2395,6 +2451,10 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
         return;
     }
     const Page& pg = m_notebook->pages[pageIdx];
+    m_lastTapPage = pageIdx;
+    m_lastTapPagePos = pagePos;
+    m_hasTapSinceCopy = true;
+    m_pasteCascadeCount = 0;
     m_activePage = pageIdx;
     m_activeEffectiveTool = effectiveTool;
 
@@ -3300,8 +3360,7 @@ void CanvasWidget::insertImage(const QImage& img) {
         h *= s;
     }
 
-    const QRect vis = visibleRegion().boundingRect();
-    const QPointF center = widgetToPage(pgIdx, QPointF(pageRectWidget(pgIdx).center().x(), vis.center().y()));
+    const QPointF center = preferredPageInsertionCenter(pgIdx);
     const double x = std::clamp(center.x() - 0.5 * w, 24.0, std::max(24.0, pg.width - w - 24.0));
     const double y = std::clamp(center.y() - 0.5 * h, 24.0, std::max(24.0, pg.height - h - 24.0));
 
@@ -4609,9 +4668,50 @@ void CanvasWidget::copySelection() {
     if (!m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
         !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
         !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty()) {
+        m_clipboardBounds = selectionBounds(m_selectionPage);
+        m_clipboardSourcePage = m_selectionPage;
+        m_hasTapSinceCopy = false;
+        m_pasteCascadeCount = 0;
         m_internalClipboardActive = true;
         emit statusMessage(QStringLiteral("Selección copiada."));
     }
+}
+
+QPointF CanvasWidget::preferredPageInsertionCenter(int pgIdx,
+                                                     const QRectF& origBounds,
+                                                     int origPage,
+                                                     bool* shouldCascadeOut) const {
+    if (shouldCascadeOut) {
+        *shouldCascadeOut = false;
+    }
+    const QRect vp = viewportBoundsInWidget();
+    const QRectF pgW = pageRectWidget(pgIdx);
+    const QRectF visW = QRectF(vp).intersected(pgW);
+    const QPointF visCenterPage = widgetToPage(pgIdx, visW.isEmpty() ? pgW.center() : visW.center());
+
+    if (m_hasTapSinceCopy && m_lastTapPage == pgIdx) {
+        if (origPage != pgIdx || origBounds.isNull() ||
+            QLineF(m_lastTapPagePos, origBounds.center()).length() > 32.0) {
+            return m_lastTapPagePos;
+        }
+    }
+    if (m_hoverVisible && QRectF(vp).contains(m_hoverWidgetPos) && hitTestPage(m_hoverWidgetPos) == pgIdx) {
+        const QPointF hoverPage = widgetToPage(pgIdx, m_hoverWidgetPos);
+        if (origPage != pgIdx || origBounds.isNull() ||
+            QLineF(hoverPage, origBounds.center()).length() > 36.0) {
+            return hoverPage;
+        }
+    }
+    if (origPage == pgIdx && !origBounds.isNull() && !visW.isEmpty()) {
+        const QRectF origW = pageRectToWidgetRect(pgIdx, origBounds);
+        if (visW.intersects(origW.adjusted(-12.0, -12.0, 12.0, 12.0))) {
+            if (shouldCascadeOut) {
+                *shouldCascadeOut = true;
+            }
+            return origBounds.center();
+        }
+    }
+    return visCenterPage;
 }
 
 void CanvasWidget::insertPastedText(const QString& text) {
@@ -4624,8 +4724,7 @@ void CanvasWidget::insertPastedText(const QString& text) {
     Page before = pg;
 
     const double fs = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
-    const QRect vis = visibleRegion().boundingRect();
-    const QPointF center = widgetToPage(pgIdx, QPointF(pageRectWidget(pgIdx).center().x(), vis.center().y()));
+    const QPointF center = preferredPageInsertionCenter(pgIdx);
 
     TextItem item;
     item.id = nextItemId();
@@ -4677,45 +4776,68 @@ void CanvasWidget::pasteClipboard() {
 
     clearSelection(false);
     m_selectionPage = pgIdx;
+
+    bool shouldCascade = false;
+    QPointF delta(18.0 * (m_pasteCascadeCount + 1), 18.0 * (m_pasteCascadeCount + 1));
+    if (!m_clipboardBounds.isNull()) {
+        const QPointF targetCenter = preferredPageInsertionCenter(
+            pgIdx, m_clipboardBounds, m_clipboardSourcePage, &shouldCascade);
+        if (!shouldCascade) {
+            delta = targetCenter - m_clipboardBounds.center() +
+                    QPointF(16.0 * m_pasteCascadeCount, 16.0 * m_pasteCascadeCount);
+        }
+        // Keep pasted group cleanly inside page boundaries whenever it fits on the sheet.
+        const QRectF dst = m_clipboardBounds.translated(delta);
+        if (dst.width() + 24.0 <= pg.width) {
+            if (dst.left() < 12.0) delta.rx() += (12.0 - dst.left());
+            else if (dst.right() > pg.width - 12.0) delta.rx() -= (dst.right() - (pg.width - 12.0));
+        }
+        if (dst.height() + 24.0 <= pg.height) {
+            if (dst.top() < 12.0) delta.ry() += (12.0 - dst.top());
+            else if (dst.bottom() > pg.height - 12.0) delta.ry() -= (dst.bottom() - (pg.height - 12.0));
+        }
+    }
+
     for (auto s : m_clipboardStrokes) {
         s.id = nextItemId();
         for (auto& pt : s.points) {
-            pt.x += 18.0;
-            pt.y += 18.0;
+            pt.x += delta.x();
+            pt.y += delta.y();
         }
         pg.strokes.push_back(s);
         m_selectedStrokeIds.insert(s.id);
     }
     for (auto wh : m_clipboardWordHighlights) {
         wh.id = nextItemId();
-        wh.pos += QPointF(18.0, 18.0);
+        wh.pos += delta;
         pg.wordHighlights.push_back(wh);
         m_selectedWordHighlightIds.insert(wh.id);
     }
     for (auto t : m_clipboardTexts) {
         t.id = nextItemId();
-        t.pos += QPointF(18.0, 18.0);
+        t.pos += delta;
         pg.texts.push_back(t);
         m_selectedTextIds.insert(t.id);
     }
     for (auto m : m_clipboardMaths) {
         m.id = nextItemId();
-        m.pos += QPointF(18.0, 18.0);
+        m.pos += delta;
         pg.maths.push_back(m);
         m_selectedMathIds.insert(m.id);
     }
     for (auto im : m_clipboardImages) {
         im.id = nextItemId();
-        im.rect.translate(18.0, 18.0);
+        im.rect.translate(delta);
         pg.images.push_back(im);
         m_selectedImageIds.insert(im.id);
     }
     for (auto pl : m_clipboardPlanes) {
         pl.id = nextItemId();
-        pl.originPage += QPointF(18.0, 18.0);
+        pl.originPage += delta;
         pg.planes.push_back(pl);
         m_selectedPlaneIds.insert(pl.id);
     }
+    ++m_pasteCascadeCount;
     m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Pegar"), before);
     emit selectionChanged(true);

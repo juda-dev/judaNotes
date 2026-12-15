@@ -234,6 +234,18 @@ const QVector<MathFormulaTemplate>& MathFormulaCatalog::templates() {
             },
             1,
         },
+        {
+            QStringLiteral("mas_menos"),
+            QStringLiteral("Álgebra, Raíces y Logaritmos"),
+            QStringLiteral("Más o menos  (a ± b)"),
+            QStringLiteral("Expresión o valor con signo más o menos (±). Deja el primer campo vacío si solo quieres ± b."),
+            QStringLiteral("@0@ \\pm @1@"),
+            {
+                {QStringLiteral("izq"), QStringLiteral("Izquierda (opcional, ej. a o -b):"), QStringLiteral("ej. a, -b (vacío para ±x)"), QStringLiteral("a"), true},
+                {QStringLiteral("der"), QStringLiteral("Derecha (después de ±):"), QStringLiteral("ej. b, 3, \\sqrt{2}"), QStringLiteral("b")},
+            },
+            1,
+        },
 
         // ─── 2. Límites y Derivadas (Mate 1–3) ──────────────────────────
         {
@@ -739,6 +751,7 @@ const QVector<MathSymbolItem>& MathFormulaCatalog::quickSymbols() {
         {QStringLiteral("Δ"), QStringLiteral("Δ   Delta (cambio / incremento)"), QStringLiteral("\\Delta")},
         {QStringLiteral("∞"), QStringLiteral("∞   Infinito"), QStringLiteral("\\infty")},
         {QStringLiteral("·"), QStringLiteral("·   Producto punto (escalar)"), QStringLiteral("\\cdot")},
+        {QStringLiteral("±"), QStringLiteral("±   Más o menos (+-)"), QStringLiteral("\\pm")},
         {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
     };
     return quick;
@@ -1107,6 +1120,7 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
         {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
         {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
         {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
+        {QStringLiteral("±    Más menos (a ± b)"), QStringLiteral("mas_menos")},
         {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
         {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
     };
@@ -1719,6 +1733,7 @@ void MathTemplateDialog::openNestedFormulaPickerDialog() {
         {QStringLiteral("( … ) Paréntesis grandes adaptables"), QStringLiteral("parentesis_grandes")},
         {QStringLiteral("[ … ] Corchetes grandes adaptables"), QStringLiteral("corchetes_grandes")},
         {QStringLiteral("⟨ … ⟩ Llaves puntudas / Vector"), QStringLiteral("angulares_grandes")},
+        {QStringLiteral("±    Más menos (a ± b)"), QStringLiteral("mas_menos")},
         {QStringLiteral("xⁿ   Potencia / Exponente"), QStringLiteral("potencia")},
         {QStringLiteral("|x|  Valor absoluto"), QStringLiteral("valor_absoluto")},
     };

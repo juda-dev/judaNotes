@@ -2762,7 +2762,7 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
                               initialLatex,
                               this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2844,7 +2844,7 @@ void MainWindow::openEditSelectedMathDialog() {
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->replaceSelectedMathsWithLatex(pgIdx, ids, dlg.resultLatex(), dlg.selectedFontSize());
@@ -2899,7 +2899,7 @@ void MainWindow::openTextBuilderDialog(bool editSelected) {
                           editSelected,
                           this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 920, 1120, 700, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 760, 580);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -2967,7 +2967,7 @@ void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 720, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updateMathItem(pageIdx, mathId, dlg.resultLatex(), dlg.selectedFontSize());

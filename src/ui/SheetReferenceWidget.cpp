@@ -362,10 +362,6 @@ void SheetReferenceWidget::paintEvent(QPaintEvent*) {
         p.translate(tr.dstRect.topLeft());
         p.scale(tr.scale, tr.scale);
 
-        // Subtle vertical left-margin reference inside the sheet
-        p.setPen(QPen(QColor(239, 178, 188, 130), 0.7));
-        p.drawLine(QPointF(34.0, 0.0), QPointF(34.0, m_pageSizePt.height()));
-
         // Fixed/committed items placed on the sheet (clickable to select/edit, draggable to reposition)
         for (const auto& cp : m_committed) {
             const QRectF b = pieceBoundsPage(cp).adjusted(-3.0, -2.0, 3.0, 2.0);

@@ -4999,13 +4999,19 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
 static void testSheetLineComposerAndStreamlinedToolbar() {
     // 1) Unified FreeformFormulaDialog SheetReferenceWidget vertical-only composer + full palette visibility + exact canvas placement
     {
-        // Create existing content lower on the page (y=520) so opening builder centers automatically on the last written zone!
+        // Create existing content + a PlaneItem lower on the page (y=520) so opening builder centers automatically
+        // on the last written zone AND renders planes/axes/labels cleanly!
         CanvasWidget canvas;
         Notebook nb;
         nb.title = QStringLiteral("ComposedMath");
         Page pg;
+        pg.background = BackgroundKind::Blank;
         pg.maths.push_back({nextItemId(), QPointF(42.0, 48.0), QStringLiteral("4x + 2y = 10"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
         pg.maths.push_back({nextItemId(), QPointF(42.0, 520.0), QStringLiteral("x^2 + y^2 = 25"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(180.0, 260.0), QColor(18, 22, 32), 1.4, QStringLiteral("Coming Soon"));
+        pl.id = nextItemId();
+        pl.unitY = QStringLiteral("N");
+        pg.planes.push_back(pl);
         nb.pages.push_back(pg);
         canvas.setNotebook(&nb);
         canvas.resize(960, 700);
@@ -5017,10 +5023,29 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         const QPixmap pagePix = canvas.renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
         REQUIRE(!pagePix.isNull());
         REQUIRE(anchorPt.y() >= 520.0);
+        // Verify PlaneItem actually rendered into pagePix around (180, 260) on the page!
+        {
+            const QImage pimg = pagePix.toImage();
+            const double sc = static_cast<double>(pimg.width()) / pageSz.width();
+            int darkPlanePx = 0;
+            const int x0 = std::max(0, static_cast<int>((180.0 - 55.0) * sc));
+            const int x1 = std::min(pimg.width() - 1, static_cast<int>((180.0 + 55.0) * sc));
+            const int y0 = std::max(0, static_cast<int>((260.0 - 55.0) * sc));
+            const int y1 = std::min(pimg.height() - 1, static_cast<int>((260.0 + 55.0) * sc));
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    const QColor c = pimg.pixelColor(x, y);
+                    if (c.lightness() < 150) {
+                        ++darkPlanePx;
+                    }
+                }
+            }
+            REQUIRE(darkPlanePx >= 120);
+        }
 
         FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
         fdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-        fdlg.resize(1060, 720);
+        fdlg.resize(1100, 735);
         fdlg.show();
         QApplication::processEvents();
 
@@ -5034,8 +5059,36 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* pTabs = fdlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
         REQUIRE(sheetCard && sv && btnCommit && btnClearFixed && edit && pTabs);
         REQUIRE(sv->isComposeMode() && sv->hasFullPageContext());
+        // Starts already at tall comfortable sheet height (~235+ px) without needing manual drag resize
+        REQUIRE(sheetCard->height() >= 210);
         // Must have automatically scrolled down near the last written zone (y >= 520) on first render!
         REQUIRE(sv->verticalPanPx() < -200.0);
+
+        // No red vertical margin line inside blank SheetReferenceWidget preview
+        {
+            const QImage wimg = sv->grab().toImage();
+            const double scW = static_cast<double>(sv->width() - 10) / pageSz.width();
+            const int marginX = std::clamp(static_cast<int>(std::round(5.0 + 34.0 * scW)), 6, wimg.width() - 6);
+            int pinkPx = 0;
+            for (int y = 26; y < std::min(wimg.height() - 10, 80); y += 2) {
+                for (int x = marginX - 2; x <= marginX + 2; ++x) {
+                    const QColor c = wimg.pixelColor(x, y);
+                    if (c.red() > c.green() + 18 && c.red() > c.blue() + 15) {
+                        ++pinkPx;
+                    }
+                }
+            }
+            REQUIRE(pinkPx == 0);
+        }
+
+        // Symbol buttons must NOT duplicate glyphs (e.g. "θ θ Theta" -> "θ Theta")
+        auto* symScrollFree = pTabs->widget(2)->findChild<QScrollArea*>(QStringLiteral("scrollFreeformSymbols"));
+        REQUIRE(symScrollFree && symScrollFree->widget());
+        for (auto* sb : symScrollFree->widget()->findChildren<QToolButton*>()) {
+            REQUIRE(!sb->text().contains(QStringLiteral("θ θ")));
+            REQUIRE(!sb->text().contains(QStringLiteral("α α")));
+            REQUIRE(!sb->text().contains(QStringLiteral("β β")));
+        }
 
         // Empty 'Aquí' box can be dragged directly right from the start without typing first
         const QPointF origEmptyAnchor = sv->activeAnchorPos();

@@ -451,15 +451,18 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
             b->setFocusPolicy(Qt::NoFocus);
             b->setMinimumHeight(24);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            QString shortDesc = item.label;
+            QString shortDesc = item.label.trimmed();
             const int p = shortDesc.indexOf(QLatin1Char('('));
             if (p > 1) {
                 shortDesc = shortDesc.left(p).trimmed();
             }
-            if (shortDesc.size() > 13) {
-                shortDesc = shortDesc.left(12) + QStringLiteral("…");
+            QString btnTxt = (!insertSym.isEmpty() && !shortDesc.startsWith(insertSym))
+                                 ? QStringLiteral("%1 %2").arg(insertSym, shortDesc)
+                                 : shortDesc;
+            if (btnTxt.size() > 18) {
+                btnTxt = btnTxt.left(17) + QStringLiteral("…");
             }
-            b->setText(QStringLiteral("%1 %2").arg(insertSym, shortDesc));
+            b->setText(btnTxt);
             b->setToolTip(item.label);
             connect(b, &QToolButton::clicked, this, [this, insertSym]() { insertTextToken(insertSym); });
             grid->addWidget(b, row, col);
@@ -571,7 +574,9 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({175, 455});
+    m_vSplitter->setStretchFactor(0, 1);
+    m_vSplitter->setStretchFactor(1, 0);
+    m_vSplitter->setSizes({260, 440});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -859,9 +864,10 @@ void TextBuilderDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_btnToggleSheet->setVisible(true);
     m_btnToggleSheet->setChecked(true);
     m_sheetPanel->setVisible(true);
-    resize(std::max(width(), 1080), std::max(height(), 720));
+    resize(std::max(width(), 1100), std::max(height(), 735));
     if (m_vSplitter) {
-        m_vSplitter->setSizes({185, std::max(460, height() - 235)});
+        const int topMax = std::clamp(static_cast<int>(height() * 0.38), 245, 305);
+        m_vSplitter->setSizes({topMax, std::max(420, height() - topMax - 56)});
     }
     syncComposerFromActive();
 }

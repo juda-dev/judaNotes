@@ -1334,9 +1334,10 @@ QImage CanvasWidget::getPdfBackgroundImage(const QString& path, int pageIdx, dou
 
 void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect) {
     p.fillRect(targetRect, Qt::white);
+    const double zoomScale = std::max(0.05, targetRect.width() / std::max(1.0, pg.width));
 
     if (!pg.pdfSourcePath.isEmpty() && pg.pdfPageIndex >= 0) {
-        const QImage img = getPdfBackgroundImage(pg.pdfSourcePath, pg.pdfPageIndex, m_zoom * devicePixelRatioF());
+        const QImage img = getPdfBackgroundImage(pg.pdfSourcePath, pg.pdfPageIndex, zoomScale * devicePixelRatioF());
         if (!img.isNull()) {
             p.drawImage(targetRect, img);
             return;
@@ -1349,7 +1350,7 @@ void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& t
 
     p.save();
     p.translate(targetRect.topLeft());
-    p.scale(m_zoom, m_zoom);
+    p.scale(zoomScale, zoomScale);
 
     const double step = std::max(8.0, pg.gridSize);
     const QRectF vis = p.hasClipping() ? p.clipBoundingRect().adjusted(-2.0, -2.0, 2.0, 2.0)
@@ -1360,7 +1361,7 @@ void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& t
     const double yEnd = std::min(pg.height, vis.bottom());
 
     if (pg.background == BackgroundKind::Grid) {
-        p.setPen(QPen(QColor(214, 228, 245), 0.70 / std::max(0.75, m_zoom)));
+        p.setPen(QPen(QColor(214, 228, 245), 0.70 / std::max(0.75, zoomScale)));
         const double gx0 = std::max(step, std::ceil(xStart / step) * step);
         for (double x = gx0; x <= xEnd; x += step) {
             p.drawLine(QPointF(x, yStart), QPointF(x, yEnd));
@@ -1370,21 +1371,21 @@ void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& t
             p.drawLine(QPointF(xStart, y), QPointF(xEnd, y));
         }
         if (step * 3.0 >= xStart && step * 3.0 <= xEnd) {
-            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
+            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, zoomScale)));
             p.drawLine(QPointF(step * 3.0, yStart), QPointF(step * 3.0, yEnd));
         }
     } else if (pg.background == BackgroundKind::Ruled) {
-        p.setPen(QPen(QColor(208, 224, 244), 0.75 / std::max(0.75, m_zoom)));
+        p.setPen(QPen(QColor(208, 224, 244), 0.75 / std::max(0.75, zoomScale)));
         const double gy0 = std::max(step * 2.0, std::ceil(yStart / step) * step);
         for (double y = gy0; y <= yEnd; y += step) {
             p.drawLine(QPointF(xStart, y), QPointF(xEnd, y));
         }
         if (step * 3.0 >= xStart && step * 3.0 <= xEnd) {
-            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, m_zoom)));
+            p.setPen(QPen(QColor(242, 168, 178), 0.85 / std::max(0.75, zoomScale)));
             p.drawLine(QPointF(step * 3.0, yStart), QPointF(step * 3.0, yEnd));
         }
     } else if (pg.background == BackgroundKind::Isometric) {
-        p.setPen(QPen(QColor(214, 226, 240), 0.65 / std::max(0.75, m_zoom)));
+        p.setPen(QPen(QColor(214, 226, 240), 0.65 / std::max(0.75, zoomScale)));
         const double dx = step * std::cos(3.14159265358979323846 / 6.0);
         const double dy = step * std::sin(3.14159265358979323846 / 6.0);
         const double spanY = pg.width * (dy / dx);
@@ -2030,46 +2031,18 @@ QPixmap CanvasWidget::renderThumbnail(int pageIndex, const QSize& maxSize) {
     QPainter p(&thumb);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
-    p.scale(scale, scale);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    if (!pg.pdfFallbackImage.isNull()) {
-        p.drawImage(QRectF(0, 0, pg.width, pg.height), pg.pdfFallbackImage);
-    } else if (pg.background == BackgroundKind::Grid) {
-        p.setPen(QPen(QColor(220, 232, 246), 1.0));
-        for (double x = pg.gridSize * 2; x < pg.width; x += pg.gridSize * 2) {
-            p.drawLine(QPointF(x, 0), QPointF(x, pg.height));
-        }
-        for (double y = pg.gridSize * 2; y < pg.height; y += pg.gridSize * 2) {
-            p.drawLine(QPointF(0, y), QPointF(pg.width, y));
-        }
-    }
-    for (const auto& im : pg.images) {
-        if (!im.image.isNull()) {
-            p.drawImage(im.rect, im.image);
-        }
-    }
-    for (const auto& s : pg.strokes) {
-        if (s.layer == 0 || s.isHighlighter) {
-            renderStroke(p, s);
-        }
-    }
-    for (const auto& wh : pg.wordHighlights) {
-        Beautifier::renderWordHighlight(p, wh);
-    }
-    for (const auto& s : pg.strokes) {
-        if (s.layer != 0 && !s.isHighlighter) {
-            renderStroke(p, s);
-        }
-    }
-    for (const auto& t : pg.texts) {
-        renderTextItem(p, t, pg.width);
-    }
-    for (const auto& m : pg.maths) {
-        MathLayout::render(p, m);
-    }
+    renderBackground(p, pg, QRectF(0, 0, outSz.width(), outSz.height()));
+
+    p.save();
+    p.scale(scale, scale);
+    renderPageItems(p, pg, /*onlySelected=*/false, /*excludeSelected=*/false);
+    p.restore();
+
     p.setPen(QColor(180, 190, 205));
     p.setBrush(Qt::NoBrush);
-    p.drawRect(QRectF(0, 0, pg.width - 1, pg.height - 1));
+    p.drawRect(QRectF(0, 0, outSz.width() - 1, outSz.height() - 1));
     return thumb;
 }
 

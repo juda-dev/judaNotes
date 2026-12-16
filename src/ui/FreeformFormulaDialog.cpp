@@ -695,7 +695,9 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({175, 455});
+    m_vSplitter->setStretchFactor(0, 1);
+    m_vSplitter->setStretchFactor(1, 0);
+    m_vSplitter->setSizes({245, 455});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -1088,15 +1090,18 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
             b->setMinimumHeight(24);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             const QString glyphTxt = item.glyph.isEmpty() ? item.latex : item.glyph;
-            QString shortDesc = item.label;
+            QString shortDesc = item.label.trimmed();
             const int parenPos = shortDesc.indexOf(QLatin1Char('('));
             if (parenPos > 1) {
                 shortDesc = shortDesc.left(parenPos).trimmed();
             }
-            if (shortDesc.size() > 13) {
-                shortDesc = shortDesc.left(12) + QStringLiteral("…");
+            QString btnTxt = (!glyphTxt.isEmpty() && !shortDesc.startsWith(glyphTxt))
+                                 ? QStringLiteral("%1 %2").arg(glyphTxt, shortDesc)
+                                 : shortDesc;
+            if (btnTxt.size() > 18) {
+                btnTxt = btnTxt.left(17) + QStringLiteral("…");
             }
-            b->setText(QStringLiteral("%1 %2").arg(glyphTxt, shortDesc));
+            b->setText(btnTxt);
             b->setToolTip(QStringLiteral("%1\nLaTeX: %2").arg(item.label, item.latex));
             const QString tok = item.latex + QLatin1Char(' ');
             connect(b, &QToolButton::clicked, this, [this, tok]() { insertSnippet(tok); });
@@ -1805,9 +1810,10 @@ void FreeformFormulaDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_btnToggleSheet->setVisible(true);
     m_btnToggleSheet->setChecked(true);
     m_sheetPanel->setVisible(true);
-    resize(std::max(width(), 1060), std::max(height(), 720));
+    resize(std::max(width(), 1100), std::max(height(), 735));
     if (m_vSplitter) {
-        m_vSplitter->setSizes({185, std::max(460, height() - 235)});
+        const int topMax = std::clamp(static_cast<int>(height() * 0.36), 235, 290);
+        m_vSplitter->setSizes({topMax, std::max(430, height() - topMax - 56)});
     }
     syncComposerFromActive();
 }

@@ -672,19 +672,17 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     connect(btnCancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(btnAccept, &QPushButton::clicked, this, &QDialog::accept);
 
-    // Huion Button 5 & Button 6 inside dialog
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))}) {
-        auto* sc = new QShortcut(seq, this);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(sc, &QShortcut::activated, this, &TextBuilderDialog::openColorGuideDialog);
-    }
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F18), QKeySequence(Qt::Key_Launch9), QKeySequence(QStringLiteral("Ctrl+0"))}) {
-        auto* sc = new QShortcut(seq, this);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(sc, &QShortcut::activated, this, [this]() {
-            applySelectionOrCursorColor(QColor(18, 22, 32));
+    // Huion H640P Buttons 1–6 (Size presets 24/19/30, 15, 10/12, Paste, Palette Guide, Black Ink)
+    installBuilderHuionShortcuts(
+        this,
+        m_cmbFontSize,
+        [this]() { openColorGuideDialog(); },
+        [this]() { applySelectionOrCursorColor(QColor(18, 22, 32)); },
+        [this]() {
+            if (m_textEdit) {
+                m_textEdit->paste();
+            }
         });
-    }
 }
 
 void TextBuilderDialog::populateEditorFromItem(const TextItem& item) {

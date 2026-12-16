@@ -44,6 +44,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShortcut>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
@@ -5090,6 +5091,28 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
             REQUIRE(!sb->text().contains(QStringLiteral("β β")));
         }
 
+        // Huion Buttons 1, 2, 3 shortcuts work directly inside FreeformFormulaDialog to cycle & apply font sizes
+        auto activateDlgShortcut = [&](const QKeySequence& seq) {
+            for (QShortcut* sc : fdlg.findChildren<QShortcut*>()) {
+                if (sc->key() == seq) {
+                    emit sc->activated();
+                    return;
+                }
+            }
+            REQUIRE(false);
+        };
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 15.0) < 0.01);
+        activateDlgShortcut(QKeySequence(Qt::Key_F13));  // Button 1 -> Título 24
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 24.0) < 0.01);
+        activateDlgShortcut(QKeySequence(Qt::Key_F13));  // Button 1 again -> Subtítulo 19
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 19.0) < 0.01);
+        activateDlgShortcut(QKeySequence(Qt::Key_F15));  // Button 3 -> Mini 10
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 10.0) < 0.01);
+        activateDlgShortcut(QKeySequence(Qt::Key_F15));  // Button 3 again -> Pequeño 12
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 12.0) < 0.01);
+        activateDlgShortcut(QKeySequence(Qt::Key_F14));  // Button 2 -> Normal 15
+        REQUIRE(std::abs(fdlg.selectedFontSize() - 15.0) < 0.01);
+
         // Empty 'Aquí' box can be dragged directly right from the start without typing first
         const QPointF origEmptyAnchor = sv->activeAnchorPos();
         const double scaleW = std::max(0.1, (sv->width() - 10.0) / pageSz.width());
@@ -5258,6 +5281,22 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         REQUIRE(tItems[0].color == QColor(43, 76, 126));
         REQUIRE(tItems[1].text.contains(QStringLiteral("θ")));
         REQUIRE(std::abs(tItems[1].pos.y() - 210.0) < 1.0);
+
+        // Expand TextBuilderDialog test: also verify Huion Button 1/2/3 size presets work inside TextBuilderDialog
+        for (QShortcut* sc : tdlg.findChildren<QShortcut*>()) {
+            if (sc->key() == QKeySequence(Qt::Key_F13)) {
+                emit sc->activated();
+                break;
+            }
+        }
+        REQUIRE(std::abs(tdlg.selectedFontSize() - 24.0) < 0.01);
+        for (QShortcut* sc : tdlg.findChildren<QShortcut*>()) {
+            if (sc->key() == QKeySequence(Qt::Key_F14)) {
+                emit sc->activated();
+                break;
+            }
+        }
+        REQUIRE(std::abs(tdlg.selectedFontSize() - 15.0) < 0.01);
 
         canvas.insertComposedTextItems(tItems, true);
         REQUIRE(nb.pages[0].texts.size() == 2);

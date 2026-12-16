@@ -791,19 +791,17 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
         m_latexEdit->setFocus();
     });
 
-    // Huion Button 5 (F17 / Launch8 / Ctrl+Shift+C) & Button 6 (F18 / Launch9 / Ctrl+0) right inside this dialog
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))}) {
-        auto* sc = new QShortcut(seq, this);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(sc, &QShortcut::activated, this, &FreeformFormulaDialog::openColorGuideDialog);
-    }
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F18), QKeySequence(Qt::Key_Launch9), QKeySequence(QStringLiteral("Ctrl+0"))}) {
-        auto* sc = new QShortcut(seq, this);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(sc, &QShortcut::activated, this, [this]() {
-            applyPartColor(QColor(18, 22, 32));
+    // Huion H640P Buttons 1–6 (Size presets 24/19/30, 15, 10/12, Paste, Palette Guide, Black Ink)
+    installBuilderHuionShortcuts(
+        this,
+        m_cmbFontSize,
+        [this]() { openColorGuideDialog(); },
+        [this]() { applyPartColor(QColor(18, 22, 32)); },
+        [this]() {
+            if (m_latexEdit) {
+                m_latexEdit->paste();
+            }
         });
-    }
     connect(btnRecInk, &QPushButton::clicked, this, &FreeformFormulaDialog::onRecognizeInkClicked);
     connect(btnClrInk, &QPushButton::clicked, this, [this]() {
         if (m_inkPad) {

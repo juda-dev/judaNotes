@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
@@ -1795,7 +1796,7 @@ void FreeformFormulaDialog::setSheetSnapshot(const QPixmap& snapshot) {
     if (hasSnap) {
         resize(std::max(width(), 1040), std::max(height(), 700));
         if (m_vSplitter) {
-            m_vSplitter->setSizes({155, std::max(440, height() - 210)});
+            m_vSplitter->setSizes({1000, 1});
         }
     }
 }
@@ -1812,10 +1813,17 @@ void FreeformFormulaDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_sheetPanel->setVisible(true);
     resize(std::max(width(), 1100), std::max(height(), 735));
     if (m_vSplitter) {
-        const int topMax = std::clamp(static_cast<int>(height() * 0.36), 235, 290);
-        m_vSplitter->setSizes({topMax, std::max(430, height() - topMax - 56)});
+        m_vSplitter->setSizes({1000, 1});
     }
     syncComposerFromActive();
+}
+
+void FreeformFormulaDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (!m_initialSplitterApplied && m_vSplitter && m_sheetPanel && m_sheetPanel->isVisible()) {
+        m_initialSplitterApplied = true;
+        m_vSplitter->setSizes({1000, 1});
+    }
 }
 
 bool FreeformFormulaDialog::hasSheetSnapshot() const {

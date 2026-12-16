@@ -16,6 +16,7 @@ class QLabel;
 class QPixmap;
 class QPlainTextEdit;
 class QPushButton;
+class QShowEvent;
 class QSpinBox;
 class QSplitter;
 class QToolButton;
@@ -75,6 +76,7 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private slots:
     void onRecognizeInkClicked();
@@ -111,6 +113,7 @@ private:
     MiniInkPadWidget* m_inkPad = nullptr;
     QLabel* m_lblInkHint = nullptr;
     QPointer<QDialog> m_activeColorDlg;
+    bool m_initialSplitterApplied = false;
 };
 
 }  // namespace judanotes

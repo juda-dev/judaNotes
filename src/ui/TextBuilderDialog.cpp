@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTabBar>
@@ -514,7 +515,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_textEdit = new QTextEdit(grpEdit);
     m_textEdit->setObjectName(QStringLiteral("textBuilderEditor"));
     m_textEdit->setAcceptRichText(false);
-    m_textEdit->setMinimumHeight(110);
+    m_textEdit->setMinimumHeight(130);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
         "border-radius: 6px; padding: 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
@@ -850,7 +851,7 @@ void TextBuilderDialog::setSheetSnapshot(const QPixmap& snapshot) {
         resize(std::max(width(), 1060), std::max(height(), 700));
     }
     if (m_vSplitter) {
-        m_vSplitter->setSizes(hasSnap ? QList<int>{170, std::max(450, height() - 220)} : QList<int>{0, 560});
+        m_vSplitter->setSizes(hasSnap ? QList<int>{1000, 1} : QList<int>{0, 560});
     }
 }
 
@@ -866,10 +867,17 @@ void TextBuilderDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_sheetPanel->setVisible(true);
     resize(std::max(width(), 1100), std::max(height(), 735));
     if (m_vSplitter) {
-        const int topMax = std::clamp(static_cast<int>(height() * 0.38), 245, 305);
-        m_vSplitter->setSizes({topMax, std::max(420, height() - topMax - 56)});
+        m_vSplitter->setSizes({1000, 1});
     }
     syncComposerFromActive();
+}
+
+void TextBuilderDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (!m_initialSplitterApplied && m_vSplitter && m_sheetPanel && m_sheetPanel->isVisible()) {
+        m_initialSplitterApplied = true;
+        m_vSplitter->setSizes({1000, 1});
+    }
 }
 
 void TextBuilderDialog::syncComposerFromActive() {

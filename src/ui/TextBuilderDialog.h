@@ -14,6 +14,7 @@ class QComboBox;
 class QLabel;
 class QPixmap;
 class QPushButton;
+class QShowEvent;
 class QSplitter;
 class QTextEdit;
 class QToolButton;
@@ -62,6 +63,9 @@ public:
     void insertPairOrWrap(const QString& openStr, const QString& closeStr);
     void insertTextToken(const QString& token);
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private slots:
     void onRecognizeInkClicked();
 
@@ -91,6 +95,7 @@ private:
     MiniInkPadWidget* m_inkPad = nullptr;
     QLabel* m_lblInkHint = nullptr;
     QPointer<QDialog> m_activeColorDlg;
+    bool m_initialSplitterApplied = false;
 };
 
 }  // namespace judanotes

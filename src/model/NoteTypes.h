@@ -17,6 +17,8 @@ inline constexpr double kLetterWidthPt = 612.0;
 inline constexpr double kLetterHeightPt = 792.0;
 // 18 pt = 0.25 inch (~6.35 mm), crisp standard grid unit.
 inline constexpr double kDefaultGridPt = 18.0;
+// 1 cm left binding margin in PostScript points (72 / 2.54 pt).
+inline constexpr double kLeftBindingMarginPt = 72.0 / 2.54;
 
 enum class ToolKind {
     WritingPen = 0,   // Pen that automatically converts handwriting to aligned text

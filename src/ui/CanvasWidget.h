@@ -119,7 +119,7 @@ public:
     int currentPageIndex() const { return m_currentPage; }
     void jumpToPage(int pageIndex);
     /// Returns the left binding margin (1 cm in 72 DPI page points).
-    static constexpr double leftMarginPt() { return 72.0 / 2.54; }
+    static constexpr double leftMarginPt() { return kLeftBindingMarginPt; }
     /// Returns the horizontal center X of the printable region [leftMarginPt, pageWidth].
     static double printableCenterX(double pageWidth) {
         const double m = leftMarginPt();

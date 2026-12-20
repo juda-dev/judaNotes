@@ -4647,7 +4647,7 @@ void CanvasWidget::insertMathLatex(const QString& latex, double fontSizePt) {
                                     : ((m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0);
     mi.fontSize = std::clamp(resolvedSize, 6.5, 64.0);
     mi.fontFamily = m_textFontFamily;
-    mi.pos = QPointF(std::clamp(center.x() - 45.0, 24.0, pg.width - 140.0),
+    mi.pos = QPointF(std::clamp(center.x() - 45.0, leftMarginPt(), std::max(leftMarginPt(), pg.width - 140.0)),
                      std::clamp(center.y() - 18.0, 24.0, pg.height - 60.0));
     pg.maths.push_back(mi);
 
@@ -4685,7 +4685,7 @@ void CanvasWidget::insertComposedMathItems(QVector<MathItem> items, bool preserv
             m.fontFamily = m_textFontFamily;
         }
         m.id = nextItemId();
-        m.pos = QPointF(std::clamp(m.pos.x(), 14.0, std::max(16.0, pg.width - 36.0)),
+        m.pos = QPointF(std::clamp(m.pos.x(), leftMarginPt(), std::max(leftMarginPt(), pg.width - 36.0)),
                         std::clamp(m.pos.y(), 12.0, std::max(14.0, pg.height - 24.0)));
         pg.maths.push_back(m);
         m_selectedMathIds.insert(m.id);
@@ -4925,6 +4925,10 @@ void CanvasWidget::insertPlane(PlaneItem plane) {
     if (plane.fontFamily.isEmpty()) {
         plane.fontFamily = m_textFontFamily;
     }
+    const QRectF plBounds = PlaneRenderer::bounds(plane);
+    if (plBounds.left() < leftMarginPt() && plBounds.width() <= pg.width - leftMarginPt()) {
+        plane.originPage.rx() += (leftMarginPt() - plBounds.left());
+    }
     pg.planes.push_back(plane);
 
     clearSelection(false);
@@ -4951,6 +4955,10 @@ bool CanvasWidget::updatePlane(int pageIdx, uint64_t planeId, const PlaneItem& u
             copy.id = planeId;
             if (copy.originPage.isNull()) {
                 copy.originPage = pg.planes[i].originPage;
+            }
+            const QRectF plBounds = PlaneRenderer::bounds(copy);
+            if (plBounds.left() < leftMarginPt() && plBounds.width() <= pg.width - leftMarginPt()) {
+                copy.originPage.rx() += (leftMarginPt() - plBounds.left());
             }
             pg.planes[i] = std::move(copy);
             clearSelection(false);
@@ -5112,7 +5120,7 @@ void CanvasWidget::insertRichTextItem(const TextItem& item) {
         copy.fontSize = (m_preferredFontSize > 0.0) ? m_preferredFontSize : 15.0;
     }
     copy.fontSize = std::clamp(copy.fontSize, 6.0, 72.0);
-    copy.pos = QPointF(std::clamp(center.x() - 110.0, 24.0, std::max(24.0, pg.width - 140.0)),
+    copy.pos = QPointF(std::clamp(center.x() - 110.0, leftMarginPt(), std::max(leftMarginPt(), pg.width - 140.0)),
                        std::clamp(center.y() - 16.0, 24.0, std::max(24.0, pg.height - 48.0)));
     pg.texts.push_back(copy);
 
@@ -5151,7 +5159,7 @@ void CanvasWidget::insertComposedTextItems(QVector<TextItem> items, bool preserv
         }
         t.fontSize = std::clamp(t.fontSize > 0.0 ? t.fontSize : 15.0, 6.0, 72.0);
         t.id = nextItemId();
-        t.pos = QPointF(std::clamp(t.pos.x(), 14.0, std::max(16.0, pg.width - 36.0)),
+        t.pos = QPointF(std::clamp(t.pos.x(), leftMarginPt(), std::max(leftMarginPt(), pg.width - 36.0)),
                         std::clamp(t.pos.y(), 12.0, std::max(14.0, pg.height - 24.0)));
         pg.texts.push_back(t);
         m_selectedTextIds.insert(t.id);

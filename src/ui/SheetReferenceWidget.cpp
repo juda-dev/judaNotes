@@ -124,7 +124,7 @@ void SheetReferenceWidget::setPageComposeContext(const QPixmap& fullPageSnapshot
     m_pageSizePt = QSizeF(std::max(200.0, pageSizePt.width()), std::max(200.0, pageSizePt.height()));
     m_hasFullPageContext = !m_snapshot.isNull();
     m_inkCropRect = m_hasFullPageContext ? QRect(QPoint(0, 0), m_snapshot.size()) : QRect();
-    m_initialAnchorPt = QPointF(std::clamp(initialAnchorPt.x(), 24.0, m_pageSizePt.width() - 80.0),
+    m_initialAnchorPt = QPointF(std::clamp(initialAnchorPt.x(), kLeftBindingMarginPt, std::max(kLeftBindingMarginPt, m_pageSizePt.width() - 80.0)),
                                 std::clamp(initialAnchorPt.y(), 20.0, m_pageSizePt.height() - 30.0));
     if (!m_userPositionedActive && m_committed.isEmpty()) {
         setPiecePos(m_active, m_initialAnchorPt);
@@ -200,7 +200,9 @@ void SheetReferenceWidget::setCommittedPieces(const QVector<SheetComposePiece>& 
     emit compositionStateChanged();
 }
 
-int SheetReferenceWidget::addCommittedPiece(const SheetComposePiece& piece) {
+int SheetReferenceWidget::addCommittedPiece(const SheetComposePiece& rawPiece) {
+    SheetComposePiece piece = rawPiece;
+    setPiecePos(piece, clampPiecePagePos(piecePos(piece), pieceBoundsPage(piece)));
     m_committed.push_back(piece);
     update();
     emit compositionStateChanged();
@@ -234,7 +236,7 @@ QPointF SheetReferenceWidget::suggestedNextAnchorAfter(const SheetComposePiece& 
         return {nextX, curY};
     }
     const double stepY = std::max(26.0, m_baseFontSizePt * 1.9);
-    return {36.0, std::min(m_pageSizePt.height() - 32.0, curY + stepY)};
+    return {std::max(kLeftBindingMarginPt, 36.0), std::min(m_pageSizePt.height() - 32.0, curY + stepY)};
 }
 
 QRectF SheetReferenceWidget::pieceBoundsPage(const SheetComposePiece& piece) const {
@@ -295,11 +297,12 @@ QPointF SheetReferenceWidget::widgetToPage(QPointF widgetPt) const {
 QPointF SheetReferenceWidget::clampPiecePagePos(QPointF pt, const QRectF& boxSize) const {
     const double pageW = std::max(200.0, m_pageSizePt.width());
     const double pageH = std::max(200.0, m_pageSizePt.height());
-    const double w = std::clamp(boxSize.width(), 18.0, pageW - 40.0);
+    const double minX = kLeftBindingMarginPt;
+    const double w = std::clamp(boxSize.width(), 18.0, std::max(24.0, pageW - minX - 12.0));
     const double h = std::clamp(boxSize.height(), 14.0, pageH - 40.0);
-    const double maxX = std::max(16.0, pageW - w - 12.0);
+    const double maxX = std::max(minX, pageW - w - 12.0);
     const double maxY = std::max(12.0, pageH - h - 12.0);
-    return QPointF(std::clamp(pt.x(), 14.0, maxX), std::clamp(pt.y(), 10.0, maxY));
+    return QPointF(std::clamp(pt.x(), minX, maxX), std::clamp(pt.y(), 10.0, maxY));
 }
 
 int SheetReferenceWidget::hitTestCommitted(QPointF pagePt) const {
@@ -361,6 +364,13 @@ void SheetReferenceWidget::paintEvent(QPaintEvent*) {
         // Transform painter into page-point space for crisp live & committed items over the sheet
         p.translate(tr.dstRect.topLeft());
         p.scale(tr.scale, tr.scale);
+
+        // Draw restricted 1 cm left binding margin visually so builders clearly match the main canvas.
+        p.save();
+        p.fillRect(QRectF(0.0, 0.0, kLeftBindingMarginPt, m_pageSizePt.height()), QColor(249, 115, 22, 22));
+        p.setPen(QPen(QColor(249, 115, 22, 165), 1.0 / std::max(0.25, tr.scale), Qt::DashLine));
+        p.drawLine(QPointF(kLeftBindingMarginPt, 0.0), QPointF(kLeftBindingMarginPt, m_pageSizePt.height()));
+        p.restore();
 
         // Fixed/committed items placed on the sheet (clickable to select/edit, draggable to reposition)
         for (const auto& cp : m_committed) {

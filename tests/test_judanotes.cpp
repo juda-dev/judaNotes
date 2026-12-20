@@ -5745,6 +5745,54 @@ static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
     std::cout << "[PASS] testStreamlinedBuildersFullWidthInkAndFractionExit\n";
 }
 
+static void testBuildersEnforceOneCmLeftMargin() {
+    const double m1cm = kLeftBindingMarginPt;
+
+    // 1. SheetReferenceWidget restricts initial anchor, drag/click placement, and line wrap to x >= 1 cm
+    SheetReferenceWidget srw;
+    srw.resize(900, 260);
+    QPixmap pagePix(900, 1164);
+    pagePix.fill(Qt::white);
+    srw.setPageComposeContext(pagePix, QSizeF(kLetterWidthPt, kLetterHeightPt), QPointF(5.0, 100.0));
+    REQUIRE(srw.activeAnchorPos().x() >= m1cm - 0.01);
+
+    srw.setActiveAnchorPos(QPointF(0.0, 120.0));
+    REQUIRE(srw.activeAnchorPos().x() >= m1cm - 0.01);
+    srw.setActiveAnchorPos(QPointF(18.0, 140.0));
+    REQUIRE(srw.activeAnchorPos().x() >= m1cm - 0.01);
+
+    // 2. CanvasWidget clamps composed math, composed text, single math, single rich text, and planes >= 1 cm
+    Notebook nb;
+    nb.title = QStringLiteral("BuilderMargin");
+    nb.pages.push_back(Page{});
+    CanvasWidget canvas;
+    canvas.resize(800, 600);
+    canvas.setNotebook(&nb);
+
+    MathItem mLow;
+    mLow.id = nextItemId();
+    mLow.pos = QPointF(4.0, 80.0);
+    mLow.latex = QStringLiteral("x + 1");
+    mLow.fontSize = 15.0;
+    canvas.insertComposedMathItems({mLow}, true);
+    REQUIRE(nb.pages[0].maths.last().pos.x() >= m1cm - 0.01);
+
+    TextItem tLow;
+    tLow.id = nextItemId();
+    tLow.pos = QPointF(2.0, 140.0);
+    tLow.text = QStringLiteral("Nota en margen");
+    tLow.fontSize = 15.0;
+    canvas.insertComposedTextItems({tLow}, true);
+    REQUIRE(nb.pages[0].texts.last().pos.x() >= m1cm - 0.01);
+
+    PlaneItem plLow = PlaneRenderer::makeDefaultPlane(false, QPointF(12.0, 320.0),
+                                                      QColor(18, 22, 32), 1.2, QStringLiteral("Coming Soon"));
+    canvas.insertPlane(plLow);
+    REQUIRE(PlaneRenderer::bounds(nb.pages[0].planes.last()).left() >= m1cm - 0.5);
+
+    std::cout << "[PASS] testBuildersEnforceOneCmLeftMargin (1cm=" << m1cm << "pt)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5793,6 +5841,7 @@ int main(int argc, char* argv[]) {
     testOpenNotebookAtEndAndCrossTabPaste();
     testLeftMarginMidpointSnapAndCrossPageDrag();
     testStreamlinedBuildersFullWidthInkAndFractionExit();
+    testBuildersEnforceOneCmLeftMargin();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

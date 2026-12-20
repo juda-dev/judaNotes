@@ -50,6 +50,10 @@ public:
     bool closeTab(int index);
     int tabCount() const { return static_cast<int>(m_tabs.size()); }
     int activeTabIndex() const { return m_activeTab; }
+    QString selectedTreeDirectory() const;
+    void selectTreeRoot();
+    bool renameTreePath(const QString& oldPath, const QString& newBaseName, QString* errorOut = nullptr);
+    bool deleteTreePath(const QString& targetPath, QString* errorOut = nullptr);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -58,6 +62,8 @@ protected:
 private slots:
     void onNewSubject();
     void onNewNotebook();
+    void onRenameSelectedTreeItem();
+    void onDeleteSelectedTreeItem();
     void onOpenNotebookDialog();
     void onSaveNotebook();
     void onSaveNotebookAs();
@@ -130,6 +136,8 @@ private:
     void insertMathSymbol(const QString& unicodeGlyph, const QString& latexToken, const QString& displayName);
     void setSpellLanguageAndPersist(SpellLanguage lang);
     void syncToolButton(ToolKind kind);
+    QString selectedTreePath() const;
+    void syncTreeTargetLabel();
     void presentSheetAnchoredDialog(QDialog& dlg, const QPixmap& sheetSnapshot, int minW, int maxW, int maxHWithSnap, int maxHNoSnap);
     void openFreeformFormulaDialog(const QString& initialLatex = QString());
     void openEditSelectedMathDialog();
@@ -168,6 +176,8 @@ private:
     QTabWidget* m_sidebarTabs = nullptr;
     QFileSystemModel* m_fsModel = nullptr;
     QTreeView* m_treeView = nullptr;
+    QToolButton* m_btnTreeRoot = nullptr;
+    bool m_treeRootSelected = false;
     QListWidget* m_thumbList = nullptr;
 
     QCheckBox* m_chkBookmarked = nullptr;

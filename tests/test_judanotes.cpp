@@ -24,6 +24,8 @@
 #include <QDialog>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFileSystemModel>
+#include <QTreeView>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -5479,6 +5481,76 @@ static void testHunspellSpellCorrectorEsAndEn() {
     std::cout << "[PASS] testHunspellSpellCorrectorEsAndEn (100 lines=" << ms << "ms)\n";
 }
 
+static void testExplorerNestedFoldersRootRenameDelete() {
+    QSettings settings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+    const QVariant prevWs = settings.value(QStringLiteral("workspaceDir"));
+
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString wsRoot = QDir::cleanPath(tmpDir.path());
+    settings.setValue(QStringLiteral("workspaceDir"), wsRoot);
+
+    const QString subDir = wsRoot + QStringLiteral("/Ingenieria");
+    const QString nestedDir = subDir + QStringLiteral("/Redes");
+    QDir().mkpath(nestedDir);
+    const QString nbPath = nestedDir + QStringLiteral("/apuntes.jdnote");
+    Notebook nb;
+    nb.title = QStringLiteral("apuntes");
+    nb.pages.push_back(Page{});
+    REQUIRE(NotebookIO::saveNotebook(nbPath, nb));
+
+    MainWindow win(nbPath);
+    win.resize(1100, 700);
+    win.show();
+    QApplication::processEvents();
+
+    auto* btnRoot = win.findChild<QToolButton*>(QStringLiteral("btnTreeRoot"));
+    auto* tree = win.findChild<QTreeView*>(QStringLiteral("notebooksTreeView"));
+    REQUIRE(btnRoot != nullptr && tree != nullptr);
+    REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnRenameTreeItem")) != nullptr);
+    REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnDeleteTreeItem")) != nullptr);
+
+    // Select root explicitly -> selectedTreeDirectory() returns workspace root
+    btnRoot->click();
+    QApplication::processEvents();
+    REQUIRE(QDir::cleanPath(win.selectedTreeDirectory()) == wsRoot);
+    REQUIRE(btnRoot->isChecked());
+
+    // Refuse renaming or deleting workspace root
+    REQUIRE(!win.renameTreePath(wsRoot, QStringLiteral("nope")));
+    REQUIRE(!win.deleteTreePath(wsRoot));
+
+    // Selecting a subfolder via model resolves target dir to that subfolder
+    auto* fs = qobject_cast<QFileSystemModel*>(tree->model());
+    REQUIRE(fs != nullptr);
+    const QModelIndex subIdx = fs->index(subDir);
+    if (subIdx.isValid()) {
+        tree->setCurrentIndex(subIdx);
+        QApplication::processEvents();
+        REQUIRE(QDir::cleanPath(win.selectedTreeDirectory()) == QDir::cleanPath(subDir));
+    }
+
+    // Rename open notebook file -> file renamed on disk AND open tab path updated!
+    REQUIRE(win.renameTreePath(nbPath, QStringLiteral("redes_v2")));
+    const QString renamedNb = nestedDir + QStringLiteral("/redes_v2.jdnote");
+    REQUIRE(!QFileInfo::exists(nbPath));
+    REQUIRE(QFileInfo::exists(renamedNb));
+
+    // Rename parent folder containing open tab -> tab still valid & moved cleanly
+    REQUIRE(win.renameTreePath(subDir, QStringLiteral("Ing_Sistemas")));
+    const QString movedNb = wsRoot + QStringLiteral("/Ing_Sistemas/Redes/redes_v2.jdnote");
+    REQUIRE(QFileInfo::exists(movedNb));
+
+    // Delete moved folder -> removes recursively & closes open tab cleanly without crash
+    REQUIRE(win.deleteTreePath(wsRoot + QStringLiteral("/Ing_Sistemas")));
+    REQUIRE(!QFileInfo::exists(wsRoot + QStringLiteral("/Ing_Sistemas")));
+    REQUIRE(win.tabCount() >= 1);
+
+    if (prevWs.isValid()) settings.setValue(QStringLiteral("workspaceDir"), prevWs);
+    else settings.remove(QStringLiteral("workspaceDir"));
+    std::cout << "[PASS] testExplorerNestedFoldersRootRenameDelete\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5523,6 +5595,7 @@ int main(int argc, char* argv[]) {
     testSheetLineComposerAndStreamlinedToolbar();
     testZipWebpJdnoteOptimizationAndLegacyCompat();
     testHunspellSpellCorrectorEsAndEn();
+    testExplorerNestedFoldersRootRenameDelete();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

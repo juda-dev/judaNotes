@@ -1362,31 +1362,62 @@ void MainWindow::setupSidebar() {
     nbLayout->setContentsMargins(6, 6, 6, 6);
 
     auto* rowFolder = new QHBoxLayout();
-    auto* lblWs = new QLabel(QFileInfo(m_workspaceDir).fileName(), tabNotebooks);
-    lblWs->setToolTip(m_workspaceDir);
+    rowFolder->setSpacing(4);
+    m_btnTreeRoot = new QToolButton(tabNotebooks);
+    m_btnTreeRoot->setObjectName(QStringLiteral("btnTreeRoot"));
+    m_btnTreeRoot->setCheckable(true);
+    m_btnTreeRoot->setChecked(true);
+    m_treeRootSelected = true;
+    m_btnTreeRoot->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_btnTreeRoot->setText(QStringLiteral("📁 %1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
+    m_btnTreeRoot->setToolTip(QStringLiteral("Seleccionar la carpeta raíz (%1) para crear nuevas materias o cuadernos allí").arg(m_workspaceDir));
+    m_btnTreeRoot->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; "
+        "border-radius: 4px; padding: 3px 6px; font-weight: 600; text-align: left; }"
+        "QToolButton:checked { background: #1d4ed8; color: #ffffff; border-color: #60a5fa; }"));
+    connect(m_btnTreeRoot, &QToolButton::clicked, this, &MainWindow::selectTreeRoot);
+
     auto* btnFolder = new QPushButton(QStringLiteral("Carpeta..."), tabNotebooks);
-    connect(btnFolder, &QPushButton::clicked, this, [this, lblWs]() {
+    connect(btnFolder, &QPushButton::clicked, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Elegir carpeta de materias"), m_workspaceDir);
         if (!dir.isEmpty()) {
             m_workspaceDir = dir;
             QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes")).setValue(QStringLiteral("workspaceDir"), dir);
             m_fsModel->setRootPath(dir);
             m_treeView->setRootIndex(m_fsModel->index(dir));
-            lblWs->setText(QFileInfo(dir).fileName());
-            lblWs->setToolTip(dir);
+            selectTreeRoot();
         }
     });
-    rowFolder->addWidget(lblWs, 1);
+    rowFolder->addWidget(m_btnTreeRoot, 1);
     rowFolder->addWidget(btnFolder);
     nbLayout->addLayout(rowFolder);
 
     auto* rowNbBtns = new QHBoxLayout();
+    rowNbBtns->setSpacing(4);
     auto* btnSub = new QPushButton(QStringLiteral("+ Materia"), tabNotebooks);
+    btnSub->setObjectName(QStringLiteral("btnNewSubject"));
+    btnSub->setToolTip(QStringLiteral("Crear subcarpeta de materia dentro de la carpeta seleccionada (o en la raíz)"));
     auto* btnNb = new QPushButton(QStringLiteral("+ Cuaderno"), tabNotebooks);
+    btnNb->setObjectName(QStringLiteral("btnNewNotebook"));
+    btnNb->setToolTip(QStringLiteral("Crear cuaderno dentro de la carpeta seleccionada (o en la raíz)"));
+    auto* btnRename = new QToolButton(tabNotebooks);
+    btnRename->setObjectName(QStringLiteral("btnRenameTreeItem"));
+    btnRename->setText(QStringLiteral("✎"));
+    btnRename->setFixedWidth(26);
+    btnRename->setToolTip(QStringLiteral("Renombrar materia o cuaderno seleccionado"));
+    auto* btnDelete = new QToolButton(tabNotebooks);
+    btnDelete->setObjectName(QStringLiteral("btnDeleteTreeItem"));
+    btnDelete->setText(QStringLiteral("🗑"));
+    btnDelete->setFixedWidth(26);
+    btnDelete->setToolTip(QStringLiteral("Eliminar materia o cuaderno seleccionado"));
     connect(btnSub, &QPushButton::clicked, this, &MainWindow::onNewSubject);
     connect(btnNb, &QPushButton::clicked, this, &MainWindow::onNewNotebook);
-    rowNbBtns->addWidget(btnSub);
-    rowNbBtns->addWidget(btnNb);
+    connect(btnRename, &QToolButton::clicked, this, &MainWindow::onRenameSelectedTreeItem);
+    connect(btnDelete, &QToolButton::clicked, this, &MainWindow::onDeleteSelectedTreeItem);
+    rowNbBtns->addWidget(btnSub, 1);
+    rowNbBtns->addWidget(btnNb, 1);
+    rowNbBtns->addWidget(btnRename);
+    rowNbBtns->addWidget(btnDelete);
     nbLayout->addLayout(rowNbBtns);
 
     m_fsModel = new QFileSystemModel(this);
@@ -1395,17 +1426,53 @@ void MainWindow::setupSidebar() {
     m_fsModel->setRootPath(m_workspaceDir);
 
     m_treeView = new QTreeView(tabNotebooks);
+    m_treeView->setObjectName(QStringLiteral("notebooksTreeView"));
     m_treeView->setModel(m_fsModel);
     m_treeView->setRootIndex(m_fsModel->index(m_workspaceDir));
+    m_treeView->setContextMenuPolicy(Qt::CustomContextMenu);
     for (int col = 1; col < 4; ++col) {
         m_treeView->hideColumn(col);
     }
     m_treeView->setHeaderHidden(true);
+    connect(m_treeView->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this](const QModelIndex& cur, const QModelIndex&) {
+                if (cur.isValid()) {
+                    m_treeRootSelected = false;
+                    syncTreeTargetLabel();
+                }
+            });
+    connect(m_treeView, &QTreeView::clicked, this, [this](const QModelIndex& idx) {
+        if (idx.isValid()) {
+            m_treeRootSelected = false;
+        } else {
+            m_treeRootSelected = true;
+        }
+        syncTreeTargetLabel();
+    });
     connect(m_treeView, &QTreeView::doubleClicked, this, [this](const QModelIndex& idx) {
         const QString p = m_fsModel->filePath(idx);
         if (QFileInfo(p).isFile() && (p.endsWith(QStringLiteral(".jdnote")) || p.endsWith(QStringLiteral(".tnota")))) {
             openNotebookFile(p);
         }
+    });
+    connect(m_treeView, &QTreeView::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const QModelIndex idx = m_treeView->indexAt(pos);
+        if (idx.isValid()) {
+            m_treeView->setCurrentIndex(idx);
+            m_treeRootSelected = false;
+        } else {
+            selectTreeRoot();
+        }
+        syncTreeTargetLabel();
+        QMenu ctx(m_treeView);
+        ctx.addAction(QStringLiteral("+ Nueva materia aquí"), this, &MainWindow::onNewSubject);
+        ctx.addAction(QStringLiteral("+ Nuevo cuaderno aquí"), this, &MainWindow::onNewNotebook);
+        if (!m_treeRootSelected && idx.isValid()) {
+            ctx.addSeparator();
+            ctx.addAction(QStringLiteral("✎ Renombrar…"), this, &MainWindow::onRenameSelectedTreeItem);
+            ctx.addAction(QStringLiteral("🗑 Eliminar…"), this, &MainWindow::onDeleteSelectedTreeItem);
+        }
+        ctx.exec(m_treeView->viewport()->mapToGlobal(pos));
     });
     nbLayout->addWidget(m_treeView, 1);
     m_sidebarTabs->addTab(tabNotebooks, QStringLiteral("Materias"));
@@ -2295,36 +2362,195 @@ bool MainWindow::maybeSaveCurrent() {
     return true;
 }
 
+QString MainWindow::selectedTreePath() const {
+    if (m_treeRootSelected || !m_treeView || !m_fsModel) {
+        return m_workspaceDir;
+    }
+    const QModelIndex sel = m_treeView->currentIndex();
+    if (!sel.isValid()) {
+        return m_workspaceDir;
+    }
+    const QString p = m_fsModel->filePath(sel);
+    return p.isEmpty() ? m_workspaceDir : QDir::cleanPath(p);
+}
+
+QString MainWindow::selectedTreeDirectory() const {
+    const QString p = selectedTreePath();
+    const QFileInfo fi(p);
+    if (fi.isDir()) {
+        return QDir::cleanPath(fi.absoluteFilePath());
+    }
+    if (fi.exists() || !fi.suffix().isEmpty()) {
+        return QDir::cleanPath(fi.absolutePath());
+    }
+    return QDir::cleanPath(m_workspaceDir);
+}
+
+void MainWindow::selectTreeRoot() {
+    m_treeRootSelected = true;
+    if (m_treeView) {
+        m_treeView->clearSelection();
+        m_treeView->setCurrentIndex(QModelIndex());
+    }
+    syncTreeTargetLabel();
+}
+
+void MainWindow::syncTreeTargetLabel() {
+    if (!m_btnTreeRoot) {
+        return;
+    }
+    m_btnTreeRoot->blockSignals(true);
+    m_btnTreeRoot->setChecked(m_treeRootSelected);
+    m_btnTreeRoot->setText(QStringLiteral("📁 %1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
+    m_btnTreeRoot->setToolTip(QStringLiteral("Crear en raíz: %1").arg(m_workspaceDir));
+    m_btnTreeRoot->blockSignals(false);
+}
+
+bool MainWindow::renameTreePath(const QString& oldPath, const QString& newBaseName, QString* errorOut) {
+    const QString cleanOld = QDir::cleanPath(QFileInfo(oldPath).absoluteFilePath());
+    const QString cleanRoot = QDir::cleanPath(QFileInfo(m_workspaceDir).absoluteFilePath());
+    if (cleanOld.isEmpty() || cleanOld == cleanRoot) {
+        if (errorOut) *errorOut = QStringLiteral("No puedes renombrar la carpeta raíz.");
+        return false;
+    }
+    const QString cleanName = newBaseName.trimmed();
+    if (cleanName.isEmpty() || cleanName.contains(QLatin1Char('/')) || cleanName.contains(QLatin1Char('\\'))) {
+        if (errorOut) *errorOut = QStringLiteral("Nombre inválido.");
+        return false;
+    }
+    const QFileInfo fi(cleanOld);
+    if (!fi.exists()) {
+        if (errorOut) *errorOut = QStringLiteral("El elemento no existe.");
+        return false;
+    }
+    QString finalName = cleanName;
+    if (fi.isFile()) {
+        const QString ext = fi.suffix();
+        if (!ext.isEmpty() && !finalName.endsWith(QLatin1Char('.') + ext, Qt::CaseInsensitive)) {
+            finalName += QLatin1Char('.') + ext;
+        }
+    }
+    const QString newPath = QDir::cleanPath(fi.absolutePath() + QLatin1Char('/') + finalName);
+    if (newPath == cleanOld) {
+        return true;
+    }
+    if (QFileInfo::exists(newPath)) {
+        if (errorOut) *errorOut = QStringLiteral("Ya existe un elemento llamado '%1'.").arg(finalName);
+        return false;
+    }
+    if (!QFile::rename(cleanOld, newPath)) {
+        if (errorOut) *errorOut = QStringLiteral("No se pudo renombrar '%1'.").arg(fi.fileName());
+        return false;
+    }
+
+    // Update any open tab whose filePath matches or resides inside the renamed directory.
+    const QString oldPrefix = cleanOld + QLatin1Char('/');
+    const QString newPrefix = newPath + QLatin1Char('/');
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i].filePath.isEmpty()) continue;
+        const QString tabClean = QDir::cleanPath(QFileInfo(m_tabs[i].filePath).absoluteFilePath());
+        if (tabClean == cleanOld) {
+            m_tabs[i].filePath = newPath;
+            if (fi.isFile() && m_tabs[i].notebook) {
+                m_tabs[i].notebook->title = QFileInfo(newPath).completeBaseName();
+            }
+            updateTabPresentation(i);
+        } else if (fi.isDir() && tabClean.startsWith(oldPrefix)) {
+            m_tabs[i].filePath = newPrefix + tabClean.mid(oldPrefix.size());
+            updateTabPresentation(i);
+        }
+    }
+    updateWindowTitle();
+    saveSessionTabs();
+    return true;
+}
+
+bool MainWindow::deleteTreePath(const QString& targetPath, QString* errorOut) {
+    const QString cleanTarget = QDir::cleanPath(QFileInfo(targetPath).absoluteFilePath());
+    const QString cleanRoot = QDir::cleanPath(QFileInfo(m_workspaceDir).absoluteFilePath());
+    if (cleanTarget.isEmpty() || cleanTarget == cleanRoot) {
+        if (errorOut) *errorOut = QStringLiteral("No puedes eliminar la carpeta raíz.");
+        return false;
+    }
+    const QFileInfo fi(cleanTarget);
+    if (!fi.exists()) {
+        if (errorOut) *errorOut = QStringLiteral("El elemento no existe.");
+        return false;
+    }
+
+    // Close matching open tabs first without re-saving onto the path being deleted.
+    const QString dirPrefix = cleanTarget + QLatin1Char('/');
+    for (int i = m_tabs.size() - 1; i >= 0; --i) {
+        if (m_tabs[i].filePath.isEmpty()) continue;
+        const QString tabClean = QDir::cleanPath(QFileInfo(m_tabs[i].filePath).absoluteFilePath());
+        if (tabClean == cleanTarget || (fi.isDir() && tabClean.startsWith(dirPrefix))) {
+            m_tabs[i].dirty = false;
+            m_tabs[i].filePath.clear();
+            if (m_tabs.size() == 1) {
+                m_tabs[i].isLauncher = true;
+                m_tabs[i].notebook.reset();
+                m_centralStack->setCurrentWidget(m_newTabHub);
+                updateTabPresentation(i);
+            } else {
+                closeTab(i);
+            }
+        }
+    }
+
+    const bool ok = fi.isDir() ? QDir(cleanTarget).removeRecursively() : QFile::remove(cleanTarget);
+    if (!ok && errorOut) {
+        *errorOut = QStringLiteral("No se pudo eliminar '%1'.").arg(fi.fileName());
+    }
+    if (ok) {
+        selectTreeRoot();
+        saveSessionTabs();
+    }
+    return ok;
+}
+
 void MainWindow::onNewSubject() {
+    const QString baseDir = selectedTreeDirectory();
     bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("Nueva materia"),
-                                                QStringLiteral("Nombre de la materia (carpeta):"), QLineEdit::Normal, {}, &ok).trimmed();
+    const QString name = QInputDialog::getText(
+        this, QStringLiteral("Nueva materia"),
+        QStringLiteral("Nombre de la materia (se creará en '%1'):").arg(QFileInfo(baseDir).fileName()),
+        QLineEdit::Normal, {}, &ok).trimmed();
     if (!ok || name.isEmpty()) {
         return;
     }
-    QDir(m_workspaceDir).mkpath(name);
-    showFooterMessage(QStringLiteral("Materia '%1' creada.").arg(name), 3000);
+    QString safeName = name;
+    safeName.replace(QLatin1Char('/'), QLatin1Char('_'));
+    const QString newDir = QDir::cleanPath(baseDir + QLatin1Char('/') + safeName);
+    QDir(baseDir).mkpath(safeName);
+    if (m_fsModel && m_treeView) {
+        const QModelIndex parentIdx = m_fsModel->index(baseDir);
+        if (parentIdx.isValid()) m_treeView->expand(parentIdx);
+        const QModelIndex newIdx = m_fsModel->index(newDir);
+        if (newIdx.isValid()) {
+            m_treeView->setCurrentIndex(newIdx);
+            m_treeRootSelected = false;
+            syncTreeTargetLabel();
+        }
+    }
+    showFooterMessage(QStringLiteral("Materia '%1' creada en %2.").arg(safeName, QFileInfo(baseDir).fileName()), 3000);
 }
 
 void MainWindow::onNewNotebook() {
-    QString targetDir = m_workspaceDir + QStringLiteral("/General");
-    const QModelIndex sel = m_treeView->currentIndex();
-    if (sel.isValid()) {
-        const QString selPath = m_fsModel->filePath(sel);
-        const QFileInfo fi(selPath);
-        targetDir = fi.isDir() ? selPath : fi.absolutePath();
-    }
+    const QString targetDir = selectedTreeDirectory();
 
     bool ok = false;
-    const QString title = QInputDialog::getText(this, QStringLiteral("Nuevo cuaderno Carta"),
-                                                 QStringLiteral("Nombre del cuaderno:"), QLineEdit::Normal, {}, &ok).trimmed();
+    const QString title = QInputDialog::getText(
+        this, QStringLiteral("Nuevo cuaderno Carta"),
+        QStringLiteral("Nombre del cuaderno (se creará en '%1'):").arg(QFileInfo(targetDir).fileName()),
+        QLineEdit::Normal, {}, &ok).trimmed();
     if (!ok || title.isEmpty()) {
         return;
     }
 
     QString safeName = title;
-    safeName.replace('/', '_');
-    const QString path = targetDir + QStringLiteral("/") + safeName + QStringLiteral(".jdnote");
+    safeName.replace(QLatin1Char('/'), QLatin1Char('_'));
+    QDir().mkpath(targetDir);
+    const QString path = QDir::cleanPath(targetDir + QLatin1Char('/') + safeName + QStringLiteral(".jdnote"));
     if (findTabByPath(path) >= 0) {
         switchToTab(findTabByPath(path));
         return;
@@ -2337,7 +2563,59 @@ void MainWindow::onNewNotebook() {
     created->pages = {first};
     NotebookIO::saveNotebook(path, *created);
     addOrFocusTab(path, created, true);
-    showFooterMessage(QStringLiteral("Cuaderno '%1' abierto en nueva pestaña.").arg(title), 3000);
+    showFooterMessage(QStringLiteral("Cuaderno '%1' creado en %2.").arg(title, QFileInfo(targetDir).fileName()), 3000);
+}
+
+void MainWindow::onRenameSelectedTreeItem() {
+    const QString target = selectedTreePath();
+    const QString cleanRoot = QDir::cleanPath(QFileInfo(m_workspaceDir).absoluteFilePath());
+    if (QDir::cleanPath(QFileInfo(target).absoluteFilePath()) == cleanRoot) {
+        QMessageBox::information(this, QStringLiteral("Renombrar"),
+                                 QStringLiteral("Selecciona una materia o un cuaderno dentro de la raíz para renombrar."));
+        return;
+    }
+    const QFileInfo fi(target);
+    const QString initial = fi.isFile() ? fi.completeBaseName() : fi.fileName();
+    bool ok = false;
+    const QString newName = QInputDialog::getText(
+        this, QStringLiteral("Renombrar"),
+        QStringLiteral("Nuevo nombre para '%1':").arg(initial),
+        QLineEdit::Normal, initial, &ok).trimmed();
+    if (!ok || newName.isEmpty() || newName == initial) {
+        return;
+    }
+    QString err;
+    if (!renameTreePath(target, newName, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Error al renombrar"), err);
+    } else {
+        showFooterMessage(QStringLiteral("Renombrado a '%1'.").arg(newName), 2800);
+    }
+}
+
+void MainWindow::onDeleteSelectedTreeItem() {
+    const QString target = selectedTreePath();
+    const QString cleanRoot = QDir::cleanPath(QFileInfo(m_workspaceDir).absoluteFilePath());
+    if (QDir::cleanPath(QFileInfo(target).absoluteFilePath()) == cleanRoot) {
+        QMessageBox::information(this, QStringLiteral("Eliminar"),
+                                 QStringLiteral("Selecciona una materia o un cuaderno dentro de la raíz para eliminar."));
+        return;
+    }
+    const QFileInfo fi(target);
+    const QString kind = fi.isDir() ? QStringLiteral("la materia '%1' y todo su contenido").arg(fi.fileName())
+                                    : QStringLiteral("el cuaderno '%1'").arg(fi.fileName());
+    const auto reply = QMessageBox::question(
+        this, QStringLiteral("Confirmar eliminación"),
+        QStringLiteral("¿Eliminar %1? Esta acción no se puede deshacer.").arg(kind),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (reply != QMessageBox::Yes) {
+        return;
+    }
+    QString err;
+    if (!deleteTreePath(target, &err)) {
+        QMessageBox::warning(this, QStringLiteral("Error al eliminar"), err);
+    } else {
+        showFooterMessage(QStringLiteral("Eliminado: %1").arg(fi.fileName()), 2800);
+    }
 }
 
 void MainWindow::onOpenNotebookDialog() {

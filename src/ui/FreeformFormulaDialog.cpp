@@ -482,21 +482,24 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     m_vSplitter->addWidget(m_sheetPanel);
 
     auto* editorPane = new QWidget(m_vSplitter);
-    auto* body = new QHBoxLayout(editorPane);
-    body->setContentsMargins(0, 4, 0, 0);
+    auto* editorVBox = new QVBoxLayout(editorPane);
+    editorVBox->setContentsMargins(0, 2, 0, 0);
+    editorVBox->setSpacing(4);
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(10);
 
     // ── Left Builder Column ──
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(6);
+    leftCol->setSpacing(4);
 
     // Card A: Per-part color strip
     auto* grpColor = new QFrame(editorPane);
     grpColor->setObjectName(QStringLiteral("cardPanel"));
     grpColor->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* colorLay = new QHBoxLayout(grpColor);
-    colorLay->setContentsMargins(7, 4, 7, 4);
-    colorLay->setSpacing(5);
+    colorLay->setContentsMargins(6, 3, 6, 3);
+    colorLay->setSpacing(4);
 
     auto* lblColor = new QLabel(QStringLiteral("Color de parte:"), grpColor);
     lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
@@ -556,8 +559,8 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     grpExpr->setObjectName(QStringLiteral("cardPanel"));
     grpExpr->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* exprLay = new QVBoxLayout(grpExpr);
-    exprLay->setContentsMargins(9, 7, 9, 7);
-    exprLay->setSpacing(6);
+    exprLay->setContentsMargins(7, 4, 7, 4);
+    exprLay->setSpacing(4);
 
     auto* exprTop = new QHBoxLayout();
     exprTop->setSpacing(4);
@@ -619,7 +622,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     m_latexEdit = new QPlainTextEdit(grpExpr);
     m_latexEdit->setObjectName(QStringLiteral("freeformLatexEdit"));
-    m_latexEdit->setFixedHeight(48);
+    m_latexEdit->setFixedHeight(38);
     m_latexEdit->setPlaceholderText(
         QStringLiteral("Construye aquí libremente: ej. u_a = \\left(\\frac{1}{\\sqrt{6}}, \\frac{2}{\\sqrt{6}}, \\frac{-1}{\\sqrt{6}}\\right)"));
     QFont mono(QStringLiteral("DejaVu Sans Mono"));
@@ -652,23 +655,26 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     prevHeadRow->addWidget(m_lblCursorContext);
 
     m_preview = new MathPreviewWidget(editorPane);
-    m_preview->setMinimumSize(260, 172);
+    m_preview->setMinimumSize(260, 105);
     m_lblScaleInfo = new QLabel(editorPane);
     m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
 
     rightCol->addLayout(prevHeadRow);
     rightCol->addWidget(m_preview, 1);
     rightCol->addWidget(m_lblScaleInfo);
+    body->addLayout(rightCol, 5);
+    editorVBox->addLayout(body, 1);
 
+    // Full-width horizontal ink pad spanning the entire dialog width for writing long equations comfortably
     auto* grpInk = new QFrame(editorPane);
     grpInk->setObjectName(QStringLiteral("cardPanel"));
     grpInk->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* inkLay = new QVBoxLayout(grpInk);
-    inkLay->setContentsMargins(7, 4, 7, 5);
-    inkLay->setSpacing(3);
+    inkLay->setContentsMargins(6, 3, 6, 4);
+    inkLay->setSpacing(2);
 
     auto* inkHeader = new QHBoxLayout();
-    auto* lblInkTitle = new QLabel(QStringLiteral("Escribir término a mano (lápiz o ratón):"), grpInk);
+    auto* lblInkTitle = new QLabel(QStringLiteral("Escribir término o ecuación a mano (lápiz o ratón):"), grpInk);
     lblInkTitle->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
     auto* btnRecInk = new QPushButton(QStringLiteral("Pasar al cursor"), grpInk);
     btnRecInk->setObjectName(QStringLiteral("btnFreeformRecognizeInk"));
@@ -679,21 +685,19 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     auto* btnClrInk = new QPushButton(QStringLiteral("Borrar"), grpInk);
     btnClrInk->setFocusPolicy(Qt::NoFocus);
     inkHeader->addWidget(lblInkTitle);
-    inkHeader->addStretch(1);
+    m_lblInkHint = new QLabel(QStringLiteral("Dibuja a lo ancho y pulsa 'Pasar al cursor'."), grpInk);
+    m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px; margin-left: 8px;"));
+    inkHeader->addWidget(m_lblInkHint, 1);
     inkHeader->addWidget(btnRecInk);
     inkHeader->addWidget(btnClrInk);
     inkLay->addLayout(inkHeader);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumHeight(88);
-    m_inkPad->setMaximumHeight(125);
+    m_inkPad->setMinimumHeight(56);
+    m_inkPad->setMaximumHeight(84);
+    m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     inkLay->addWidget(m_inkPad);
-    m_lblInkHint = new QLabel(QStringLiteral("Dibuja un número, raíz, letra o igualdad y pulsa 'Pasar al cursor'."), grpInk);
-    m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
-    inkLay->addWidget(m_lblInkHint);
-
-    rightCol->addWidget(grpInk);
-    body->addLayout(rightCol, 5);
+    editorVBox->addWidget(grpInk);
 
     m_vSplitter->addWidget(editorPane);
     m_vSplitter->setStretchFactor(0, 1);
@@ -839,11 +843,11 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     // Tab 1: Basic, Fractions, Delimiters, Operators, and N-component Vectors
     auto* tabBasic = new QWidget(tabs);
     auto* bLay = new QVBoxLayout(tabBasic);
-    bLay->setContentsMargins(5, 4, 5, 4);
-    bLay->setSpacing(3);
+    bLay->setContentsMargins(4, 3, 4, 3);
+    bLay->setSpacing(2);
 
     auto* gStruct = new QGridLayout();
-    gStruct->setSpacing(4);
+    gStruct->setSpacing(3);
     const QList<QPair<QString, QString>> basicPieces = {
         {QStringLiteral("a/b Fracc."), QStringLiteral("\\frac{\\slot}{\\slot}")},
         {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}")},
@@ -869,7 +873,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
 
     // Quick Punctuation / Comas / Operators Grid (2 compact rows so left panel never overflows tab bar width)
     auto* gOps = new QGridLayout();
-    gOps->setSpacing(4);
+    gOps->setSpacing(3);
     const QList<QPair<QString, QString>> quickOps = {
         {QStringLiteral(", (coma)"), QStringLiteral(", ")},
         {QStringLiteral("="), QStringLiteral(" = ")},
@@ -927,7 +931,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     btnVecAngFracs->setFocusPolicy(Qt::NoFocus);
 
     for (QPushButton* vb : {btnVecSlots, btnVecFracs, btnVecBrk, btnVecAngSlots, btnVecAngFracs}) {
-        vb->setMinimumHeight(26);
+        vb->setMinimumHeight(24);
     }
 
     vecRow->addWidget(m_spinVecCount);
@@ -1313,6 +1317,23 @@ bool FreeformFormulaDialog::exitCurrentBlock() {
         } else if (ch == QLatin1Char('}') && (i == 0 || txt.at(i - 1) != QLatin1Char('\\'))) {
             if (braceBalance == 0) {
                 targetPos = i + 1;
+                // If we just exited the first argument (numerator) of a 2-arg command like \frac{num}{den},
+                // skip past the sibling {den} group too so we land cleanly AFTER the whole fraction!
+                if (targetPos < txt.size() && txt.at(targetPos) == QLatin1Char('{')) {
+                    int b2 = 0;
+                    for (int j = targetPos; j < txt.size(); ++j) {
+                        const QChar cj = txt.at(j);
+                        if (cj == QLatin1Char('{') && (j == 0 || txt.at(j - 1) != QLatin1Char('\\'))) {
+                            ++b2;
+                        } else if (cj == QLatin1Char('}') && (j == 0 || txt.at(j - 1) != QLatin1Char('\\'))) {
+                            --b2;
+                            if (b2 == 0) {
+                                targetPos = j + 1;
+                                break;
+                            }
+                        }
+                    }
+                }
                 break;
             }
             --braceBalance;

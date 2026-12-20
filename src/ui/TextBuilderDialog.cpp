@@ -238,8 +238,11 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_vSplitter->addWidget(m_sheetPanel);
 
     auto* editorPane = new QWidget(m_vSplitter);
-    auto* body = new QHBoxLayout(editorPane);
-    body->setContentsMargins(0, 4, 0, 0);
+    auto* editorVBox = new QVBoxLayout(editorPane);
+    editorVBox->setContentsMargins(0, 2, 0, 0);
+    editorVBox->setSpacing(4);
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(10);
 
     // ── Left Column: Colors + Tabbed Text Tools & Full Symbols + Rich Text Editor ──
@@ -518,7 +521,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_textEdit = new QTextEdit(grpEdit);
     m_textEdit->setObjectName(QStringLiteral("textBuilderEditor"));
     m_textEdit->setAcceptRichText(false);
-    m_textEdit->setMinimumHeight(130);
+    m_textEdit->setMinimumHeight(92);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
         "border-radius: 6px; padding: 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
@@ -530,54 +533,48 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     editLay->addWidget(m_lblCharInfo);
     leftCol->addWidget(grpEdit, 1);
 
-    body->addLayout(leftCol, 6);
+    body->addLayout(leftCol, 1);
+    editorVBox->addLayout(body, 1);
 
-    // ── Right Column: Wide Handwriting Ink Pad (equal/larger width for long handwritten notes) ──
-    auto* rightCol = new QVBoxLayout();
-    rightCol->setSpacing(6);
-
+    // Full-width horizontal handwriting ink pad spanning the entire dialog window
     auto* grpInk = new QFrame(editorPane);
     grpInk->setObjectName(QStringLiteral("cardPanel"));
     grpInk->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* inkLay = new QVBoxLayout(grpInk);
-    inkLay->setContentsMargins(9, 8, 9, 8);
-    inkLay->setSpacing(6);
+    inkLay->setContentsMargins(6, 3, 6, 4);
+    inkLay->setSpacing(2);
 
     auto* inkHeader = new QHBoxLayout();
     inkHeader->setSpacing(6);
     auto* lblInkTitle = new QLabel(QStringLiteral("Escribir texto a mano (lápiz o ratón):"), grpInk);
     lblInkTitle->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
+    m_lblInkHint = new QLabel(
+        (m_hwRecognizer && m_hwRecognizer->isReady())
+            ? QStringLiteral("Escribe líneas completas a lo ancho y pulsa 'Pasar al texto'.")
+            : QStringLiteral("Reconocimiento manuscrito no disponible; usa el teclado y símbolos."),
+        grpInk);
+    m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px; margin-left: 8px;"));
     auto* btnRecInk = new QPushButton(QStringLiteral("Pasar al texto"), grpInk);
     btnRecInk->setObjectName(QStringLiteral("btnTextBuilderRecognizeInk"));
     btnRecInk->setFocusPolicy(Qt::NoFocus);
     btnRecInk->setEnabled(m_hwRecognizer && m_hwRecognizer->isReady());
     btnRecInk->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; padding: 4px 10px; }"
+        "QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; padding: 3px 10px; }"
         "QPushButton:hover { background: #264c7d; }"));
     auto* btnClrInk = new QPushButton(QStringLiteral("Borrar trazo"), grpInk);
     btnClrInk->setFocusPolicy(Qt::NoFocus);
     inkHeader->addWidget(lblInkTitle);
-    inkHeader->addStretch(1);
+    inkHeader->addWidget(m_lblInkHint, 1);
     inkHeader->addWidget(btnRecInk);
     inkHeader->addWidget(btnClrInk);
     inkLay->addLayout(inkHeader);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumSize(360, 185);
-    m_inkPad->setMaximumHeight(16777215);
-    inkLay->addWidget(m_inkPad, 1);
-
-    m_lblInkHint = new QLabel(
-        (m_hwRecognizer && m_hwRecognizer->isReady())
-            ? QStringLiteral("Escribe con tu lápiz y pulsa 'Pasar al texto' para insertarlo en el cursor con el color activo.")
-            : QStringLiteral("Reconocimiento manuscrito no disponible; usa el teclado y símbolos."),
-        grpInk);
-    m_lblInkHint->setWordWrap(true);
-    m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
-    inkLay->addWidget(m_lblInkHint);
-
-    rightCol->addWidget(grpInk, 1);
-    body->addLayout(rightCol, 5);
+    m_inkPad->setMinimumSize(400, 70);
+    m_inkPad->setMaximumHeight(96);
+    m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    inkLay->addWidget(m_inkPad);
+    editorVBox->addWidget(grpInk);
 
     m_vSplitter->addWidget(editorPane);
     m_vSplitter->setStretchFactor(0, 1);

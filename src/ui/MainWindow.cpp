@@ -436,8 +436,8 @@ void MainWindow::setupUi() {
 
     const QString htrState = m_recognizer.isReady()
         ? (m_mathRecognizer.isReady()
-               ? QStringLiteral("Listo · Escritura (1) · Libre (2) · Mates (9)")
-               : QStringLiteral("Listo · Escritura (1) · Libre (2)"))
+               ? QStringLiteral("Listo · Escritura · Fórmulas · Planos · Libre (2)")
+               : QStringLiteral("Listo · Escritura · Libre (2)"))
         : QStringLiteral("Modelo HTR no encontrado · Pluma Libre activa");
     showFooterMessage(htrState, 4500);
 }
@@ -851,16 +851,19 @@ void MainWindow::setupMenuAndToolbars() {
         return act;
     };
 
-    auto* actWritingPen = registerToolAction(QStringLiteral("✍ Escritura"), ToolKind::WritingPen,
-                                             QStringLiteral("Pluma Escritura (1): pasa texto a tu fuente seleccionada (usa ▾ para Constructor de texto)"), QStringLiteral("1"), false);
-    actWritingPen->setChecked(true);
+    // Unified Writing / Text Builder button (main click opens TextBuilderDialog directly; ▾ has New + Edit Selected).
+    auto* actOpenTextBuilderBtn = new QAction(QStringLiteral("✍ Escritura"), this);
+    actOpenTextBuilderBtn->setObjectName(QStringLiteral("actOpenTextBuilderToolbar"));
+    actOpenTextBuilderBtn->setToolTip(QStringLiteral("Constructor de texto (usa ▾ para editar texto seleccionado)"));
+    connect(actOpenTextBuilderBtn, &QAction::triggered, this, [this]() {
+        openTextBuilderDialog(false);
+    });
     auto* btnWriting = new QToolButton(this);
     btnWriting->setObjectName(QStringLiteral("btnWritingMenu"));
-    btnWriting->setDefaultAction(actWritingPen);
+    btnWriting->setDefaultAction(actOpenTextBuilderBtn);
     btnWriting->setPopupMode(QToolButton::MenuButtonPopup);
+    btnWriting->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto* mWritingMenu = new QMenu(btnWriting);
-    mWritingMenu->addAction(actWritingPen);
-    mWritingMenu->addSeparator();
     auto* actOpenTextBuilder = mWritingMenu->addAction(
         QStringLiteral("✎ Constructor de texto (escribir y colores)…"), this, [this]() {
             openTextBuilderDialog(false);
@@ -876,8 +879,6 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addWidget(btnWriting);
     registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
                        QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
-    registerToolAction(QStringLiteral("∑ Mates"), ToolKind::MathPen,
-                       QStringLiteral("Pluma Matemática (9): integrales con límites, fracciones, raíces, sumatorias y símbolos en tu fuente"), QStringLiteral("9"));
 
     auto* actFormulaBtn = new QAction(QStringLiteral("∑ Fórmulas"), this);
     actFormulaBtn->setObjectName(QStringLiteral("actOpenFreeformFormulaToolbar"));

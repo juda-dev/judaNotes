@@ -5243,9 +5243,9 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* inkPad = tdlg.findChild<MiniInkPadWidget*>();
         REQUIRE(sv && btnCommit && ed && toolsTabs && toolsTabs->count() == 2 && inkPad);
 
-        // Handwriting ink pad inside TextBuilderDialog expands smoothly across the entire right card
-        REQUIRE(inkPad->width() >= 360);
-        REQUIRE(inkPad->height() >= 210);
+        // Full-width horizontal handwriting ink pad spans across the entire TextBuilderDialog window
+        REQUIRE(inkPad->width() >= 900);
+        REQUIRE(inkPad->height() >= 68);
 
         for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(b->height() >= 24);
@@ -5680,6 +5680,71 @@ static void testLeftMarginMidpointSnapAndCrossPageDrag() {
               << "pt, mid=" << midX << "pt)\n";
 }
 
+static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+    const QString nbPath = tmpDir.filePath(QStringLiteral("streamlined.jdnote"));
+    Notebook nb; nb.title = QStringLiteral("Streamlined"); nb.pages.push_back(Page{});
+    REQUIRE(NotebookIO::saveNotebook(nbPath, nb));
+
+    MainWindow win(nbPath);
+    win.resize(1366, 768);
+    win.show();
+    QApplication::processEvents();
+
+    auto* tbTools = win.findChild<QToolBar*>(QStringLiteral("tbTools"));
+    REQUIRE(tbTools != nullptr);
+
+    // 1. ∑ Mates toolbar action removed
+    bool hasMathPenBtn = false;
+    for (QAction* a : tbTools->actions()) {
+        if (a->text().contains(QStringLiteral("Mates"))) hasMathPenBtn = true;
+    }
+    REQUIRE(!hasMathPenBtn);
+
+    // 2. ✍ Escritura opens TextBuilderDialog directly & dropdown has EXACTLY 2 actions
+    auto* btnWriting = tbTools->findChild<QToolButton*>(QStringLiteral("btnWritingMenu"));
+    REQUIRE(btnWriting != nullptr && btnWriting->menu() != nullptr);
+    REQUIRE(btnWriting->popupMode() == QToolButton::MenuButtonPopup);
+    REQUIRE(btnWriting->menu()->actions().size() == 2);
+    REQUIRE(btnWriting->menu()->actions()[0]->objectName() == QStringLiteral("actOpenTextBuilder"));
+    REQUIRE(btnWriting->menu()->actions()[1]->objectName() == QStringLiteral("actEditSelectedText"));
+
+    // 3. Full-width horizontal ink pad inside FreeformFormulaDialog & TextBuilderDialog
+    {
+        FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        fdlg.resize(1100, 720);
+        fdlg.show();
+        QApplication::processEvents();
+        auto* fPad = fdlg.findChild<MiniInkPadWidget*>();
+        REQUIRE(fPad != nullptr && fPad->isVisible());
+        REQUIRE(fPad->width() >= fdlg.width() * 0.88);
+
+        // 4. exitCurrentBlock() inside fraction numerator \frac{1|}{2} skips past {2} instead of breaking LaTeX!
+        auto* latexEdit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
+        REQUIRE(latexEdit != nullptr);
+        latexEdit->setPlainText(QStringLiteral("\\frac{1}{2}"));
+        QTextCursor c = latexEdit->textCursor();
+        c.setPosition(7);  // right after '1', inside numerator {1|}
+        latexEdit->setTextCursor(c);
+        REQUIRE(fdlg.exitCurrentBlock());
+        REQUIRE(latexEdit->textCursor().position() == latexEdit->toPlainText().size());  // \frac{1}{2}|
+        latexEdit->insertPlainText(QStringLiteral(" + x"));
+        REQUIRE(fdlg.resultLatex() == QStringLiteral("\\frac{1}{2} + x"));
+    }
+    {
+        TextBuilderDialog tdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        tdlg.resize(1100, 720);
+        tdlg.show();
+        QApplication::processEvents();
+        auto* tPad = tdlg.findChild<MiniInkPadWidget*>();
+        REQUIRE(tPad != nullptr && tPad->isVisible());
+        REQUIRE(tPad->width() >= tdlg.width() * 0.88);
+    }
+
+    std::cout << "[PASS] testStreamlinedBuildersFullWidthInkAndFractionExit\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5727,6 +5792,7 @@ int main(int argc, char* argv[]) {
     testExplorerNestedFoldersRootRenameDelete();
     testOpenNotebookAtEndAndCrossTabPaste();
     testLeftMarginMidpointSnapAndCrossPageDrag();
+    testStreamlinedBuildersFullWidthInkAndFractionExit();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

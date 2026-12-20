@@ -82,6 +82,44 @@ bool isAllUpperAcronym(const QString& w) {
     return true;
 }
 
+bool isStrongFunctionWord(const QString& lower, SpellLanguage lang) {
+    if (lang == SpellLanguage::SpanishLatAm) {
+        static const QSet<QString> kEsFn = {
+            QStringLiteral("a"),   QStringLiteral("y"),   QStringLiteral("e"),   QStringLiteral("o"),
+            QStringLiteral("u"),   QStringLiteral("de"),  QStringLiteral("la"),  QStringLiteral("el"),
+            QStringLiteral("en"),  QStringLiteral("es"),  QStringLiteral("se"),  QStringLiteral("lo"),
+            QStringLiteral("le"),  QStringLiteral("un"),  QStringLiteral("su"),  QStringLiteral("al"),
+            QStringLiteral("no"),  QStringLiteral("si"),  QStringLiteral("sí"),  QStringLiteral("ni"),
+            QStringLiteral("me"),  QStringLiteral("te"),  QStringLiteral("mi"),  QStringLiteral("tu"),
+            QStringLiteral("del"), QStringLiteral("las"), QStringLiteral("los"), QStringLiteral("una"),
+            QStringLiteral("uno"), QStringLiteral("por"), QStringLiteral("con"), QStringLiteral("sin"),
+            QStringLiteral("que"), QStringLiteral("qué"),
+        };
+        return kEsFn.contains(lower);
+    }
+    static const QSet<QString> kEnFn = {
+        QStringLiteral("a"),   QStringLiteral("i"),   QStringLiteral("an"),  QStringLiteral("as"),
+        QStringLiteral("at"),  QStringLiteral("be"),  QStringLiteral("by"),  QStringLiteral("do"),
+        QStringLiteral("go"),  QStringLiteral("he"),  QStringLiteral("if"),  QStringLiteral("in"),
+        QStringLiteral("is"),  QStringLiteral("it"),  QStringLiteral("me"),  QStringLiteral("my"),
+        QStringLiteral("no"),  QStringLiteral("of"),  QStringLiteral("on"),  QStringLiteral("or"),
+        QStringLiteral("so"),  QStringLiteral("to"),  QStringLiteral("up"),  QStringLiteral("us"),
+        QStringLiteral("we"),  QStringLiteral("the"), QStringLiteral("and"), QStringLiteral("for"),
+        QStringLiteral("but"), QStringLiteral("not"),
+    };
+    return kEnFn.contains(lower);
+}
+
+bool isSingleCharConjunction(const QString& lower, SpellLanguage lang) {
+    if (lower.size() != 1) return false;
+    if (lang == SpellLanguage::SpanishLatAm) {
+        return lower == QStringLiteral("y") || lower == QStringLiteral("e") ||
+               lower == QStringLiteral("o") || lower == QStringLiteral("u") ||
+               lower == QStringLiteral("a");
+    }
+    return lower == QStringLiteral("a") || lower == QStringLiteral("i");
+}
+
 bool isCommonShortStandalone(const QString& lower, SpellLanguage lang) {
     if (lang == SpellLanguage::SpanishLatAm) {
         static const QSet<QString> kEs = {
@@ -368,39 +406,155 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
 
     QVector<Token> toks = tokenize(text);
 
-    // Pass 1: Rejoin mistakenly split words ("trans fiere" -> "transfiere", "correc tamente" -> "correctamente").
-    // Never touch tokens separated by punctuation/digits or valid standalone common pairs ("la casa").
-    for (int i = 0; i + 2 < toks.size(); ) {
-        if (toks[i].isWord && toks[i + 1].isSpace && toks[i + 2].isWord &&
-            isAllLetters(toks[i].text) && isAllLetters(toks[i + 2].text) &&
-            !isAllUpperAcronym(toks[i].text) && !isAllUpperAcronym(toks[i + 2].text)) {
-            const QString a = toks[i].text;
-            const QString b = toks[i + 2].text;
-            const QString aLow = a.toLower();
-            const QString bLow = b.toLower();
-            const bool aValid = m_impl->spellLocked(a) || m_impl->spellLocked(aLow);
-            const bool bValid = m_impl->spellLocked(b) || m_impl->spellLocked(bLow);
-            const bool aSuspicious = !aValid || (aLow.size() <= 3 && !isCommonShortStandalone(aLow, m_impl->lang));
-            const bool bSuspicious = !bValid || (bLow.size() <= 3 && !isCommonShortStandalone(bLow, m_impl->lang));
+    // Pass 1: Rejoin mistakenly split words across 2..8 consecutive single-space-separated fragments.
+    // Handles both exact/accent-restored multi-splits ("con fi gu ra cion" -> "configuración",
+    // "te le co mu ni ca cio nes" -> "telecomunicaciones") AND 1-edit OCR drops across splits
+    // ("in de pe diente e ideal" -> "independiente e ideal").
+    // Never touches punctuation/digit boundaries, acronyms, or valid common standalone phrases.
+    constexpr int kMaxJoinSpan = 8;
+    for (int i = 0; i < toks.size(); ) {
+        if (!toks[i].isWord || !isAllLetters(toks[i].text) || isAllUpperAcronym(toks[i].text)) {
+            ++i;
+            continue;
+        }
+        // Collect consecutive word token indices separated strictly by single spaces.
+        QVector<int> wordIdxs;
+        wordIdxs.reserve(kMaxJoinSpan);
+        wordIdxs.push_back(i);
+        int cur = i;
+        while (wordIdxs.size() < kMaxJoinSpan && cur + 2 < toks.size() &&
+               toks[cur + 1].isSpace && toks[cur + 1].text == QStringLiteral(" ") &&
+               toks[cur + 2].isWord && isAllLetters(toks[cur + 2].text) &&
+               !isAllUpperAcronym(toks[cur + 2].text)) {
+            wordIdxs.push_back(cur + 2);
+            cur += 2;
+        }
+        if (wordIdxs.size() < 2) {
+            ++i;
+            continue;
+        }
 
-            if (aSuspicious || bSuspicious) {
-                const QString joined = a + bLow;
-                const QString joinedLow = joined.toLower();
-                if (m_impl->spellLocked(joined) || m_impl->spellLocked(joinedLow)) {
-                    toks[i].text = joined;
-                    toks.remove(i + 1, 2);
+        // Precompute validity / fragment flags for this short window.
+        const int maxK = wordIdxs.size();
+        QVector<bool> isValid(maxK), isSusp(maxK), isFn(maxK);
+        QVector<QString> lows(maxK);
+        for (int k = 0; k < maxK; ++k) {
+            const QString& wt = toks[wordIdxs[k]].text;
+            lows[k] = wt.toLower();
+            isValid[k] = m_impl->spellLocked(wt) || m_impl->spellLocked(lows[k]);
+            isFn[k] = isStrongFunctionWord(lows[k], m_impl->lang);
+            isSusp[k] = !isValid[k] || (lows[k].size() <= 3 && !isCommonShortStandalone(lows[k], m_impl->lang));
+        }
+
+        auto buildJoined = [&](int count) {
+            QString s = toks[wordIdxs[0]].text;
+            for (int k = 1; k < count; ++k) {
+                s += lows[k];
+            }
+            return s;
+        };
+
+        int bestExactK = -1;
+        QString bestExactText;
+        int bestFuzzyK = -1;
+        QString bestFuzzyText;
+
+        // 1a) Longest EXACT dictionary match first (O(1) hash lookup, zero Hunspell suggest cost!).
+        for (int k = maxK; k >= 2; --k) {
+            int suspCnt = 0;
+            bool allFn = true;
+            for (int t = 0; t < k; ++t) {
+                if (isSusp[t]) ++suspCnt;
+                if (!isFn[t]) allFn = false;
+            }
+            if (suspCnt == 0 || allFn) {
+                continue;
+            }
+            const QString joined = buildJoined(k);
+            if (joined.size() > 24) {
+                continue;
+            }
+            const QString joinedLow = joined.toLower();
+            if (m_impl->spellLocked(joined) || m_impl->spellLocked(joinedLow)) {
+                // Guard against accidentally fusing two standalone short words when a longer phrase exists:
+                // for 2-token exact joins, never fuse a trailing single-letter conjunction ("y","e","o","a").
+                if (k == 2 && isSingleCharConjunction(lows[1], m_impl->lang) && isValid[0]) {
                     continue;
                 }
-                // Check accent-restored join when one side is clearly broken (e.g. "apli cacion" -> "aplicación").
-                if (!aValid || !bValid) {
-                    const QString fixedJoin = m_impl->suggestBestLocked(joined);
-                    if (fixedJoin != joined && foldAccentsLower(fixedJoin) == foldAccentsLower(joined)) {
-                        toks[i].text = fixedJoin;
-                        toks.remove(i + 1, 2);
-                        continue;
-                    }
+                bestExactK = k;
+                bestExactText = joined;
+                break;
+            }
+        }
+
+        // 1b) If no exact match, check accent-folded 0-edit joins (only on plausible word lengths <= 22).
+        if (bestExactK < 0) {
+            for (int k = maxK; k >= 2; --k) {
+                int suspCnt = 0;
+                int invCnt = 0;
+                bool allFn = true;
+                for (int t = 0; t < k; ++t) {
+                    if (isSusp[t]) ++suspCnt;
+                    if (!isValid[t]) ++invCnt;
+                    if (!isFn[t]) allFn = false;
+                }
+                if (allFn || !((invCnt >= 1 || suspCnt >= 2)) ||
+                    isSingleCharConjunction(lows[k - 1], m_impl->lang)) {
+                    continue;
+                }
+                const QString joined = buildJoined(k);
+                if (joined.size() < 6 || joined.size() > 22) {
+                    continue;
+                }
+                const QString fixed = m_impl->suggestBestLocked(joined);
+                if (fixed != joined && foldAccentsLower(fixed) == foldAccentsLower(joined)) {
+                    bestExactK = k;
+                    bestExactText = fixed;
+                    break;
                 }
             }
+        }
+
+        // 1c) If still no exact/accent match, allow conservative 1-edit recovery across split fragments
+        // (e.g. "in de pe diente e ideal" -> "independiente e ideal").
+        // Strictly forbids swallowing a leading/trailing strong function word so "e" in "... e ideal" stays separate!
+        if (bestExactK < 0) {
+            for (int k = maxK; k >= 2; --k) {
+                if (isFn[0] || isFn[k - 1]) {
+                    continue;
+                }
+                int suspCnt = 0;
+                int invCnt = 0;
+                for (int t = 0; t < k; ++t) {
+                    if (isSusp[t]) ++suspCnt;
+                    if (!isValid[t]) ++invCnt;
+                }
+                const bool strongEvidence = (invCnt >= 1 && k >= 2) || (suspCnt >= 2 && k >= 3);
+                if (!strongEvidence) {
+                    continue;
+                }
+                const QString joined = buildJoined(k);
+                if (joined.size() < 7 || joined.size() > 22) {
+                    continue;
+                }
+                const QString fixed = m_impl->suggestBestLocked(joined);
+                if (fixed != joined && editDistance(joined.toLower(), fixed.toLower()) == 1) {
+                    bestFuzzyK = k;
+                    bestFuzzyText = fixed;
+                    break;
+                }
+            }
+        }
+
+        if (bestExactK >= 2) {
+            toks[wordIdxs[0]].text = bestExactText;
+            toks.remove(wordIdxs[0] + 1, (bestExactK - 1) * 2);
+            continue;
+        }
+        if (bestFuzzyK >= 2) {
+            toks[wordIdxs[0]].text = bestFuzzyText;
+            toks.remove(wordIdxs[0] + 1, (bestFuzzyK - 1) * 2);
+            continue;
         }
         ++i;
     }

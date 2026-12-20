@@ -5461,6 +5461,15 @@ static void testHunspellSpellCorrectorEsAndEn() {
     REQUIRE(sc.correctLine(QStringLiteral("la casa esta cerca")) == QStringLiteral("la casa esta cerca"));  // valid Spanish demonstrative left intact
     REQUIRE(sc.correctLine(QStringLiteral("funcion")) == QStringLiteral("función"));
     REQUIRE(sc.correctLine(QStringLiteral("apli cacion")) == QStringLiteral("aplicación"));
+    // Multi-split word joining (including exact screenshot regression with missing 'n' + trailing conjunction 'e')
+    REQUIRE(sc.correctLine(QStringLiteral("in de pe diente e ideal")) == QStringLiteral("independiente e ideal"));
+    REQUIRE(sc.correctLine(QStringLiteral("in de pen diente")) == QStringLiteral("independiente"));
+    REQUIRE(sc.correctLine(QStringLiteral("Fuente de tensión")) == QStringLiteral("Fuente de tensión"));
+    REQUIRE(sc.correctLine(QStringLiteral("con fi gu ra cion")) == QStringLiteral("configuración"));
+    REQUIRE(sc.correctLine(QStringLiteral("te le co mu ni ca cio nes")) == QStringLiteral("telecomunicaciones"));
+    REQUIRE(sc.correctLine(QStringLiteral("de pen den cia")) == QStringLiteral("dependencia"));
+    REQUIRE(sc.correctLine(QStringLiteral("a la derecha")) == QStringLiteral("a la derecha"));
+    REQUIRE(sc.correctLine(QStringLiteral("en el mundo")) == QStringLiteral("en el mundo"));
     REQUIRE(sc.correctLine(QStringLiteral("TCP DNS OSI IPv4")) == QStringLiteral("TCP DNS OSI IPv4"));
 
     // Performance benchmark: 100 lines must finish very fast (cached lookups)
@@ -5479,6 +5488,7 @@ static void testHunspellSpellCorrectorEsAndEn() {
     REQUIRE(sc.correctLine(QStringLiteral("recieve")) == QStringLiteral("receive"));
     REQUIRE(sc.correctLine(QStringLiteral("in the house")) == QStringLiteral("in the house"));
     REQUIRE(sc.correctLine(QStringLiteral("net work")) == QStringLiteral("network"));
+    REQUIRE(sc.correctLine(QStringLiteral("in de pen dent")) == QStringLiteral("independent"));
 
     std::cout << "[PASS] testHunspellSpellCorrectorEsAndEn (100 lines=" << ms << "ms)\n";
 }

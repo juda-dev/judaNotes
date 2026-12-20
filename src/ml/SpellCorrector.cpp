@@ -459,13 +459,18 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
         int bestFuzzyK = -1;
         QString bestFuzzyText;
 
-        // 1a) Longest EXACT dictionary match first (O(1) hash lookup, zero Hunspell suggest cost!).
+        // 1a) Longest EXACT or accent-folded 0-edit dictionary match first (skips long valid words in suggest()).
+        // Checking accent-folded per-k ensures "con fi gu ra cion" -> "configuración" (k=5) beats "configura" (k=4).
         for (int k = maxK; k >= 2; --k) {
             int suspCnt = 0;
+            int invCnt = 0;
             bool allFn = true;
+            bool hasLongValid = false;
             for (int t = 0; t < k; ++t) {
                 if (isSusp[t]) ++suspCnt;
+                if (!isValid[t]) ++invCnt;
                 if (!isFn[t]) allFn = false;
+                if (isValid[t] && lows[t].size() >= 7) hasLongValid = true;
             }
             if (suspCnt == 0 || allFn) {
                 continue;
@@ -485,27 +490,8 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
                 bestExactText = joined;
                 break;
             }
-        }
-
-        // 1b) If no exact match, check accent-folded 0-edit joins (only on plausible word lengths <= 22).
-        if (bestExactK < 0) {
-            for (int k = maxK; k >= 2; --k) {
-                int suspCnt = 0;
-                int invCnt = 0;
-                bool allFn = true;
-                for (int t = 0; t < k; ++t) {
-                    if (isSusp[t]) ++suspCnt;
-                    if (!isValid[t]) ++invCnt;
-                    if (!isFn[t]) allFn = false;
-                }
-                if (allFn || !((invCnt >= 1 || suspCnt >= 2)) ||
-                    isSingleCharConjunction(lows[k - 1], m_impl->lang)) {
-                    continue;
-                }
-                const QString joined = buildJoined(k);
-                if (joined.size() < 6 || joined.size() > 22) {
-                    continue;
-                }
+            if (!hasLongValid && (invCnt >= 1 || suspCnt >= 2) && joined.size() >= 6 && joined.size() <= 22 &&
+                !isSingleCharConjunction(lows[k - 1], m_impl->lang)) {
                 const QString fixed = m_impl->suggestBestLocked(joined);
                 if (fixed != joined && foldAccentsLower(fixed) == foldAccentsLower(joined)) {
                     bestExactK = k;
@@ -515,7 +501,7 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
             }
         }
 
-        // 1c) If still no exact/accent match, allow conservative 1-edit recovery across split fragments
+        // 1b) If still no exact/accent match, allow conservative 1-edit recovery across split fragments
         // (e.g. "in de pe diente e ideal" -> "independiente e ideal").
         // Strictly forbids swallowing a leading/trailing strong function word so "e" in "... e ideal" stays separate!
         if (bestExactK < 0) {
@@ -525,11 +511,13 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
                 }
                 int suspCnt = 0;
                 int invCnt = 0;
+                bool hasLongValid = false;
                 for (int t = 0; t < k; ++t) {
                     if (isSusp[t]) ++suspCnt;
                     if (!isValid[t]) ++invCnt;
+                    if (isValid[t] && lows[t].size() >= 7) hasLongValid = true;
                 }
-                const bool strongEvidence = (invCnt >= 1 && k >= 2) || (suspCnt >= 2 && k >= 3);
+                const bool strongEvidence = !hasLongValid && ((invCnt >= 1 && k >= 2) || (suspCnt >= 2 && k >= 3));
                 if (!strongEvidence) {
                     continue;
                 }

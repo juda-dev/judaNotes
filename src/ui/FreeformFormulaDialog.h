@@ -54,7 +54,8 @@ public:
     void setSheetSnapshot(const QPixmap& snapshot);
     void setSheetPageContext(const QPixmap& fullPageSnapshot,
                              const QSizeF& pageSizePt,
-                             const QPointF& initialAnchorPt);
+                             const QPointF& initialAnchorPt,
+                             bool editSingleMode = false);
     bool hasSheetSnapshot() const;
     QRect sheetInkCropRect() const;
 

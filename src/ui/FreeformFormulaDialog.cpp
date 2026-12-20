@@ -1801,10 +1801,12 @@ void FreeformFormulaDialog::setSheetSnapshot(const QPixmap& snapshot) {
 
 void FreeformFormulaDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
                                                 const QSizeF& pageSizePt,
-                                                const QPointF& initialAnchorPt) {
+                                                const QPointF& initialAnchorPt,
+                                                bool editSingleMode) {
     if (!m_sheetPanel || !m_btnToggleSheet) {
         return;
     }
+    m_sheetPanel->setEditSingleMode(editSingleMode);
     m_sheetPanel->setPageComposeContext(fullPageSnapshot, pageSizePt, initialAnchorPt);
     m_btnToggleSheet->setVisible(true);
     m_btnToggleSheet->setChecked(true);

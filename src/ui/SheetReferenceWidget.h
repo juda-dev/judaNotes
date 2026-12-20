@@ -144,6 +144,7 @@ public:
     explicit SheetReferencePanel(QWidget* parent = nullptr);
 
     void setComposeMode(bool enabled);
+    void setEditSingleMode(bool enabled);
     void setSnapshot(const QPixmap& snapshot);
     void setPageComposeContext(const QPixmap& fullPageSnapshot,
                                const QSizeF& pageSizePt,
@@ -171,6 +172,7 @@ private:
     QPushButton* m_btnCommit = nullptr;
     QToolButton* m_btnClearPieces = nullptr;
     QToolButton* m_btnReset = nullptr;
+    bool m_editSingleMode = false;
 };
 
 }  // namespace judanotes

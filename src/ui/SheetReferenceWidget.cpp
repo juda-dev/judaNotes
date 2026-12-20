@@ -712,12 +712,19 @@ void SheetReferencePanel::setComposeMode(bool enabled) {
         m_viewer->setComposeMode(enabled);
     }
     if (m_lblTitle) {
-        m_lblTitle->setText(
-            enabled ? QStringLiteral("Tu hoja (clic ubica · arrastra pieza o sube/baja verticalmente · clic en verde edita)")
-                    : QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"));
+        if (enabled && m_editSingleMode) {
+            m_lblTitle->setText(
+                QStringLiteral("Tu hoja (sube/baja verticalmente · arrastra el cuadro azul si deseas reubicarlo)"));
+        } else if (enabled) {
+            m_lblTitle->setText(
+                QStringLiteral("Tu hoja (clic ubica · arrastra pieza o sube/baja verticalmente · clic en verde edita)"));
+        } else {
+            m_lblTitle->setText(
+                QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"));
+        }
     }
-    if (m_btnCommit) m_btnCommit->setVisible(enabled);
-    if (m_btnClearPieces) m_btnClearPieces->setVisible(enabled);
+    if (m_btnCommit) m_btnCommit->setVisible(enabled && !m_editSingleMode);
+    if (m_btnClearPieces) m_btnClearPieces->setVisible(enabled && !m_editSingleMode);
     if (m_btnScrollUp) m_btnScrollUp->setVisible(enabled);
     if (m_btnScrollDown) m_btnScrollDown->setVisible(enabled);
     if (m_btnAutoCrop) m_btnAutoCrop->setVisible(!enabled);
@@ -725,6 +732,11 @@ void SheetReferencePanel::setComposeMode(bool enabled) {
     if (m_btnZoomIn) m_btnZoomIn->setVisible(!enabled);
     if (m_btnReset) m_btnReset->setText(enabled ? QStringLiteral("Centrar") : QStringLiteral("Restablecer"));
     syncComposeControls();
+}
+
+void SheetReferencePanel::setEditSingleMode(bool enabled) {
+    m_editSingleMode = enabled;
+    setComposeMode(m_viewer ? m_viewer->isComposeMode() : true);
 }
 
 void SheetReferencePanel::syncComposeControls() {

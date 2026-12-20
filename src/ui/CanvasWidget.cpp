@@ -1770,8 +1770,12 @@ void CanvasWidget::renderPageItems(QPainter& p,
                                    const Page& pg,
                                    bool onlySelected,
                                    bool excludeSelected,
-                                   const QRectF* clipPageRect) const {
+                                   const QRectF* clipPageRect,
+                                   const QSet<uint64_t>* extraSkipIds) const {
     auto wantStroke = [&](const Stroke& s) {
+        if (extraSkipIds && extraSkipIds->contains(s.id)) {
+            return false;
+        }
         if (onlySelected || excludeSelected) {
             const bool sel = m_selectedStrokeIds.contains(s.id);
             if (onlySelected ? !sel : sel) return false;
@@ -1782,6 +1786,9 @@ void CanvasWidget::renderPageItems(QPainter& p,
         return true;
     };
     auto wantWordHighlight = [&](const WordHighlight& wh) {
+        if (extraSkipIds && extraSkipIds->contains(wh.id)) {
+            return false;
+        }
         if (onlySelected || excludeSelected) {
             const bool sel = m_selectedWordHighlightIds.contains(wh.id);
             if (onlySelected ? !sel : sel) return false;
@@ -1792,6 +1799,9 @@ void CanvasWidget::renderPageItems(QPainter& p,
         return true;
     };
     auto wantText = [&](const TextItem& t) {
+        if (extraSkipIds && extraSkipIds->contains(t.id)) {
+            return false;
+        }
         if (m_editingTextId != 0 && t.id == m_editingTextId) {
             return false;
         }
@@ -1805,6 +1815,9 @@ void CanvasWidget::renderPageItems(QPainter& p,
         return true;
     };
     auto wantMath = [&](const MathItem& m) {
+        if (extraSkipIds && extraSkipIds->contains(m.id)) {
+            return false;
+        }
         if (onlySelected || excludeSelected) {
             const bool sel = m_selectedMathIds.contains(m.id);
             if (onlySelected ? !sel : sel) return false;
@@ -2017,6 +2030,10 @@ void CanvasWidget::ensurePageCache(int pageIdx) {
 }
 
 QPixmap CanvasWidget::renderThumbnail(int pageIndex, const QSize& maxSize) {
+    return renderThumbnailImpl(pageIndex, maxSize, nullptr);
+}
+
+QPixmap CanvasWidget::renderThumbnailImpl(int pageIndex, const QSize& maxSize, const QSet<uint64_t>* skipIds) {
     if (!m_notebook || pageIndex < 0 || pageIndex >= m_notebook->pages.size()) {
         return {};
     }
@@ -2037,7 +2054,7 @@ QPixmap CanvasWidget::renderThumbnail(int pageIndex, const QSize& maxSize) {
 
     p.save();
     p.scale(scale, scale);
-    renderPageItems(p, pg, /*onlySelected=*/false, /*excludeSelected=*/false);
+    renderPageItems(p, pg, /*onlySelected=*/false, /*excludeSelected=*/false, nullptr, skipIds);
     p.restore();
 
     p.setPen(QColor(180, 190, 205));
@@ -4461,7 +4478,8 @@ bool CanvasWidget::wrapSelectedMathInDelimiters(const QString& openDelim, const 
 
 QPixmap CanvasWidget::renderPageComposeSnapshot(int targetWidthPx,
                                                   QSizeF* pageSizePtOut,
-                                                  QPointF* initialAnchorPtOut) {
+                                                  QPointF* initialAnchorPtOut,
+                                                  const QSet<uint64_t>& excludeItemIds) {
     if (!m_notebook || m_notebook->pages.isEmpty()) {
         return {};
     }
@@ -4506,7 +4524,7 @@ QPixmap CanvasWidget::renderPageComposeSnapshot(int targetWidthPx,
     }
     const int reqW = std::clamp(targetWidthPx, 480, 1600);
     const int reqH = std::max(300, static_cast<int>(std::round(reqW * (pg.height / std::max(100.0, pg.width)))));
-    return renderThumbnail(pgIdx, QSize(reqW, reqH));
+    return renderThumbnailImpl(pgIdx, QSize(reqW, reqH), excludeItemIds.isEmpty() ? nullptr : &excludeItemIds);
 }
 
 QPixmap CanvasWidget::grabVisibleSheetFragment() {
@@ -4878,7 +4896,7 @@ bool CanvasWidget::replaceSelectedTextsWithItem(int pageIdx,
         if (t.id == anchorId && keepNonEmpty) {
             TextItem updated = replacement;
             updated.id = t.id;
-            updated.pos = anchorPos;
+            updated.pos = (!replacement.pos.isNull() ? replacement.pos : anchorPos);
             if (updated.fontFamily.isEmpty()) {
                 updated.fontFamily = m_textFontFamily;
             }

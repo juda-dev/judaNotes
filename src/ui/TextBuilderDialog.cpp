@@ -225,6 +225,9 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
 
     m_sheetPanel = new SheetReferencePanel(m_vSplitter);
     m_sheetPanel->setComposeMode(true);
+    if (editExistingMode) {
+        m_sheetPanel->setEditSingleMode(true);
+    }
     if (m_sheetPanel->commitButton()) {
         m_sheetPanel->commitButton()->setObjectName(QStringLiteral("btnTextBuilderCommitPiece"));
     }
@@ -540,27 +543,29 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     inkLay->setContentsMargins(9, 8, 9, 8);
     inkLay->setSpacing(6);
 
+    auto* inkHeader = new QHBoxLayout();
+    inkHeader->setSpacing(6);
     auto* lblInkTitle = new QLabel(QStringLiteral("Escribir texto a mano (lápiz o ratón):"), grpInk);
     lblInkTitle->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
-    inkLay->addWidget(lblInkTitle);
-
-    m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumSize(360, 170);
-    inkLay->addWidget(m_inkPad, 1);
-
-    auto* inkBtns = new QHBoxLayout();
     auto* btnRecInk = new QPushButton(QStringLiteral("Pasar al texto"), grpInk);
     btnRecInk->setObjectName(QStringLiteral("btnTextBuilderRecognizeInk"));
     btnRecInk->setFocusPolicy(Qt::NoFocus);
     btnRecInk->setEnabled(m_hwRecognizer && m_hwRecognizer->isReady());
     btnRecInk->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; padding: 5px 10px; }"
+        "QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; padding: 4px 10px; }"
         "QPushButton:hover { background: #264c7d; }"));
     auto* btnClrInk = new QPushButton(QStringLiteral("Borrar trazo"), grpInk);
     btnClrInk->setFocusPolicy(Qt::NoFocus);
-    inkBtns->addWidget(btnRecInk);
-    inkBtns->addWidget(btnClrInk);
-    inkLay->addLayout(inkBtns);
+    inkHeader->addWidget(lblInkTitle);
+    inkHeader->addStretch(1);
+    inkHeader->addWidget(btnRecInk);
+    inkHeader->addWidget(btnClrInk);
+    inkLay->addLayout(inkHeader);
+
+    m_inkPad = new MiniInkPadWidget(grpInk);
+    m_inkPad->setMinimumSize(360, 185);
+    m_inkPad->setMaximumHeight(16777215);
+    inkLay->addWidget(m_inkPad, 1);
 
     m_lblInkHint = new QLabel(
         (m_hwRecognizer && m_hwRecognizer->isReady())
@@ -1001,6 +1006,9 @@ TextItem TextBuilderDialog::resultTextItem() const {
     item.fontFamily = m_fontFamily;
     item.fontSize = m_fontSizePt;
     item.color = m_baseInkColor;
+    if (m_sheetPanel && m_sheetPanel->viewer() && m_sheetPanel->viewer()->userPositionedActive()) {
+        item.pos = m_sheetPanel->viewer()->activeAnchorPos();
+    }
     if (!m_textEdit) {
         return item;
     }

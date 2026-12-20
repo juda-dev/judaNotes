@@ -14,7 +14,8 @@ namespace judanotes {
 
 MiniInkPadWidget::MiniInkPadWidget(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("miniInkPadCanvas"));
-    setFixedHeight(86);
+    setMinimumHeight(86);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAttribute(Qt::WA_TabletTracking, true);
     setMouseTracking(true);
     setCursor(Qt::CrossCursor);
@@ -37,10 +38,15 @@ void MiniInkPadWidget::paintEvent(QPaintEvent*) {
     p.setPen(QPen(QColor(86, 98, 120), 1.2));
     p.drawRoundedRect(r, 6.0, 6.0);
 
-    // Baseline & faint guide rule
+    // Baseline & faint guide rule (draw 2 writing baselines when expanded tall in TextBuilderDialog)
     p.setPen(QPen(QColor(218, 226, 240), 1.0, Qt::DashLine));
-    const double baseY = height() * 0.72;
-    p.drawLine(QPointF(10.0, baseY), QPointF(width() - 10.0, baseY));
+    if (height() >= 135) {
+        p.drawLine(QPointF(10.0, height() * 0.38), QPointF(width() - 10.0, height() * 0.38));
+        p.drawLine(QPointF(10.0, height() * 0.76), QPointF(width() - 10.0, height() * 0.76));
+    } else {
+        const double baseY = height() * 0.72;
+        p.drawLine(QPointF(10.0, baseY), QPointF(width() - 10.0, baseY));
+    }
 
     if (m_strokes.isEmpty() && !m_drawing) {
         p.setPen(QColor(156, 165, 180));

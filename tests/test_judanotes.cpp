@@ -5237,9 +5237,9 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* inkPad = tdlg.findChild<MiniInkPadWidget*>();
         REQUIRE(sv && btnCommit && ed && toolsTabs && toolsTabs->count() == 2 && inkPad);
 
-        // Handwriting ink pad inside TextBuilderDialog is now wide & tall for long handwritten text
+        // Handwriting ink pad inside TextBuilderDialog expands smoothly across the entire right card
         REQUIRE(inkPad->width() >= 360);
-        REQUIRE(inkPad->height() >= 150);
+        REQUIRE(inkPad->height() >= 210);
 
         for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(b->height() >= 24);
@@ -5301,6 +5301,38 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         canvas.insertComposedTextItems(tItems, true);
         REQUIRE(nb.pages[0].texts.size() == 2);
         REQUIRE(std::abs(nb.pages[0].texts[1].pos.y() - 210.0) < 1.0);
+
+        // 3) Edit existing selected text: snapshot MUST exclude edited ID so Tu hoja never shows double overlapping ghost text,
+        //    and editExistingMode hides multi-piece commit button while preserving position unless dragged.
+        const uint64_t editId = nb.pages[0].texts[0].id;
+        QSizeF editPgSz(612.0, 792.0);
+        QPointF editAnchor = nb.pages[0].texts[0].pos;
+        const QPixmap cleanBgPix = canvas.renderPageComposeSnapshot(1100, &editPgSz, nullptr, QSet<uint64_t>{editId});
+        {
+            const QImage bimg = cleanBgPix.toImage();
+            const double sc = static_cast<double>(bimg.width()) / editPgSz.width();
+            int oldTextInkPx = 0;
+            const int x0 = std::max(0, static_cast<int>((editAnchor.x() - 2.0) * sc));
+            const int x1 = std::min(bimg.width() - 1, static_cast<int>((editAnchor.x() + 65.0) * sc));
+            const int y0 = std::max(0, static_cast<int>((editAnchor.y() - 2.0) * sc));
+            const int y1 = std::min(bimg.height() - 1, static_cast<int>((editAnchor.y() + 22.0) * sc));
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    if (bimg.pixelColor(x, y).lightness() < 150) {
+                        ++oldTextInkPx;
+                    }
+                }
+            }
+            REQUIRE(oldTextInkPx == 0);
+        }
+        TextBuilderDialog editDlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0, nullptr, nb.pages[0].texts[0], true);
+        editDlg.setSheetPageContext(cleanBgPix, editPgSz, editAnchor);
+        editDlg.resize(1100, 735);
+        editDlg.show();
+        QApplication::processEvents();
+        auto* editCommitBtn = editDlg.findChild<QPushButton*>(QStringLiteral("btnTextBuilderCommitPiece"));
+        REQUIRE(editCommitBtn && !editCommitBtn->isVisible());
+
         canvas.undoStack()->undo();
         REQUIRE(nb.pages[0].texts.isEmpty());
     }

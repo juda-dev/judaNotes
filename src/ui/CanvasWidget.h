@@ -127,7 +127,8 @@ public:
     QPixmap grabVisibleSheetFragment();
     QPixmap renderPageComposeSnapshot(int targetWidthPx,
                                       QSizeF* pageSizePtOut = nullptr,
-                                      QPointF* initialAnchorPtOut = nullptr);
+                                      QPointF* initialAnchorPtOut = nullptr,
+                                      const QSet<uint64_t>& excludeItemIds = {});
 
     /// Inserts an image onto the visible center of the current page and selects it.
     void insertImage(const QImage& img);
@@ -217,7 +218,9 @@ private:
     void patchPageCacheArea(int pageIdx, const QRectF& pageArea);
     void renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect);
     void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected,
-                         const QRectF* clipPageRect = nullptr) const;
+                         const QRectF* clipPageRect = nullptr,
+                         const QSet<uint64_t>* extraSkipIds = nullptr) const;
+    QPixmap renderThumbnailImpl(int pageIndex, const QSize& maxSize, const QSet<uint64_t>* skipIds);
     void prepareSelectionDragCache(int pageIdx);
     void renderStroke(QPainter& p, const Stroke& s) const;
     void renderTextItem(QPainter& p, const TextItem& t, double pageWidth) const;

@@ -1,4 +1,5 @@
 #include "ui/CanvasWidget.h"
+#include "io/NotebookIO.h"
 #include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
 
@@ -546,6 +547,7 @@ void CanvasWidget::setNotebookSession(Notebook* nb,
     m_selectionPage = -1;
     clearSelection(false);
     m_pageCache.clear();
+    m_scaledImageCache.clear();
     m_clipboardBounds = QRectF();
     m_clipboardSourcePage = -1;
     m_hasTapSinceCopy = false;
@@ -634,6 +636,7 @@ void CanvasWidget::setRulersVisible(bool visible) {
     }
     m_showRulers = visible;
     m_pageCache.clear();
+    m_scaledImageCache.clear();
     if (m_zoomMode != ZoomMode::Manual && m_lastViewportSize.width() >= 120) {
         applyFitToViewport(m_lastViewportSize);
     } else {
@@ -863,6 +866,7 @@ void CanvasWidget::setZoom(double z) {
     }
     m_zoom = clamped;
     m_pageCache.clear();
+    m_scaledImageCache.clear();
     updateLayout();
     restoreViewportAnchor(anchor);
     if (m_inlineEditor) {
@@ -947,6 +951,7 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
     if (changed) {
         m_zoom = fitZoom;
         m_pageCache.clear();
+    m_scaledImageCache.clear();
     }
     updateLayout();
     restoreViewportAnchor(anchor);
@@ -963,6 +968,7 @@ void CanvasWidget::applyFitToViewport(QSize viewportSize) {
 
 void CanvasWidget::refreshAllPages() {
     m_pageCache.clear();
+    m_scaledImageCache.clear();
     if (m_zoomMode != ZoomMode::Manual && m_lastViewportSize.width() >= 120) {
         applyFitToViewport(m_lastViewportSize);
     } else {
@@ -1850,9 +1856,38 @@ void CanvasWidget::renderPageItems(QPainter& p,
 
     for (const auto& im : pg.images) {
         if (!im.image.isNull() && wantImage(im)) {
+            const double dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
+            const QTransform tf = p.worldTransform();
+            const double scaleX = std::hypot(tf.m11(), tf.m21());
+            const double scaleY = std::hypot(tf.m12(), tf.m22());
+            const int targetW = std::max(8, static_cast<int>(std::ceil(im.rect.width() * scaleX * dpr)));
+            const int targetH = std::max(8, static_cast<int>(std::ceil(im.rect.height() * scaleY * dpr)));
             p.save();
             p.setOpacity(im.opacity);
-            p.drawImage(im.rect, im.image);
+            if (im.id != 0 && (im.image.width() > targetW * 1.15 || im.image.height() > targetH * 1.15)) {
+                if (m_scaledImageCache.size() > 128) {
+                    m_scaledImageCache.clear();
+                }
+                auto it = m_scaledImageCache.find(im.id);
+                const bool needRebuild =
+                    it == m_scaledImageCache.end() ||
+                    std::abs(it->targetPx.width() - targetW) > std::max(16, targetW / 10) ||
+                    std::abs(it->targetPx.height() - targetH) > std::max(16, targetH / 10);
+                if (needRebuild) {
+                    ScaledImageCacheEntry entry;
+                    entry.targetPx = QSize(targetW, targetH);
+                    const QImage scaled = im.image.scaled(
+                        std::min(im.image.width(), targetW),
+                        std::min(im.image.height(), targetH),
+                        Qt::KeepAspectRatio,
+                        Qt::SmoothTransformation);
+                    entry.pixmap = QPixmap::fromImage(scaled);
+                    it = m_scaledImageCache.insert(im.id, std::move(entry));
+                }
+                p.drawPixmap(im.rect, it->pixmap, QRectF(it->pixmap.rect()));
+            } else {
+                p.drawImage(im.rect, im.image);
+            }
             p.restore();
         }
     }
@@ -1984,6 +2019,7 @@ void CanvasWidget::ensurePageCache(int pageIdx) {
     const double dpr = devicePixelRatioF();
     if (std::abs(dpr - m_cachedDpr) > 0.01) {
         m_pageCache.clear();
+    m_scaledImageCache.clear();
         m_cachedDpr = dpr;
     }
     if (m_pageCache.contains(pageIdx)) {
@@ -3329,10 +3365,11 @@ bool CanvasWidget::updateMathItem(int pageIdx, uint64_t mathId, const QString& n
     return false;
 }
 
-void CanvasWidget::insertImage(const QImage& img) {
-    if (img.isNull() || !m_notebook || m_notebook->pages.isEmpty()) {
+void CanvasWidget::insertImage(const QImage& rawImg) {
+    if (rawImg.isNull() || !m_notebook || m_notebook->pages.isEmpty()) {
         return;
     }
+    const QImage img = NotebookIO::optimizeImage(rawImg, 1600);
     const int pgIdx = visibleCenterPage();
     Page& pg = m_notebook->pages[pgIdx];
     Page before = pg;

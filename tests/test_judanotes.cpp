@@ -15,6 +15,7 @@
 #include "ui/TextBuilderDialog.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -5340,6 +5341,107 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
     std::cout << "[PASS] testSheetLineComposerAndStreamlinedToolbar\n";
 }
 
+static void testZipWebpJdnoteOptimizationAndLegacyCompat() {
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+
+    // 1. Oversized realistic photo downscales cleanly to <= 1600 px long edge
+    QImage bigPhoto(2400, 1800, QImage::Format_RGB32);
+    for (int y = 0; y < bigPhoto.height(); ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(bigPhoto.scanLine(y));
+        const int gy = (y * 255) / bigPhoto.height();
+        for (int x = 0; x < bigPhoto.width(); ++x) {
+            const int gx = (x * 255) / bigPhoto.width();
+            const int noise = ((x * 37 + y * 17) ^ (x * y)) & 0x1F;
+            row[x] = qRgb(std::clamp(gx + noise, 0, 255),
+                          std::clamp(gy + noise, 0, 255),
+                          std::clamp(((gx + gy) >> 1) + noise, 0, 255));
+        }
+    }
+    const QImage optPhoto = NotebookIO::optimizeImage(bigPhoto, 1600);
+    REQUIRE(std::max(optPhoto.width(), optPhoto.height()) == 1600);
+    REQUIRE(std::abs(double(optPhoto.width()) / optPhoto.height() - 2400.0 / 1800.0) < 0.02);
+
+    // 2. Save ZIP v3 notebook with duplicate bigPhoto references (deduplication test)
+    Notebook nb;
+    nb.title = QStringLiteral("ZipOptTest");
+    Page pg1;
+    ImageItem im1; im1.id = nextItemId(); im1.rect = QRectF(40, 40, 260, 195); im1.image = bigPhoto;
+    ImageItem im2; im2.id = nextItemId(); im2.rect = QRectF(40, 260, 260, 195); im2.image = bigPhoto;
+    pg1.images.push_back(im1);
+    pg1.images.push_back(im2);
+    TextItem ti; ti.id = nextItemId(); ti.pos = QPointF(60, 500); ti.text = QStringLiteral("Subred IPv4 CIDR");
+    pg1.texts.push_back(ti);
+    nb.pages.push_back(pg1);
+
+    const QString zipPath = tmpDir.filePath(QStringLiteral("opt_v3.jdnote"));
+    QString err;
+    REQUIRE(NotebookIO::saveNotebook(zipPath, nb, &err));
+    REQUIRE(NotebookIO::isZipContainer(zipPath));
+
+    // Confirm ZIP v3 with 2 refs to bigPhoto is WAY smaller than a single raw PNG, AND deduplicated (2 refs ~ 1 ref)
+    QByteArray rawPng;
+    {
+        QBuffer buf(&rawPng); buf.open(QIODevice::WriteOnly); bigPhoto.save(&buf, "PNG");
+    }
+    const qint64 zipSize = QFileInfo(zipPath).size();
+    REQUIRE(zipSize < rawPng.size() / 4);
+
+    Notebook nbSingle = nb;
+    nbSingle.pages[0].images.resize(1);
+    const QString zipSinglePath = tmpDir.filePath(QStringLiteral("opt_v3_single.jdnote"));
+    REQUIRE(NotebookIO::saveNotebook(zipSinglePath, nbSingle, &err));
+    const qint64 singleSize = QFileInfo(zipSinglePath).size();
+    REQUIRE(std::abs(zipSize - singleSize) < 256);  // Content-hash dedup adds ~0 bytes for duplicate image!
+    QFile::remove(zipSinglePath);
+
+    // 3. Roundtrip load restores both images + text accurately
+    Notebook loaded;
+    REQUIRE(NotebookIO::loadNotebook(zipPath, loaded, &err));
+    REQUIRE(loaded.title == QStringLiteral("ZipOptTest"));
+    REQUIRE(loaded.pages.size() == 1);
+    REQUIRE(loaded.pages[0].images.size() == 2);
+    REQUIRE(std::max(loaded.pages[0].images[0].image.width(), loaded.pages[0].images[0].image.height()) == 1600);
+    REQUIRE(loaded.pages[0].images[0].rect == im1.rect);
+    REQUIRE(loaded.pages[0].texts.size() == 1);
+    REQUIRE(loaded.pages[0].texts[0].text == QStringLiteral("Subred IPv4 CIDR"));
+
+    // 4. Fast manifest-only search locates text inside ZIP v3 without needing image decoding
+    const auto hits = NotebookIO::searchNotebooks(tmpDir.path(), QStringLiteral("cidr"));
+    REQUIRE(hits.size() == 1);
+    REQUIRE(hits[0].pageIndex == 0);
+    REQUIRE(hits[0].matchKind == QStringLiteral("Texto"));
+
+    // 5. Legacy raw JSON v2 backward compatibility
+    const QString legacyPath = tmpDir.filePath(QStringLiteral("legacy_v2.jdnote"));
+    {
+        QByteArray tinyPng;
+        QImage tiny(32, 24, QImage::Format_ARGB32);
+        tiny.fill(QColor(50, 120, 200, 180));
+        QBuffer buf(&tinyPng); buf.open(QIODevice::WriteOnly); tiny.save(&buf, "PNG");
+        const QString json = QStringLiteral(
+            "{\"format\":\"jdnote\",\"version\":2,\"title\":\"LegacyNB\",\"pages\":["
+            "{\"background\":\"blank\",\"width\":612,\"height\":792,\"gridSize\":18,"
+            "\"images\":[{\"x\":50,\"y\":50,\"w\":64,\"h\":48,\"opacity\":1.0,\"png\":\"%1\"}],"
+            "\"texts\":[{\"x\":50,\"y\":120,\"text\":\"Heredado\",\"fontSize\":15,\"fontFamily\":\"Coming Soon\",\"color\":\"#ff121620\"}],"
+            "\"strokes\":[],\"wordHighlights\":[],\"maths\":[],\"planes\":[]}]}")
+            .arg(QString::fromLatin1(tinyPng.toBase64()));
+        QFile f(legacyPath);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(json.toUtf8());
+    }
+    REQUIRE(!NotebookIO::isZipContainer(legacyPath));
+    Notebook legacyLoaded;
+    REQUIRE(NotebookIO::loadNotebook(legacyPath, legacyLoaded, &err));
+    REQUIRE(legacyLoaded.title == QStringLiteral("LegacyNB"));
+    REQUIRE(legacyLoaded.pages[0].images.size() == 1);
+    REQUIRE(legacyLoaded.pages[0].images[0].image.width() == 32);
+    REQUIRE(legacyLoaded.pages[0].texts[0].text == QStringLiteral("Heredado"));
+
+    std::cout << "[PASS] testZipWebpJdnoteOptimizationAndLegacyCompat (zip=" << zipSize
+              << " B vs 1 raw PNG=" << rawPng.size() << " B)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5382,6 +5484,7 @@ int main(int argc, char* argv[]) {
     testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus();
     testEditSelectedFormulaAndTextBuilderDialog();
     testSheetLineComposerAndStreamlinedToolbar();
+    testZipWebpJdnoteOptimizationAndLegacyCompat();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

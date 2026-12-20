@@ -28,6 +28,17 @@ public:
     static bool saveNotebook(const QString& filePath, const Notebook& nb, QString* errorOut = nullptr);
     static bool loadNotebook(const QString& filePath, Notebook& nbOut, QString* errorOut = nullptr);
 
+    /// Returns true if filePath starts with a ZIP archive header (jdnote v3 container).
+    static bool isZipContainer(const QString& filePath);
+
+    /// Downscales oversized images to at most maxLongEdgePx (default 1600 px) with smooth resampling
+    /// so notebooks stay compact and fast with no visible loss at print/screen sizes.
+    static QImage optimizeImage(const QImage& img, int maxLongEdgePx = 1600);
+
+    /// Encodes an image to the smallest efficient asset bytes (WebP q82/q88, or PNG fallback if smaller).
+    static bool encodeOptimizedMedia(const QImage& img, QString& extOut, QByteArray& bytesOut,
+                                     int maxLongEdgePx = 1600);
+
     static bool exportPdf(const QString& pdfPath, const Notebook& nb, QString* errorOut = nullptr);
 
     /// Returns number of pages in a PDF file (or -1 on error).

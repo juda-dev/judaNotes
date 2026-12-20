@@ -4,9 +4,11 @@
 #include "model/PlaneRenderer.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QImageWriter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,9 +16,14 @@
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QSaveFile>
+#include <QTemporaryFile>
 #include <poppler/qt6/poppler-qt6.h>
+#include <zip.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
 
 namespace judanotes {
@@ -50,15 +57,91 @@ BackgroundKind stringToBackground(const QString& s) {
     return BackgroundKind::Blank;
 }
 
-QString encodeImagePngBase64(const QImage& img) {
-    if (img.isNull()) {
-        return {};
+bool imageHasMeaningfulAlpha(const QImage& img) {
+    if (!img.hasAlphaChannel()) {
+        return false;
     }
+    const QImage rgba = (img.format() == QImage::Format_RGBA8888 || img.format() == QImage::Format_ARGB32)
+                            ? img
+                            : img.convertToFormat(QImage::Format_ARGB32);
+    const int w = rgba.width();
+    const int h = rgba.height();
+    for (int y = 0; y < h; ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(rgba.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (qAlpha(line[x]) < 250) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+QByteArray encodeImageFormat(const QImage& img, const char* fmt, int quality) {
     QByteArray bytes;
     QBuffer buf(&bytes);
     buf.open(QIODevice::WriteOnly);
-    img.save(&buf, "PNG");
-    return QString::fromLatin1(bytes.toBase64());
+    QImageWriter writer(&buf, fmt);
+    if (quality >= 0) {
+        writer.setQuality(quality);
+    }
+    if (!writer.write(img)) {
+        return {};
+    }
+    return bytes;
+}
+
+QByteArray readZipEntry(zip_t* za, const char* name) {
+    zip_stat_t st;
+    if (zip_stat(za, name, 0, &st) != 0 || (st.valid & ZIP_STAT_SIZE) == 0) {
+        return {};
+    }
+    if (st.size > 256ULL * 1024ULL * 1024ULL) {
+        return {};
+    }
+    zip_file_t* zf = zip_fopen(za, name, 0);
+    if (!zf) {
+        return {};
+    }
+    QByteArray out(static_cast<qsizetype>(st.size), Qt::Uninitialized);
+    zip_uint64_t total = 0;
+    while (total < st.size) {
+        const zip_int64_t n = zip_fread(zf, out.data() + total, st.size - total);
+        if (n <= 0) {
+            break;
+        }
+        total += static_cast<zip_uint64_t>(n);
+    }
+    zip_fclose(zf);
+    out.resize(static_cast<qsizetype>(total));
+    return out;
+}
+
+bool addZipEntry(zip_t* za, const QByteArray& entryName, const QByteArray& payload,
+                 zip_int32_t compMethod, zip_uint32_t compFlags, QString* errorOut) {
+    // Allocate a persistent copy managed by libzip (freep=1).
+    void* buf = std::malloc(static_cast<size_t>(std::max<qsizetype>(1, payload.size())));
+    if (!buf) {
+        if (errorOut) *errorOut = QStringLiteral("Memoria insuficiente al empaquetar .jdnote.");
+        return false;
+    }
+    if (!payload.isEmpty()) {
+        std::memcpy(buf, payload.constData(), static_cast<size_t>(payload.size()));
+    }
+    zip_source_t* src = zip_source_buffer(za, buf, static_cast<zip_uint64_t>(payload.size()), 1);
+    if (!src) {
+        std::free(buf);
+        if (errorOut) *errorOut = QString::fromUtf8(zip_strerror(za));
+        return false;
+    }
+    const zip_int64_t idx = zip_file_add(za, entryName.constData(), src, ZIP_FL_OVERWRITE | ZIP_FL_ENC_UTF_8);
+    if (idx < 0) {
+        zip_source_free(src);
+        if (errorOut) *errorOut = QString::fromUtf8(zip_strerror(za));
+        return false;
+    }
+    zip_set_file_compression(za, static_cast<zip_uint64_t>(idx), compMethod, compFlags);
+    return true;
 }
 
 QImage decodeImageBase64(const QString& b64) {
@@ -68,6 +151,33 @@ QImage decodeImageBase64(const QString& b64) {
     QImage img;
     img.loadFromData(QByteArray::fromBase64(b64.toLatin1()));
     return img;
+}
+
+QImage decodeImageFromObj(const QJsonObject& obj,
+                          const QString& assetKey,
+                          const QString& legacyB64Key,
+                          zip_t* za,
+                          QHash<QString, QImage>& assetCache) {
+    if (za && obj.contains(assetKey)) {
+        const QString assetName = obj.value(assetKey).toString();
+        if (!assetName.isEmpty()) {
+            auto it = assetCache.constFind(assetName);
+            if (it != assetCache.constEnd()) {
+                return it.value();
+            }
+            const QByteArray bytes = readZipEntry(za, assetName.toUtf8().constData());
+            QImage img;
+            if (!bytes.isEmpty() && img.loadFromData(bytes)) {
+                assetCache.insert(assetName, img);
+                return img;
+            }
+        }
+    }
+    const QString b64 = obj.value(legacyB64Key).toString();
+    if (!b64.isEmpty()) {
+        return decodeImageBase64(b64);
+    }
+    return {};
 }
 
 void drawPageBackgroundForPdf(QPainter& p, const Page& page) {
@@ -183,11 +293,75 @@ void drawStrokeForPdf(QPainter& p, const Stroke& s) {
 
 }  // namespace
 
+bool NotebookIO::isZipContainer(const QString& filePath) {
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray hdr = f.read(4);
+    return hdr.size() == 4 && hdr[0] == 'P' && hdr[1] == 'K' && hdr[2] == 0x03 && hdr[3] == 0x04;
+}
+
+QImage NotebookIO::optimizeImage(const QImage& img, int maxLongEdgePx) {
+    if (img.isNull()) {
+        return {};
+    }
+    const int cap = std::max(256, maxLongEdgePx);
+    const int longEdge = std::max(img.width(), img.height());
+    if (longEdge <= cap) {
+        return img;
+    }
+    return img.scaled(cap, cap, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+bool NotebookIO::encodeOptimizedMedia(const QImage& img, QString& extOut, QByteArray& bytesOut, int maxLongEdgePx) {
+    if (img.isNull()) {
+        return false;
+    }
+    const QImage scaled = optimizeImage(img, maxLongEdgePx);
+    const bool hasAlpha = imageHasMeaningfulAlpha(scaled);
+
+    // WebP gives dramatically smaller files with visually indistinguishable quality on photos & notes.
+    QByteArray webpBytes = encodeImageFormat(scaled, "WEBP", hasAlpha ? 88 : 82);
+    // Keep PNG when WebP isn't available or for tiny flat diagrams where lossless PNG wins in size.
+    QByteArray pngBytes;
+    if (webpBytes.isEmpty() || (scaled.width() * scaled.height() <= 900 * 900)) {
+        pngBytes = encodeImageFormat(scaled, "PNG", -1);
+    }
+
+    if (!webpBytes.isEmpty() && (pngBytes.isEmpty() || webpBytes.size() <= pngBytes.size())) {
+        extOut = QStringLiteral("webp");
+        bytesOut = std::move(webpBytes);
+        return true;
+    }
+    if (!pngBytes.isEmpty()) {
+        extOut = QStringLiteral("png");
+        bytesOut = std::move(pngBytes);
+        return true;
+    }
+    return false;
+}
+
 bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QString* errorOut) {
     QJsonObject root;
     root[QStringLiteral("format")] = QStringLiteral("jdnote");
-    root[QStringLiteral("version")] = 2;
+    root[QStringLiteral("version")] = 3;
     root[QStringLiteral("title")] = nb.title;
+
+    QHash<QString, QByteArray> mediaEntries;  // "media/<hash>.<ext>" -> encoded bytes
+    auto registerMedia = [&](const QImage& img, int maxEdge) -> QString {
+        QString ext;
+        QByteArray bytes;
+        if (!encodeOptimizedMedia(img, ext, bytes, maxEdge)) {
+            return {};
+        }
+        const QByteArray digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(24);
+        const QString assetPath = QStringLiteral("media/%1.%2").arg(QString::fromLatin1(digest), ext);
+        if (!mediaEntries.contains(assetPath)) {
+            mediaEntries.insert(assetPath, std::move(bytes));
+        }
+        return assetPath;
+    };
 
     QJsonArray pagesArr;
     for (const auto& pg : nb.pages) {
@@ -204,12 +378,19 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             pObj[QStringLiteral("pdfPageIndex")] = pg.pdfPageIndex;
         }
         if (!pg.pdfFallbackImage.isNull()) {
-            pObj[QStringLiteral("pdfFallbackPng")] = encodeImagePngBase64(pg.pdfFallbackImage);
+            const QString asset = registerMedia(pg.pdfFallbackImage, 1650);
+            if (!asset.isEmpty()) {
+                pObj[QStringLiteral("pdfFallbackAsset")] = asset;
+            }
         }
 
         QJsonArray imagesArr;
         for (const auto& im : pg.images) {
             if (im.image.isNull()) {
+                continue;
+            }
+            const QString asset = registerMedia(im.image, 1600);
+            if (asset.isEmpty()) {
                 continue;
             }
             QJsonObject iObj;
@@ -218,7 +399,7 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             iObj[QStringLiteral("w")] = im.rect.width();
             iObj[QStringLiteral("h")] = im.rect.height();
             iObj[QStringLiteral("opacity")] = im.opacity;
-            iObj[QStringLiteral("png")] = encodeImagePngBase64(im.image);
+            iObj[QStringLiteral("asset")] = asset;
             imagesArr.append(iObj);
         }
         pObj[QStringLiteral("images")] = imagesArr;
@@ -376,42 +557,66 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
 
     QFileInfo fi(filePath);
     QDir().mkpath(fi.absolutePath());
-    QSaveFile out(filePath);
-    if (!out.open(QIODevice::WriteOnly)) {
+    const QString tmpPath = fi.absolutePath() + QStringLiteral("/.") + fi.fileName() +
+                            QStringLiteral(".tmp-%1").arg(reinterpret_cast<quintptr>(&nb), 0, 16);
+    QFile::remove(tmpPath);
+
+    int zipErr = 0;
+    zip_t* za = zip_open(tmpPath.toUtf8().constData(), ZIP_CREATE | ZIP_TRUNCATE, &zipErr);
+    if (!za) {
         if (errorOut) {
-            *errorOut = out.errorString();
+            zip_error_t ze;
+            zip_error_init_with_code(&ze, zipErr);
+            *errorOut = QString::fromUtf8(zip_error_strerror(&ze));
+            zip_error_fini(&ze);
         }
         return false;
     }
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    if (!out.commit()) {
-        if (errorOut) {
-            *errorOut = out.errorString();
+
+    const QByteArray manifestBytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    bool ok = addZipEntry(za, "manifest.json", manifestBytes, ZIP_CM_DEFLATE, 6, errorOut);
+    if (ok) {
+        for (auto it = mediaEntries.constBegin(); it != mediaEntries.constEnd(); ++it) {
+            if (!addZipEntry(za, it.key().toUtf8(), it.value(), ZIP_CM_STORE, 0, errorOut)) {
+                ok = false;
+                break;
+            }
         }
+    }
+
+    if (ok) {
+        if (zip_close(za) != 0) {
+            if (errorOut) *errorOut = QString::fromUtf8(zip_strerror(za));
+            zip_discard(za);
+            QFile::remove(tmpPath);
+            return false;
+        }
+    } else {
+        zip_discard(za);
+        QFile::remove(tmpPath);
         return false;
+    }
+
+    // Atomic POSIX rename replaces destination safely even if target already exists.
+    if (std::rename(tmpPath.toUtf8().constData(), filePath.toUtf8().constData()) != 0) {
+        QFile::remove(filePath);
+        if (!QFile::rename(tmpPath, filePath)) {
+            if (errorOut) *errorOut = QStringLiteral("No se pudo reemplazar el archivo destino: %1").arg(filePath);
+            QFile::remove(tmpPath);
+            return false;
+        }
     }
     return true;
 }
 
-bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString* errorOut) {
-    QFile f(filePath);
-    if (!f.open(QIODevice::ReadOnly)) {
-        if (errorOut) {
-            *errorOut = f.errorString();
-        }
-        return false;
-    }
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        if (errorOut) {
-            *errorOut = err.errorString();
-        }
-        return false;
-    }
-    const QJsonObject root = doc.object();
+static bool parseNotebookJson(const QJsonObject& root,
+                              const QString& filePath,
+                              zip_t* za,
+                              bool loadImages,
+                              Notebook& nbOut) {
     Notebook nb;
     nb.title = root.value(QStringLiteral("title")).toString(QFileInfo(filePath).baseName());
+    QHash<QString, QImage> assetCache;
 
     const QJsonArray pagesArr = root.value(QStringLiteral("pages")).toArray();
     for (const auto& pVal : pagesArr) {
@@ -431,24 +636,25 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
         }
         pg.pdfSourcePath = pObj.value(QStringLiteral("pdfSourcePath")).toString();
         pg.pdfPageIndex = pObj.value(QStringLiteral("pdfPageIndex")).toInt(-1);
-        const QString pdfB64 = pObj.value(QStringLiteral("pdfFallbackPng")).toString();
-        if (!pdfB64.isEmpty()) {
-            pg.pdfFallbackImage = decodeImageBase64(pdfB64);
-        }
+        if (loadImages) {
+            pg.pdfFallbackImage = decodeImageFromObj(
+                pObj, QStringLiteral("pdfFallbackAsset"), QStringLiteral("pdfFallbackPng"), za, assetCache);
 
-        for (const auto& iVal : pObj.value(QStringLiteral("images")).toArray()) {
-            const QJsonObject iObj = iVal.toObject();
-            QImage img = decodeImageBase64(iObj.value(QStringLiteral("png")).toString());
-            if (!img.isNull()) {
-                ImageItem im;
-                im.id = nextItemId();
-                im.rect = QRectF(iObj.value(QStringLiteral("x")).toDouble(),
-                                 iObj.value(QStringLiteral("y")).toDouble(),
-                                 iObj.value(QStringLiteral("w")).toDouble(120.0),
-                                 iObj.value(QStringLiteral("h")).toDouble(90.0));
-                im.opacity = iObj.value(QStringLiteral("opacity")).toDouble(1.0);
-                im.image = std::move(img);
-                pg.images.push_back(std::move(im));
+            for (const auto& iVal : pObj.value(QStringLiteral("images")).toArray()) {
+                const QJsonObject iObj = iVal.toObject();
+                QImage img = decodeImageFromObj(
+                    iObj, QStringLiteral("asset"), QStringLiteral("png"), za, assetCache);
+                if (!img.isNull()) {
+                    ImageItem im;
+                    im.id = nextItemId();
+                    im.rect = QRectF(iObj.value(QStringLiteral("x")).toDouble(),
+                                     iObj.value(QStringLiteral("y")).toDouble(),
+                                     iObj.value(QStringLiteral("w")).toDouble(120.0),
+                                     iObj.value(QStringLiteral("h")).toDouble(90.0));
+                    im.opacity = iObj.value(QStringLiteral("opacity")).toDouble(1.0);
+                    im.image = std::move(img);
+                    pg.images.push_back(std::move(im));
+                }
             }
         }
 
@@ -602,6 +808,60 @@ bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString*
     }
     nbOut = std::move(nb);
     return true;
+}
+
+static bool loadNotebookImpl(const QString& filePath, bool loadImages, Notebook& nbOut, QString* errorOut) {
+    if (NotebookIO::isZipContainer(filePath)) {
+        int zipErr = 0;
+        zip_t* za = zip_open(filePath.toUtf8().constData(), ZIP_RDONLY, &zipErr);
+        if (!za) {
+            if (errorOut) {
+                zip_error_t ze;
+                zip_error_init_with_code(&ze, zipErr);
+                *errorOut = QString::fromUtf8(zip_error_strerror(&ze));
+                zip_error_fini(&ze);
+            }
+            return false;
+        }
+        const QByteArray manifestBytes = readZipEntry(za, "manifest.json");
+        if (manifestBytes.isEmpty()) {
+            if (errorOut) *errorOut = QStringLiteral("Archivo .jdnote inválido: falta manifest.json.");
+            zip_close(za);
+            return false;
+        }
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(manifestBytes, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (errorOut) *errorOut = err.errorString();
+            zip_close(za);
+            return false;
+        }
+        const bool ok = parseNotebookJson(doc.object(), filePath, za, loadImages, nbOut);
+        zip_close(za);
+        return ok;
+    }
+
+    // Legacy raw UTF-8 JSON format compatibility.
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errorOut) {
+            *errorOut = f.errorString();
+        }
+        return false;
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (errorOut) {
+            *errorOut = err.errorString();
+        }
+        return false;
+    }
+    return parseNotebookJson(doc.object(), filePath, nullptr, loadImages, nbOut);
+}
+
+bool NotebookIO::loadNotebook(const QString& filePath, Notebook& nbOut, QString* errorOut) {
+    return loadNotebookImpl(filePath, true, nbOut, errorOut);
 }
 
 bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* errorOut) {
@@ -930,7 +1190,7 @@ QVector<SearchMatch> NotebookIO::searchNotebooks(
             continue;
         }
         Notebook nb;
-        if (!loadNotebook(path, nb)) {
+        if (!loadNotebookImpl(path, false, nb, nullptr)) {
             continue;
         }
         appendNotebookMatches(path, nb);

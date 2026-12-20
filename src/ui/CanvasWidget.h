@@ -313,6 +313,11 @@ private:
 
     QHash<QString, std::shared_ptr<Poppler::Document>> m_pdfDocs;
     QHash<QString, QImage> m_pdfImageCache;
+    struct ScaledImageCacheEntry {
+        QSize targetPx;
+        QPixmap pixmap;
+    };
+    mutable QHash<uint64_t, ScaledImageCacheEntry> m_scaledImageCache;
 
     bool m_drawing = false;
     bool m_panning = false;

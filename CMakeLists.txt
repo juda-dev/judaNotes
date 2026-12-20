@@ -13,6 +13,8 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Svg)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(POPPLER_QT6 REQUIRED IMPORTED_TARGET poppler-qt6)
+pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip)
+pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
 
 find_path(ONNXRUNTIME_INCLUDE_DIR
     NAMES onnxruntime_cxx_api.h
@@ -67,6 +69,8 @@ target_link_libraries(judanotes_core PUBLIC
     Qt6::PrintSupport
     Qt6::Svg
     PkgConfig::POPPLER_QT6
+    PkgConfig::LIBZIP
+    PkgConfig::ZLIB
     ${ONNXRUNTIME_LIBRARY}
 )
 target_compile_definitions(judanotes_core PUBLIC

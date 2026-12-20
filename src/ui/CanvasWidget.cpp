@@ -548,7 +548,8 @@ void CanvasWidget::setNotebookSession(Notebook* nb,
     clearSelection(false);
     m_pageCache.clear();
     m_scaledImageCache.clear();
-    m_clipboardBounds = QRectF();
+    // Preserve m_clipboardBounds across tab switches so cross-tab paste anchors at the destination viewport
+    // instead of reusing source coordinates.
     m_clipboardSourcePage = -1;
     m_hasTapSinceCopy = false;
     m_pasteCascadeCount = 0;
@@ -1172,6 +1173,59 @@ void CanvasWidget::jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool h
         m_searchFlashPage = pageIndex;
         m_searchFlashPagePos = pagePos;
         m_searchFlashTimer.start();
+    }
+    update();
+}
+
+void CanvasWidget::scrollToNotebookEnd() {
+    if (!m_notebook || m_notebook->pages.isEmpty() || m_layouts.isEmpty()) {
+        return;
+    }
+    const int lastIdx = static_cast<int>(m_notebook->pages.size()) - 1;
+    const Page& pg = m_notebook->pages[lastIdx];
+
+    double bottomY = 0.0;
+    for (const auto& s : pg.strokes) {
+        if (!s.points.isEmpty()) bottomY = std::max(bottomY, s.boundingBox().bottom());
+    }
+    for (const auto& t : pg.texts) {
+        bottomY = std::max(bottomY, t.pos.y() + t.fontSize * 1.4);
+    }
+    for (const auto& m : pg.maths) {
+        bottomY = std::max(bottomY, MathLayout::bounds(m).bottom());
+    }
+    for (const auto& im : pg.images) {
+        bottomY = std::max(bottomY, im.rect.bottom());
+    }
+    for (const auto& pl : pg.planes) {
+        bottomY = std::max(bottomY, PlaneRenderer::bounds(pl).bottom());
+    }
+    for (const auto& wh : pg.wordHighlights) {
+        bottomY = std::max(bottomY, wh.pos.y() + wh.fontSize * 1.3);
+    }
+
+    m_preFitAnchor.valid = false;
+    m_pendingScrollAnchor.valid = false;
+    m_currentPage = lastIdx;
+    emit currentPageChanged(lastIdx);
+
+    if (QScrollArea* sa = findParentScrollArea()) {
+        const QRectF& r = m_layouts[lastIdx].rect;
+        const double vpH = sa->viewport() ? sa->viewport()->height() : height();
+        const double margin = (m_zoomMode == ZoomMode::Manual) ? kOuterMarginPx : 10.0;
+        const double topReserve = m_showRulers ? std::max(margin, kRulerSizePx + 6.0) : 16.0;
+        if (bottomY <= 1.0) {
+            const int targetY = std::max(0, static_cast<int>(std::round(r.top() - topReserve)));
+            sa->verticalScrollBar()->setValue(std::min(targetY, sa->verticalScrollBar()->maximum()));
+        } else {
+            const double endWidgetY = r.top() + std::min(bottomY, pg.height) * m_zoom;
+            // Place bottommost content ~55% down the viewport so user immediately has blank room below to write.
+            const int targetY = static_cast<int>(std::round(endWidgetY - vpH * 0.55));
+            const int pageTopMin = static_cast<int>(std::round(r.top() - topReserve));
+            sa->verticalScrollBar()->setValue(
+                std::clamp(std::max(pageTopMin, targetY), 0, sa->verticalScrollBar()->maximum()));
+        }
+        sa->horizontalScrollBar()->setValue(0);
     }
     update();
 }

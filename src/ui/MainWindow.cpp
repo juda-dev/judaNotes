@@ -2048,6 +2048,9 @@ int MainWindow::addOrFocusTab(const QString& path, std::shared_ptr<Notebook> not
                 const int curIdx = m_activeTab;
                 m_activeTab = -1;  // force full re-activation onto canvas stack
                 switchToTab(curIdx);
+                if (m_canvas) {
+                    m_canvas->scrollToNotebookEnd();
+                }
                 updateTabClosableState();
                 return curIdx;
             }
@@ -2078,6 +2081,16 @@ int MainWindow::addOrFocusTab(const QString& path, std::shared_ptr<Notebook> not
 
     if (activate) {
         switchToTab(newIdx);
+        if (m_canvas) {
+            m_canvas->scrollToNotebookEnd();
+            // Re-apply once layout/viewport settles on cold startup maximize.
+            QPointer<CanvasWidget> cPtr(m_canvas);
+            QTimer::singleShot(0, this, [cPtr]() {
+                if (cPtr) {
+                    cPtr->scrollToNotebookEnd();
+                }
+            });
+        }
     }
     return newIdx;
 }

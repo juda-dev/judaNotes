@@ -5551,6 +5551,65 @@ static void testExplorerNestedFoldersRootRenameDelete() {
     std::cout << "[PASS] testExplorerNestedFoldersRootRenameDelete\n";
 }
 
+static void testOpenNotebookAtEndAndCrossTabPaste() {
+    QTemporaryDir tmpDir;
+    REQUIRE(tmpDir.isValid());
+
+    // Notebook A: item at top-left (60, 50) on page 0
+    Notebook nbA;
+    nbA.title = QStringLiteral("TabA");
+    Page a0;
+    TextItem tA; tA.id = nextItemId(); tA.pos = QPointF(60.0, 50.0); tA.text = QStringLiteral("CopiarEsto"); tA.fontSize = 15.0;
+    a0.texts.push_back(tA);
+    nbA.pages = {a0};
+    const QString pathA = tmpDir.filePath(QStringLiteral("tabA.jdnote"));
+    REQUIRE(NotebookIO::saveNotebook(pathA, nbA));
+
+    // Notebook B: 3 pages, content near bottom of page 2
+    Notebook nbB;
+    nbB.title = QStringLiteral("TabB");
+    Page b0, b1, b2;
+    TextItem tB; tB.id = nextItemId(); tB.pos = QPointF(100.0, 620.0); tB.text = QStringLiteral("FinalDelCuaderno"); tB.fontSize = 15.0;
+    b2.texts.push_back(tB);
+    nbB.pages = {b0, b1, b2};
+    const QString pathB = tmpDir.filePath(QStringLiteral("tabB.jdnote"));
+    REQUIRE(NotebookIO::saveNotebook(pathB, nbB));
+
+    MainWindow win(pathA);
+    win.resize(1100, 720);
+    win.show();
+    QApplication::processEvents();
+
+    auto* canvas = win.findChild<CanvasWidget*>();
+    REQUIRE(canvas != nullptr);
+
+    // Select & copy item from Tab A (at x=60, y=50)
+    canvas->selectAllOnCurrentPage();
+    canvas->copySelection();
+
+    // Open Tab B -> MUST open at the END (page 2!)
+    REQUIRE(win.openNotebookFile(pathB));
+    QApplication::processEvents();
+    QEventLoop waitLoop;
+    QTimer::singleShot(40, &waitLoop, &QEventLoop::quit);
+    waitLoop.exec();
+    QApplication::processEvents();
+
+    REQUIRE(canvas->currentPageIndex() == 2);
+    REQUIRE(canvas->notebook() != nullptr);
+
+    // Paste into Tab B without clicking first -> MUST land near destination viewport center, NOT at old (60,50)!
+    canvas->pasteClipboard();
+    QApplication::processEvents();
+    REQUIRE(canvas->notebook()->pages[2].texts.size() == 2);
+    const TextItem& pasted = canvas->notebook()->pages[2].texts[1];
+    REQUIRE(pasted.text == QStringLiteral("CopiarEsto"));
+    REQUIRE(QLineF(pasted.pos, QPointF(60.0, 50.0)).length() > 140.0);
+
+    std::cout << "[PASS] testOpenNotebookAtEndAndCrossTabPaste (pasted at "
+              << pasted.pos.x() << "," << pasted.pos.y() << ")\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5596,6 +5655,7 @@ int main(int argc, char* argv[]) {
     testZipWebpJdnoteOptimizationAndLegacyCompat();
     testHunspellSpellCorrectorEsAndEn();
     testExplorerNestedFoldersRootRenameDelete();
+    testOpenNotebookAtEndAndCrossTabPaste();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

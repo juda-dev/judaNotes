@@ -119,6 +119,7 @@ public:
     int currentPageIndex() const { return m_currentPage; }
     void jumpToPage(int pageIndex);
     void jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool highlight = true);
+    void scrollToNotebookEnd();
     void syncCurrentPageToViewport();
 
     void refreshAllPages();

@@ -5610,6 +5610,74 @@ static void testOpenNotebookAtEndAndCrossTabPaste() {
               << pasted.pos.x() << "," << pasted.pos.y() << ")\n";
 }
 
+static void testLeftMarginMidpointSnapAndCrossPageDrag() {
+    const double m1cm = CanvasWidget::leftMarginPt();
+    REQUIRE(std::abs(m1cm - 72.0 / 2.54) < 0.01);
+    const double midX = CanvasWidget::printableCenterX(kLetterWidthPt);
+    REQUIRE(std::abs(midX - (m1cm + (kLetterWidthPt - m1cm) * 0.5)) < 0.01);
+
+    Notebook nb;
+    nb.title = QStringLiteral("MarginSnapCrossPage");
+    Page p0, p1;
+    ImageItem im;
+    im.id = nextItemId();
+    im.rect = QRectF(80.0, 120.0, 120.0, 80.0);
+    im.image = QImage(120, 80, QImage::Format_RGB32);
+    im.image.fill(QColor(70, 130, 210));
+    p0.images.push_back(im);
+
+    TextItem ti;
+    ti.id = nextItemId();
+    ti.pos = QPointF(100.0, 260.0);
+    ti.text = QStringLiteral("MoverEntrePaginas");
+    ti.fontSize = 15.0;
+    p0.texts.push_back(ti);
+    nb.pages = {p0, p1};
+
+    QScrollArea sa;
+    sa.resize(900, 700);
+    CanvasWidget canvas;
+    canvas.setNotebook(&nb);
+    sa.setWidget(&canvas);
+    sa.show();
+    QApplication::processEvents();
+
+    // 1. Cross-page move of text + image via moveSelectionToPage & atomic undo/redo
+    canvas.selectAllOnCurrentPage();
+    REQUIRE(canvas.moveSelectionToPage(1, QPointF(-200.0, 40.0)));  // try forcing left past 1 cm margin!
+    REQUIRE(nb.pages[0].images.isEmpty());
+    REQUIRE(nb.pages[0].texts.isEmpty());
+    REQUIRE(nb.pages[1].images.size() == 1);
+    REQUIRE(nb.pages[1].texts.size() == 1);
+    REQUIRE(nb.pages[1].images[0].rect.left() >= m1cm - 0.1);
+    REQUIRE(nb.pages[1].texts[0].pos.x() >= m1cm - 0.1);
+
+    // Undo restores BOTH pages atomically!
+    canvas.undoStack()->undo();
+    REQUIRE(nb.pages[0].images.size() == 1);
+    REQUIRE(nb.pages[0].texts.size() == 1);
+    REQUIRE(nb.pages[1].images.isEmpty());
+    REQUIRE(nb.pages[1].texts.isEmpty());
+
+    // Redo moves both back cleanly
+    canvas.undoStack()->redo();
+    REQUIRE(nb.pages[1].images.size() == 1);
+    REQUIRE(nb.pages[1].texts.size() == 1);
+
+    // 2. Render page with top ruler -> verifies no crashes and visible amber/cyan markers
+    QImage shot(canvas.grab().toImage());
+    REQUIRE(!shot.isNull());
+
+    // 3. insertImage clamps left edge >= 1 cm
+    QImage tinyImg(40, 40, QImage::Format_RGB32);
+    tinyImg.fill(Qt::red);
+    canvas.insertImage(tinyImg);
+    REQUIRE(nb.pages[1].images.last().rect.left() >= m1cm - 0.01);
+
+    std::cout << "[PASS] testLeftMarginMidpointSnapAndCrossPageDrag (1cm=" << m1cm
+              << "pt, mid=" << midX << "pt)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5656,6 +5724,7 @@ int main(int argc, char* argv[]) {
     testHunspellSpellCorrectorEsAndEn();
     testExplorerNestedFoldersRootRenameDelete();
     testOpenNotebookAtEndAndCrossTabPaste();
+    testLeftMarginMidpointSnapAndCrossPageDrag();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

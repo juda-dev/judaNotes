@@ -118,6 +118,15 @@ public:
 
     int currentPageIndex() const { return m_currentPage; }
     void jumpToPage(int pageIndex);
+    /// Returns the left binding margin (1 cm in 72 DPI page points).
+    static constexpr double leftMarginPt() { return 72.0 / 2.54; }
+    /// Returns the horizontal center X of the printable region [leftMarginPt, pageWidth].
+    static double printableCenterX(double pageWidth) {
+        const double m = leftMarginPt();
+        return m + 0.5 * std::max(0.0, pageWidth - m);
+    }
+    /// Moves the currently selected items onto dstPage applying delta (clamped to printable bounds).
+    bool moveSelectionToPage(int dstPage, const QPointF& delta);
     void jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool highlight = true);
     void scrollToNotebookEnd();
     void syncCurrentPageToViewport();
@@ -203,6 +212,7 @@ protected:
 
 private:
     friend class PageSnapshotCommand;
+    friend class TwoPageSnapshotCommand;
 
     struct PageLayout {
         QRectF rect;
@@ -346,6 +356,9 @@ private:
     QPointF m_selRectStart;
     QPointF m_selRectEnd;
     bool m_draggingSelection = false;
+    bool m_dragSnappedToCenter = false;
+    int m_dragTargetPage = -1;
+    QPointF m_dragTargetOffset;
     bool m_scalingSelection = false;
     int m_scaleCorner = 0;  // 0=BottomRight, 1=BottomLeft, 2=TopRight, 3=TopLeft
     bool m_excludeSelectionFromCache = false;

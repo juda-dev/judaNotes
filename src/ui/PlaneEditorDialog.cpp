@@ -360,7 +360,9 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     body->addLayout(rightCol, 5);
 
     m_vSplitter->addWidget(editorPane);
-    m_vSplitter->setSizes({150, 440});
+    m_vSplitter->setStretchFactor(0, 1);
+    m_vSplitter->setStretchFactor(1, 0);
+    m_vSplitter->setSizes({245, 455});
     root->addWidget(m_vSplitter, 1);
 
     // ── Footer ──
@@ -846,10 +848,35 @@ void PlaneEditorDialog::setSheetSnapshot(const QPixmap& snapshot) {
     m_btnToggleSheet->setChecked(hasSnap);
     m_sheetPanel->setVisible(hasSnap);
     if (hasSnap) {
-        resize(std::max(width(), 980), std::max(height(), 680));
+        resize(std::max(width(), 1040), std::max(height(), 710));
         if (m_vSplitter) {
-            m_vSplitter->setSizes({155, std::max(430, height() - 210)});
+            m_vSplitter->setSizes({1000, 1});
         }
+    }
+}
+
+void PlaneEditorDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
+                                            const QSizeF& pageSizePt,
+                                            const QPointF& initialAnchorPt) {
+    if (!m_sheetPanel || !m_btnToggleSheet) {
+        return;
+    }
+    m_sheetPanel->setComposeMode(false);
+    m_sheetPanel->setPageComposeContext(fullPageSnapshot, pageSizePt, initialAnchorPt);
+    m_btnToggleSheet->setVisible(true);
+    m_btnToggleSheet->setChecked(true);
+    m_sheetPanel->setVisible(true);
+    resize(std::max(width(), 1100), std::max(height(), 735));
+    if (m_vSplitter) {
+        m_vSplitter->setSizes({1000, 1});
+    }
+}
+
+void PlaneEditorDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (!m_initialSplitterApplied && m_vSplitter && m_sheetPanel && m_sheetPanel->isVisible()) {
+        m_initialSplitterApplied = true;
+        m_vSplitter->setSizes({1000, 1});
     }
 }
 

@@ -36,6 +36,10 @@ public:
 
     /// Supplies a snapshot of the visible notebook sheet so the user can inspect data while configuring planes.
     void setSheetSnapshot(const QPixmap& snapshot);
+    /// Supplies the full page context snapshot with locked-horizontal vertical-only pan and auto-max zoom.
+    void setSheetPageContext(const QPixmap& fullPageSnapshot,
+                             const QSizeF& pageSizePt,
+                             const QPointF& initialAnchorPt);
     bool hasSheetSnapshot() const;
     QRect sheetInkCropRect() const;
 
@@ -46,6 +50,9 @@ public:
                             bool drawVector = false,
                             const QColor& color = QColor(200, 90, 72));
     int addCoordinatePointsFromText(const QString& batchText, bool drawVector = false);
+
+protected:
+    void showEvent(QShowEvent* event) override;
 
 private:
     struct AxisEditor {
@@ -105,6 +112,7 @@ private:
     SheetReferencePanel* m_sheetPanel = nullptr;
     QToolButton* m_btnToggleSheet = nullptr;
     QSplitter* m_vSplitter = nullptr;
+    bool m_initialSplitterApplied = false;
 
     PlanePreviewWidget* m_preview = nullptr;
     QLabel* m_lblPreviewInfo = nullptr;

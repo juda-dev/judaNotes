@@ -1022,21 +1022,24 @@ void MainWindow::setupMenuAndToolbars() {
     btnShapes->setMenu(mShapes);
     tbTools->addWidget(btnShapes);
 
-    // Planes & Grid Patches dropdown.
-    auto* btnPlanes = new QToolButton(this);
-    btnPlanes->setObjectName(QStringLiteral("btnPlanesMenu"));
-    btnPlanes->setText(QStringLiteral("❖ Planos"));
-    btnPlanes->setPopupMode(QToolButton::InstantPopup);
-    btnPlanes->setToolTip(QStringLiteral("Crear o editar planos cartesianos 2D/3D (ejes, líneas, unidades y puntos), pedazos de cuadrícula e imán"));
-    auto* mPlanes = new QMenu(btnPlanes);
-    auto* actPlane2D = mPlanes->addAction(QStringLiteral("✚ Crear Plano 2D personalizado..."), this, [this]() {
+    // Unified Planes builder button (main click opens PlaneEditorDialog directly; ▾ has Edit + Patches + Snap).
+    auto* actOpenPlaneBuilder = new QAction(QStringLiteral("❖ Planos"), this);
+    actOpenPlaneBuilder->setObjectName(QStringLiteral("actOpenPlaneBuilderToolbar"));
+    actOpenPlaneBuilder->setToolTip(QStringLiteral("Constructor de planos cartesianos 2D y 3D (usa ▾ para editar plano seleccionado, pedazos e imán)"));
+    connect(actOpenPlaneBuilder, &QAction::triggered, this, [this]() {
         openCreatePlaneDialog(false);
     });
-    actPlane2D->setObjectName(QStringLiteral("actCreatePlane2D"));
-    auto* actPlane3D = mPlanes->addAction(QStringLiteral("❖ Crear Plano 3D (X, Y, Z) personalizado..."), this, [this]() {
-        openCreatePlaneDialog(true);
+
+    auto* btnPlanes = new QToolButton(this);
+    btnPlanes->setObjectName(QStringLiteral("btnPlanesMenu"));
+    btnPlanes->setDefaultAction(actOpenPlaneBuilder);
+    btnPlanes->setPopupMode(QToolButton::MenuButtonPopup);
+    btnPlanes->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto* mPlanes = new QMenu(btnPlanes);
+    auto* actCreatePlaneUnified = mPlanes->addAction(QStringLiteral("❖ Constructor de planos (2D / 3D)..."), this, [this]() {
+        openCreatePlaneDialog(false);
     });
-    actPlane3D->setObjectName(QStringLiteral("actCreatePlane3D"));
+    actCreatePlaneUnified->setObjectName(QStringLiteral("actCreatePlaneUnified"));
     auto* actEditPlane = mPlanes->addAction(QStringLiteral("✎ Editar plano seleccionado (líneas, unidades, puntos)..."),
                                             this, &MainWindow::openEditSelectedPlaneDialog);
     actEditPlane->setObjectName(QStringLiteral("actEditSelectedPlane"));
@@ -3383,7 +3386,9 @@ void MainWindow::openCreatePlaneDialog(bool is3D) {
         return;
     }
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt(40.0, 80.0);
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
 
     int pgIdx = 0;
     const QPointF origin = m_canvas->suggestedNewPlaneOrigin(pgIdx);
@@ -3391,8 +3396,8 @@ void MainWindow::openCreatePlaneDialog(bool is3D) {
         is3D, origin, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
 
     PlaneEditorDialog dlg(initial, false, this);
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 780, 1060, 700, 560);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->insertPlane(dlg.resultPlane());
     }
@@ -3437,11 +3442,13 @@ void MainWindow::openEditPlaneDialog(int pageIdx, uint64_t planeId) {
         return;
     }
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    const QPixmap sheetSnapshot = m_canvas->grabVisibleSheetFragment();
+    QSizeF pageSz(612.0, 792.0);
+    QPointF anchorPt(40.0, 80.0);
+    const QPixmap pagePix = m_canvas->renderPageComposeSnapshot(1100, &pageSz, &anchorPt);
 
     PlaneEditorDialog dlg(existing, true, this);
-    dlg.setSheetSnapshot(sheetSnapshot);
-    presentSheetAnchoredDialog(dlg, sheetSnapshot, 780, 1060, 700, 560);
+    dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updatePlane(pageIdx, planeId, dlg.resultPlane());
     }

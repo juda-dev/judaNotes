@@ -379,11 +379,62 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     }
 
     // 3) Tick marks & collision-free slender labels
-    p.setFont(tickFont);
+    // Dynamically shrink tick font so ALL generated range numbers fit clearly without dropping ticks.
+    double effTickPt = tickPt;
+    if (!plane.is3D && plane.ticksX.size() >= 2) {
+        QVector<double> xs;
+        xs.reserve(plane.ticksX.size());
+        double maxLenW = 0.0;
+        const QFontMetricsF baseTfm(makeSlenderPlaneFont(tickPt));
+        for (const auto& t : plane.ticksX) {
+            if (std::abs(t.value) < 1e-6) continue;
+            if ((t.value > 0.0 && !plane.showPosX) || (t.value < 0.0 && !plane.showNegX)) continue;
+            xs.push_back(t.value);
+            const QString txt = formatTickLabel(t, plane.unitX, plane.appendUnitToTicks);
+            maxLenW = std::max(maxLenW, baseTfm.horizontalAdvance(txt));
+        }
+        std::sort(xs.begin(), xs.end());
+        double minGapPx = 1e9;
+        for (int i = 1; i < xs.size(); ++i) {
+            const double gap = (xs[i] - xs[i - 1]) * s;
+            if (gap > 0.05) minGapPx = std::min(minGapPx, gap);
+        }
+        if (maxLenW > 0.5 && minGapPx < 1e8) {
+            const double maxAllowedW = std::max(2.0, minGapPx * 0.88);
+            if (maxLenW > maxAllowedW) {
+                effTickPt = std::min(effTickPt, std::max(2.6, tickPt * (maxAllowedW / maxLenW)));
+            }
+        }
+    }
+    if (!plane.is3D && plane.ticksY.size() >= 2) {
+        QVector<double> ys;
+        ys.reserve(plane.ticksY.size());
+        for (const auto& t : plane.ticksY) {
+            if (std::abs(t.value) < 1e-6) continue;
+            if ((t.value > 0.0 && !plane.showPosY) || (t.value < 0.0 && !plane.showNegY)) continue;
+            ys.push_back(t.value);
+        }
+        std::sort(ys.begin(), ys.end());
+        double minGapPx = 1e9;
+        for (int i = 1; i < ys.size(); ++i) {
+            const double gap = (ys[i] - ys[i - 1]) * s;
+            if (gap > 0.05) minGapPx = std::min(minGapPx, gap);
+        }
+        if (minGapPx < 1e8) {
+            const double baseH = QFontMetricsF(makeSlenderPlaneFont(tickPt)).height();
+            const double maxAllowedH = std::max(2.2, minGapPx * 0.90);
+            if (baseH > maxAllowedH) {
+                effTickPt = std::min(effTickPt, std::max(2.6, tickPt * (maxAllowedH / baseH)));
+            }
+        }
+    }
+    const QFont fittedTickFont = makeSlenderPlaneFont(effTickPt);
+    const QFontMetricsF ftfm(fittedTickFont);
+    p.setFont(fittedTickFont);
     const QPen tickPen(plane.color, std::max(0.65, lw * 0.72), Qt::SolidLine, Qt::RoundCap);
 
     QVector<QRectF> occupiedLabels;
-    auto canPlaceLabel = [&](const QRectF& candidate, double padX = 1.4, double padY = 0.8) -> bool {
+    auto canPlaceLabel = [&](const QRectF& candidate, double padX = 0.45, double padY = 0.25) -> bool {
         const QRectF checkRect = candidate.adjusted(-padX, -padY, padX, padY);
         for (const auto& occ : occupiedLabels) {
             if (occ.intersects(checkRect)) {
@@ -407,16 +458,16 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     if (!plane.is3D) {
         // Reserve origin zero spot first so -1 on X/Y never collides with 0
         if (plane.showOriginZero) {
-            const double zw = tfm.horizontalAdvance(QStringLiteral("0"));
+            const double zw = ftfm.horizontalAdvance(QStringLiteral("0"));
             const bool onlyFirstQuad = plane.showPosX && plane.showPosY && !plane.showNegX && !plane.showNegY;
             const QRectF zeroRect(onlyFirstQuad ? (O.x() - zw - 3.0) : (O.x() - tickHalf - zw - 2.0),
-                                  O.y() + tickHalf + 1.2, zw + 1.0, tfm.height());
+                                  O.y() + tickHalf + 1.0, zw + 1.0, ftfm.height());
             occupiedLabels.push_back(zeroRect);
             p.setPen(plane.color);
             p.drawText(zeroRect, Qt::AlignRight | Qt::AlignTop, QStringLiteral("0"));
         }
 
-        // X axis ticks (draw all notches, place non-colliding text cleanly)
+        // X axis ticks (draw all notches and fit ALL labels cleanly centered under each tick)
         for (const auto& t : prioritizeTicks(plane.ticksX)) {
             if (std::abs(t.value) < 1e-6) continue;
             if ((t.value > 0.0 && !plane.showPosX) || (t.value < 0.0 && !plane.showNegX)) continue;
@@ -425,15 +476,18 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
             p.drawLine(QPointF(pt.x(), pt.y() - tickHalf), QPointF(pt.x(), pt.y() + tickHalf));
             const QString txt = formatTickLabel(t, plane.unitX, plane.appendUnitToTicks);
             if (!txt.isEmpty()) {
-                const double tw = tfm.horizontalAdvance(txt);
-                const QRectF exactRect(pt.x() - tw * 0.5, pt.y() + tickHalf + 1.2, tw, tfm.height());
-                // Avoid colliding directly across the vertical Y-axis line when close to 0
-                if (plane.showNegY && std::abs(pt.x() - O.x()) < tw * 0.52 + 2.5) {
-                    continue;
-                }
-                if (canPlaceLabel(exactRect, 1.6, 0.6)) {
+                const double tw = ftfm.horizontalAdvance(txt);
+                const QRectF exactRect(pt.x() - tw * 0.5, pt.y() + tickHalf + 1.0, tw, ftfm.height());
+                if (canPlaceLabel(exactRect, 0.35, 0.25)) {
                     p.setPen(plane.color);
-                    p.drawText(exactRect.adjusted(-2.0, 0.0, 2.0, 1.0), Qt::AlignHCenter | Qt::AlignTop, txt);
+                    p.drawText(exactRect.adjusted(-2.5, 0.0, 2.5, 1.0), Qt::AlignHCenter | Qt::AlignTop, txt);
+                } else {
+                    // Fallback: draw slightly lower staggered row so no generated tick value disappears!
+                    const QRectF staggerRect(pt.x() - tw * 0.5, pt.y() + tickHalf + ftfm.height() + 1.0, tw, ftfm.height());
+                    if (canPlaceLabel(staggerRect, 0.35, 0.2)) {
+                        p.setPen(plane.color);
+                        p.drawText(staggerRect.adjusted(-2.5, 0.0, 2.5, 1.0), Qt::AlignHCenter | Qt::AlignTop, txt);
+                    }
                 }
             }
         }
@@ -446,14 +500,11 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
             p.drawLine(QPointF(pt.x() - tickHalf, pt.y()), QPointF(pt.x() + tickHalf, pt.y()));
             const QString txt = formatTickLabel(t, plane.unitY, plane.appendUnitToTicks);
             if (!txt.isEmpty()) {
-                const double tw = tfm.horizontalAdvance(txt);
-                const QRectF exactRect(pt.x() - tickHalf - tw - 2.5, pt.y() - tfm.height() * 0.5, tw, tfm.height());
-                if (plane.showNegX && std::abs(pt.y() - O.y()) < tfm.height() * 0.55 + 1.5) {
-                    continue;
-                }
-                if (canPlaceLabel(exactRect, 1.0, 1.2)) {
+                const double tw = ftfm.horizontalAdvance(txt);
+                const QRectF exactRect(pt.x() - tickHalf - tw - 2.0, pt.y() - ftfm.height() * 0.5, tw, ftfm.height());
+                if (canPlaceLabel(exactRect, 0.35, 0.25)) {
                     p.setPen(plane.color);
-                    p.drawText(exactRect.adjusted(-3.0, -1.0, 1.0, 1.0), Qt::AlignRight | Qt::AlignVCenter, txt);
+                    p.drawText(exactRect.adjusted(-3.0, -0.8, 1.0, 0.8), Qt::AlignRight | Qt::AlignVCenter, txt);
                 }
             }
         }
@@ -554,8 +605,20 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
         }
     }
 
-    // 5) Plotted coordinates / points (and optional vectors from origin)
-    p.setFont(tickFont);
+    // 5) Plotted coordinates / points (compact crisp labels centered tightly above each dot, collision-free)
+    const double ptLabelPt = std::clamp(std::min(tickPt * 0.86, 5.2), 3.3, 5.4);
+    const QFont ptLabelFont = makeSlenderPlaneFont(ptLabelPt);
+    const QFontMetricsF pfm(ptLabelFont);
+    p.setFont(ptLabelFont);
+
+    QVector<QRectF> pointOccupied;
+    for (const auto& pt : plane.points) {
+        const QPointF pPt = mapMathToPage(plane, pt.x, pt.y, plane.is3D ? pt.z : 0.0);
+        pointOccupied.push_back(QRectF(pPt.x() - dotR - 0.8, pPt.y() - dotR - 0.8,
+                                       (dotR + 0.8) * 2.0, (dotR + 0.8) * 2.0));
+    }
+
+    // First draw all vectors & dots so labels always sit cleanly on top with crisp contrast halos.
     for (const auto& pt : plane.points) {
         const QPointF pPt = mapMathToPage(plane, pt.x, pt.y, plane.is3D ? pt.z : 0.0);
         const QColor pCol = pt.color.isValid() ? pt.color : QColor(200, 90, 72);
@@ -574,21 +637,56 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
         }
 
         // White contrast halo + colored dot
-        p.setPen(QPen(Qt::white, 1.35));
+        p.setPen(QPen(Qt::white, 1.25));
         p.setBrush(pCol);
         p.drawEllipse(pPt, dotR, dotR);
+    }
 
+    for (const auto& pt : plane.points) {
+        const QPointF pPt = mapMathToPage(plane, pt.x, pt.y, plane.is3D ? pt.z : 0.0);
+        const QColor pCol = pt.color.isValid() ? pt.color : QColor(200, 90, 72);
         const QString coordText = !pt.label.trimmed().isEmpty()
                                       ? pt.label.trimmed()
                                       : (plane.is3D
-                                             ? QStringLiteral("(%1, %2, %3)").arg(formatNumber(pt.x), formatNumber(pt.y), formatNumber(pt.z))
-                                             : QStringLiteral("(%1, %2)").arg(formatNumber(pt.x), formatNumber(pt.y)));
-        if (!coordText.isEmpty()) {
-            const double offX = (pt.x < 0.0 && !plane.is3D) ? -(tfm.horizontalAdvance(coordText) + dotR + 4.0) : (dotR + 4.0);
-            const double offY = (pt.y < 0.0 && !plane.is3D) ? (tfm.ascent() + dotR + 1.0) : -(dotR + 2.0);
-            p.setPen(pCol);
-            p.drawText(QPointF(pPt.x() + offX, pPt.y() + offY), coordText);
+                                             ? QStringLiteral("(%1,%2,%3)").arg(formatNumber(pt.x), formatNumber(pt.y), formatNumber(pt.z))
+                                             : QStringLiteral("(%1,%2)").arg(formatNumber(pt.x), formatNumber(pt.y)));
+        if (coordText.isEmpty()) {
+            continue;
         }
+        const double tw = pfm.horizontalAdvance(coordText);
+        const double th = pfm.height();
+        const double gap = dotR + 1.5;
+
+        // Prefer directly CENTERED ABOVE the dot, then below, then tight offsets so it never looks detached or overlaps.
+        const QVector<QRectF> candidates = {
+            QRectF(pPt.x() - tw * 0.5, pPt.y() - gap - th, tw, th),           // centered directly above
+            QRectF(pPt.x() - tw * 0.5, pPt.y() + gap, tw, th),                // centered directly below
+            QRectF(pPt.x() - tw * 0.5, pPt.y() - gap - th * 1.9, tw, th),     // higher above
+            QRectF(pPt.x() - tw * 0.5, pPt.y() + gap + th * 0.9, tw, th),     // lower below
+            QRectF(pPt.x() + gap, pPt.y() - th * 0.5, tw, th),                // tight right
+            QRectF(pPt.x() - gap - tw, pPt.y() - th * 0.5, tw, th),           // tight left
+        };
+        QRectF chosen = candidates.first();
+        for (const auto& cand : candidates) {
+            bool collides = false;
+            const QRectF check = cand.adjusted(-0.8, -0.4, 0.8, 0.4);
+            for (const auto& occ : pointOccupied) {
+                if (occ.intersects(check)) {
+                    collides = true;
+                    break;
+                }
+            }
+            if (!collides) {
+                chosen = cand;
+                break;
+            }
+        }
+        pointOccupied.push_back(chosen);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 212));
+        p.drawRoundedRect(chosen.adjusted(-1.2, -0.3, 1.2, 0.3), 1.8, 1.8);
+        p.setPen(pCol);
+        p.drawText(chosen.adjusted(-1.5, -0.5, 1.5, 0.5), Qt::AlignCenter, coordText);
     }
 
     p.restore();

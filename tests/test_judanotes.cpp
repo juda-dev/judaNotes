@@ -3959,9 +3959,11 @@ static void testCustomEditablePlanesScaleAndPoints() {
 
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* btnPlanes = win.findChild<QToolButton*>(QStringLiteral("btnPlanesMenu"));
-        auto* actCreate2D = win.findChild<QAction*>(QStringLiteral("actCreatePlane2D"));
+        auto* actOpenPlanes = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
         auto* actEditPlane = win.findChild<QAction*>(QStringLiteral("actEditSelectedPlane"));
-        REQUIRE(canvas && btnPlanes && actCreate2D && actEditPlane);
+        REQUIRE(canvas && btnPlanes && actOpenPlanes && actEditPlane);
+        REQUIRE(btnPlanes->popupMode() == QToolButton::MenuButtonPopup);
+        REQUIRE(btnPlanes->defaultAction() == actOpenPlanes);
 
         // Insert cohesive PlaneItem via Canvas
         PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(260.0, 350.0),

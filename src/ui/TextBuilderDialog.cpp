@@ -509,8 +509,8 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     grpEdit->setObjectName(QStringLiteral("cardPanel"));
     grpEdit->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* editLay = new QVBoxLayout(grpEdit);
-    editLay->setContentsMargins(9, 7, 9, 7);
-    editLay->setSpacing(5);
+    editLay->setContentsMargins(8, 4, 8, 5);
+    editLay->setSpacing(3);
 
     auto* lblTip = new QLabel(
         QStringLiteral("Texto en tu letra (selecciona palabras para cambiarles el color, envolver en ( ) o editar sin borrar):"),
@@ -521,17 +521,19 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_textEdit = new QTextEdit(grpEdit);
     m_textEdit->setObjectName(QStringLiteral("textBuilderEditor"));
     m_textEdit->setAcceptRichText(false);
-    m_textEdit->setMinimumHeight(92);
+    m_textEdit->setMinimumHeight(58);
+    m_textEdit->setMaximumHeight(96);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
-        "border-radius: 6px; padding: 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
-    m_textEdit->setPlaceholderText(QStringLiteral("Escribe aquí tus apuntes o usa el bloc de lápiz a la derecha…"));
+        "border-radius: 6px; padding: 6px 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
+    m_textEdit->setPlaceholderText(QStringLiteral("Escribe aquí tus apuntes o usa el bloc de lápiz de abajo…"));
     editLay->addWidget(m_textEdit, 1);
 
     m_lblCharInfo = new QLabel(grpEdit);
-    m_lblCharInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
+    m_lblCharInfo->setMinimumHeight(16);
+    m_lblCharInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px; padding-top: 1px;"));
     editLay->addWidget(m_lblCharInfo);
-    leftCol->addWidget(grpEdit, 1);
+    leftCol->addWidget(grpEdit, 0);
 
     body->addLayout(leftCol, 1);
     editorVBox->addLayout(body, 1);
@@ -570,8 +572,8 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     inkLay->addLayout(inkHeader);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumSize(400, 70);
-    m_inkPad->setMaximumHeight(96);
+    m_inkPad->setMinimumSize(400, 122);
+    m_inkPad->setMaximumHeight(168);
     m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     inkLay->addWidget(m_inkPad);
     editorVBox->addWidget(grpInk);
@@ -865,7 +867,7 @@ void TextBuilderDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_btnToggleSheet->setVisible(true);
     m_btnToggleSheet->setChecked(true);
     m_sheetPanel->setVisible(true);
-    resize(std::max(width(), 1100), std::max(height(), 735));
+    resize(std::max(width(), 1140), std::max(height(), 785));
     if (m_vSplitter) {
         m_vSplitter->setSizes({1000, 1});
     }

@@ -5052,7 +5052,7 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
 
         FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
         fdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-        fdlg.resize(1100, 735);
+        fdlg.resize(1140, 785);
         fdlg.show();
         QApplication::processEvents();
 
@@ -5231,7 +5231,7 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
 
         TextBuilderDialog tdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
         tdlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-        tdlg.resize(1080, 720);
+        tdlg.resize(1140, 785);
         tdlg.show();
         QApplication::processEvents();
 
@@ -5243,9 +5243,9 @@ static void testSheetLineComposerAndStreamlinedToolbar() {
         auto* inkPad = tdlg.findChild<MiniInkPadWidget*>();
         REQUIRE(sv && btnCommit && ed && toolsTabs && toolsTabs->count() == 2 && inkPad);
 
-        // Full-width horizontal handwriting ink pad spans across the entire TextBuilderDialog window
+        // Full-width taller handwriting ink pad spans across the entire TextBuilderDialog window
         REQUIRE(inkPad->width() >= 900);
-        REQUIRE(inkPad->height() >= 68);
+        REQUIRE(inkPad->height() >= 118);
 
         for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
             REQUIRE(b->height() >= 24);
@@ -5729,6 +5729,7 @@ static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
         auto* fPad = fdlg.findChild<MiniInkPadWidget*>();
         REQUIRE(fPad != nullptr && fPad->isVisible());
         REQUIRE(fPad->width() >= fdlg.width() * 0.88);
+        REQUIRE(fPad->height() >= 110);
 
         // 4. exitCurrentBlock() inside fraction numerator \frac{1|}{2} skips past {2} instead of breaking LaTeX!
         auto* latexEdit = fdlg.findChild<QPlainTextEdit*>(QStringLiteral("freeformLatexEdit"));
@@ -5750,6 +5751,7 @@ static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
         auto* tPad = tdlg.findChild<MiniInkPadWidget*>();
         REQUIRE(tPad != nullptr && tPad->isVisible());
         REQUIRE(tPad->width() >= tdlg.width() * 0.88);
+        REQUIRE(tPad->height() >= 118);
     }
 
     std::cout << "[PASS] testStreamlinedBuildersFullWidthInkAndFractionExit\n";

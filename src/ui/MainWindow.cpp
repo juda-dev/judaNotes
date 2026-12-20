@@ -3092,11 +3092,11 @@ void MainWindow::presentSheetAnchoredDialog(QDialog& dlg,
                                               int maxHWithSnap,
                                               int maxHNoSnap) {
     const QRect winGeo = geometry();
-    const int targetW = std::clamp(winGeo.width() - 36, minW, maxW);
-    const int targetH = std::clamp(winGeo.height() - 60, 520, sheetSnapshot.isNull() ? maxHNoSnap : maxHWithSnap);
+    const int targetW = std::clamp(winGeo.width() - 28, minW, maxW);
+    const int targetH = std::clamp(winGeo.height() - 24, 520, sheetSnapshot.isNull() ? maxHNoSnap : maxHWithSnap);
     dlg.resize(targetW, targetH);
     dlg.move(winGeo.center().x() - targetW / 2,
-             std::max(winGeo.top() + 34, winGeo.bottom() - targetH - 18));
+             std::max(winGeo.top() + 8, winGeo.bottom() - targetH - 8));
 }
 
 void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
@@ -3121,7 +3121,7 @@ void MainWindow::openFreeformFormulaDialog(const QString& initialLatex) {
                               initialLatex,
                               this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1240, 880, 680);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -3204,7 +3204,7 @@ void MainWindow::openEditSelectedMathDialog() {
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt, true);
-    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1240, 880, 680);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->replaceSelectedMathsWithLatex(pgIdx, ids, dlg.resultLatex(), dlg.selectedFontSize());
@@ -3260,7 +3260,7 @@ void MainWindow::openTextBuilderDialog(bool editSelected) {
                           editSelected,
                           this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 940, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 940, 1240, 880, 680);
 
     if (dlg.exec() != QDialog::Accepted) {
         return;
@@ -3329,7 +3329,7 @@ void MainWindow::openEditMathDialog(int pageIdx, uint64_t mathId) {
                               this);
     dlg.setWindowTitle(QStringLiteral("Editar Ecuación (Constructor Libre) — JuDa Notes"));
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt, true);
-    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1240, 880, 680);
 
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updateMathItem(pageIdx, mathId, dlg.resultLatex(), dlg.selectedFontSize());
@@ -3398,7 +3398,7 @@ void MainWindow::openCreatePlaneDialog(bool is3D) {
 
     PlaneEditorDialog dlg(initial, false, this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1240, 880, 680);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->insertPlane(dlg.resultPlane());
     }
@@ -3449,7 +3449,7 @@ void MainWindow::openEditPlaneDialog(int pageIdx, uint64_t planeId) {
 
     PlaneEditorDialog dlg(existing, true, this);
     dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
-    presentSheetAnchoredDialog(dlg, pagePix, 960, 1140, 760, 580);
+    presentSheetAnchoredDialog(dlg, pagePix, 960, 1240, 880, 680);
     if (dlg.exec() == QDialog::Accepted) {
         m_canvas->updatePlane(pageIdx, planeId, dlg.resultPlane());
     }

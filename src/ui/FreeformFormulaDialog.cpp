@@ -693,8 +693,8 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     inkLay->addLayout(inkHeader);
 
     m_inkPad = new MiniInkPadWidget(grpInk);
-    m_inkPad->setMinimumHeight(56);
-    m_inkPad->setMaximumHeight(84);
+    m_inkPad->setMinimumHeight(112);
+    m_inkPad->setMaximumHeight(158);
     m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     inkLay->addWidget(m_inkPad);
     editorVBox->addWidget(grpInk);
@@ -1832,7 +1832,7 @@ void FreeformFormulaDialog::setSheetPageContext(const QPixmap& fullPageSnapshot,
     m_btnToggleSheet->setVisible(true);
     m_btnToggleSheet->setChecked(true);
     m_sheetPanel->setVisible(true);
-    resize(std::max(width(), 1100), std::max(height(), 735));
+    resize(std::max(width(), 1140), std::max(height(), 785));
     if (m_vSplitter) {
         m_vSplitter->setSizes({1000, 1});
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ml/SpellCorrector.h"
 #include "model/NoteTypes.h"
 
 #include <QString>
@@ -28,8 +29,16 @@ public:
     /// Groups handwritten ink strokes into horizontal lines and recognizes Spanish text per line.
     QVector<RecognizedLine> recognizeStrokes(const QVector<Stroke>& strokes) const;
 
-    /// Recognizes a single cropped line of strokes.
+    /// Recognizes a single cropped line of strokes (raw, without spellcheck, safe for math tokens).
     QString recognizeSingleLine(const QVector<Stroke>& lineStrokes, float* confidenceOut = nullptr) const;
+
+    /// Switches active Hunspell dictionary used to post-process recognized text lines.
+    bool setSpellLanguage(SpellLanguage lang, QString* errorOut = nullptr);
+    SpellLanguage spellLanguage() const;
+    QString spellLanguageCode() const;
+    void setSpellCheckEnabled(bool enabled);
+    bool isSpellCheckEnabled() const;
+    const SpellCorrector& spellCorrector() const;
 
 private:
     struct Impl;

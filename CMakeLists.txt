@@ -15,6 +15,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(POPPLER_QT6 REQUIRED IMPORTED_TARGET poppler-qt6)
 pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip)
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
+pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
 
 find_path(ONNXRUNTIME_INCLUDE_DIR
     NAMES onnxruntime_cxx_api.h
@@ -38,6 +39,8 @@ add_library(judanotes_core STATIC
     src/model/PlaneRenderer.cpp
     src/ml/HandwritingRecognizer.h
     src/ml/HandwritingRecognizer.cpp
+    src/ml/SpellCorrector.h
+    src/ml/SpellCorrector.cpp
     src/ml/MathRecognizer.h
     src/ml/MathRecognizer.cpp
     src/io/NotebookIO.h
@@ -71,6 +74,7 @@ target_link_libraries(judanotes_core PUBLIC
     PkgConfig::POPPLER_QT6
     PkgConfig::LIBZIP
     PkgConfig::ZLIB
+    PkgConfig::HUNSPELL
     ${ONNXRUNTIME_LIBRARY}
 )
 target_compile_definitions(judanotes_core PUBLIC

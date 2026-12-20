@@ -557,6 +557,33 @@ void MainWindow::setupMenuAndToolbars() {
     actFindNotes->setToolTip(QStringLiteral("Buscar palabras, frases, fórmulas o etiquetas en tus cuadernos (Ctrl+F)"));
 
     editMenu->addSeparator();
+    auto* spellMenu = editMenu->addMenu(QStringLiteral("Ortografía al convertir texto"));
+    auto* spellGroup = new QActionGroup(spellMenu);
+    spellGroup->setExclusive(true);
+    m_actSpellEs = spellMenu->addAction(QStringLiteral("Español Latinoamérica (es_CO)"), this, [this]() {
+        setSpellLanguageAndPersist(SpellLanguage::SpanishLatAm);
+    });
+    m_actSpellEs->setObjectName(QStringLiteral("actSpellEs"));
+    m_actSpellEs->setCheckable(true);
+    spellGroup->addAction(m_actSpellEs);
+
+    m_actSpellEn = spellMenu->addAction(QStringLiteral("Inglés (en_US)"), this, [this]() {
+        setSpellLanguageAndPersist(SpellLanguage::EnglishUS);
+    });
+    m_actSpellEn->setObjectName(QStringLiteral("actSpellEn"));
+    m_actSpellEn->setCheckable(true);
+    spellGroup->addAction(m_actSpellEn);
+
+    const QString savedSpell = QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"))
+                                   .value(QStringLiteral("spellLanguage"), QStringLiteral("es")).toString();
+    const SpellLanguage initLang = (savedSpell == QStringLiteral("en"))
+                                       ? SpellLanguage::EnglishUS
+                                       : SpellLanguage::SpanishLatAm;
+    m_recognizer.setSpellLanguage(initLang);
+    if (initLang == SpellLanguage::EnglishUS) m_actSpellEn->setChecked(true);
+    else m_actSpellEs->setChecked(true);
+
+    editMenu->addSeparator();
     auto* huionMenu = editMenu->addMenu(QStringLiteral("Botones Huion H640P / Accesos rápidos"));
     auto* actSizeTitle = huionMenu->addAction(QStringLiteral("Alternar Título / Subtítulo / Grande [Botón 1]"), this, [this]() {
         cycleFontSizeGroup({24.0, 19.0, 30.0});
@@ -782,6 +809,21 @@ void MainWindow::setupMenuAndToolbars() {
     btnRulers->setPopupMode(QToolButton::MenuButtonPopup);
     btnRulers->setMenu(mRulerOpts);
     tbMain->addWidget(btnRulers);
+
+    m_btnSpellLang = new QToolButton(this);
+    m_btnSpellLang->setObjectName(QStringLiteral("btnSpellLang"));
+    m_btnSpellLang->setFixedWidth(36);
+    m_btnSpellLang->setText(m_recognizer.spellLanguage() == SpellLanguage::EnglishUS
+                                ? QStringLiteral("EN")
+                                : QStringLiteral("ES"));
+    m_btnSpellLang->setToolTip(QStringLiteral("Diccionario ortográfico al convertir escritura (clic para alternar ES_CO / EN_US)"));
+    connect(m_btnSpellLang, &QToolButton::clicked, this, [this]() {
+        const SpellLanguage next = (m_recognizer.spellLanguage() == SpellLanguage::SpanishLatAm)
+                                       ? SpellLanguage::EnglishUS
+                                       : SpellLanguage::SpanishLatAm;
+        setSpellLanguageAndPersist(next);
+    });
+    tbMain->addWidget(m_btnSpellLang);
 
     addToolBarBreak();
 
@@ -1277,6 +1319,28 @@ void MainWindow::insertMathSymbol(const QString& unicodeGlyph, const QString& la
         QStringLiteral("Símbolo %1 insertado (%2 pt). Arrástralo donde lo necesites.")
             .arg(unicodeGlyph, QString::number(targetSize, 'g', 3)),
         3000);
+}
+
+void MainWindow::setSpellLanguageAndPersist(SpellLanguage lang) {
+    QString err;
+    const bool ok = m_recognizer.setSpellLanguage(lang, &err);
+    const bool isEn = (lang == SpellLanguage::EnglishUS);
+    QSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"))
+        .setValue(QStringLiteral("spellLanguage"), isEn ? QStringLiteral("en") : QStringLiteral("es"));
+    if (m_btnSpellLang) {
+        m_btnSpellLang->setText(isEn ? QStringLiteral("EN") : QStringLiteral("ES"));
+        m_btnSpellLang->setToolTip(
+            ok ? QStringLiteral("Diccionario activo: %1 (clic para alternar ES / EN)").arg(m_recognizer.spellLanguageCode())
+               : err);
+    }
+    if (m_actSpellEs) m_actSpellEs->setChecked(!isEn);
+    if (m_actSpellEn) m_actSpellEn->setChecked(isEn);
+    showFooterMessage(
+        ok ? QStringLiteral("Corrector ortográfico: %1 (%2)")
+                 .arg(isEn ? QStringLiteral("Inglés") : QStringLiteral("Español Latinoamérica"),
+                      m_recognizer.spellLanguageCode())
+           : err,
+        2800);
 }
 
 void MainWindow::syncToolButton(ToolKind kind) {

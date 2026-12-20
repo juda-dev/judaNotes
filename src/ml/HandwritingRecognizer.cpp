@@ -21,6 +21,7 @@ struct HandwritingRecognizer::Impl {
     QString inputName;
     QString outputName;
     QVector<QString> vocab;
+    SpellCorrector spell;
     bool ready = false;
     mutable std::mutex mutex;
 };
@@ -403,7 +404,7 @@ QVector<RecognizedLine> HandwritingRecognizer::recognizeStrokes(const QVector<St
             }
         }
         RecognizedLine rl;
-        rl.text = Beautifier::normalizeHandwrittenCase(text);
+        rl.text = m_impl->spell.correctLine(text);
         rl.bounds = g.bounds;
         rl.baselineY = g.medianBaseY;
         rl.estimatedCapHeight = g.estCapHeight;
@@ -414,6 +415,30 @@ QVector<RecognizedLine> HandwritingRecognizer::recognizeStrokes(const QVector<St
         out.push_back(std::move(rl));
     }
     return out;
+}
+
+bool HandwritingRecognizer::setSpellLanguage(SpellLanguage lang, QString* errorOut) {
+    return m_impl->spell.setLanguage(lang, errorOut);
+}
+
+SpellLanguage HandwritingRecognizer::spellLanguage() const {
+    return m_impl->spell.language();
+}
+
+QString HandwritingRecognizer::spellLanguageCode() const {
+    return m_impl->spell.languageCode();
+}
+
+void HandwritingRecognizer::setSpellCheckEnabled(bool enabled) {
+    m_impl->spell.setEnabled(enabled);
+}
+
+bool HandwritingRecognizer::isSpellCheckEnabled() const {
+    return m_impl->spell.isEnabled();
+}
+
+const SpellCorrector& HandwritingRecognizer::spellCorrector() const {
+    return m_impl->spell;
 }
 
 }  // namespace judanotes

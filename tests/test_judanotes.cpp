@@ -1,6 +1,7 @@
 #include "io/NotebookIO.h"
 #include "ml/HandwritingRecognizer.h"
 #include "ml/MathRecognizer.h"
+#include "ml/SpellCorrector.h"
 #include "model/Beautifier.h"
 #include "model/MathLayout.h"
 #include "model/NoteTypes.h"
@@ -5442,6 +5443,42 @@ static void testZipWebpJdnoteOptimizationAndLegacyCompat() {
               << " B vs 1 raw PNG=" << rawPng.size() << " B)\n";
 }
 
+static void testHunspellSpellCorrectorEsAndEn() {
+    SpellCorrector sc;
+    REQUIRE(sc.isReady());
+    REQUIRE(sc.languageCode().startsWith(QStringLiteral("es")));
+
+    // LatAm Spanish: split-word joining, accents, conservative OCR typos, casing cleanup, acronym preservation
+    REQUIRE(sc.correctLine(QStringLiteral("trans fiere")) == QStringLiteral("transfiere"));
+    REQUIRE(sc.correctLine(QStringLiteral("correc tamente")) == QStringLiteral("correctamente"));
+    REQUIRE(sc.correctLine(QStringLiteral("direccion")) == QStringLiteral("dirección"));
+    REQUIRE(sc.correctLine(QStringLiteral("informacion")) == QStringLiteral("información"));
+    REQUIRE(sc.correctLine(QStringLiteral("entonceS")) == QStringLiteral("entonces"));
+    REQUIRE(sc.correctLine(QStringLiteral("la casa esta cerca")) == QStringLiteral("la casa esta cerca"));  // valid Spanish demonstrative left intact
+    REQUIRE(sc.correctLine(QStringLiteral("funcion")) == QStringLiteral("función"));
+    REQUIRE(sc.correctLine(QStringLiteral("apli cacion")) == QStringLiteral("aplicación"));
+    REQUIRE(sc.correctLine(QStringLiteral("TCP DNS OSI IPv4")) == QStringLiteral("TCP DNS OSI IPv4"));
+
+    // Performance benchmark: 100 lines must finish very fast (cached lookups)
+    QElapsedTimer timer;
+    timer.start();
+    for (int i = 0; i < 100; ++i) {
+        (void)sc.correctLine(QStringLiteral("la red trans fiere informacion entonceS mediante TCP"));
+    }
+    const qint64 ms = timer.elapsed();
+    REQUIRE(ms < 400);
+
+    // Switch to English (en_US)
+    REQUIRE(sc.setLanguage(SpellLanguage::EnglishUS));
+    REQUIRE(sc.languageCode().startsWith(QStringLiteral("en")));
+    REQUIRE(sc.correctLine(QStringLiteral("teh")) == QStringLiteral("the"));
+    REQUIRE(sc.correctLine(QStringLiteral("recieve")) == QStringLiteral("receive"));
+    REQUIRE(sc.correctLine(QStringLiteral("in the house")) == QStringLiteral("in the house"));
+    REQUIRE(sc.correctLine(QStringLiteral("net work")) == QStringLiteral("network"));
+
+    std::cout << "[PASS] testHunspellSpellCorrectorEsAndEn (100 lines=" << ms << "ms)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5485,6 +5522,7 @@ int main(int argc, char* argv[]) {
     testEditSelectedFormulaAndTextBuilderDialog();
     testSheetLineComposerAndStreamlinedToolbar();
     testZipWebpJdnoteOptimizationAndLegacyCompat();
+    testHunspellSpellCorrectorEsAndEn();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

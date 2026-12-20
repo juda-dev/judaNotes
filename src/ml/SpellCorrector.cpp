@@ -1,0 +1,430 @@
+#include "ml/SpellCorrector.h"
+
+#include "model/Beautifier.h"
+
+#include <QFileInfo>
+#include <QHash>
+#include <QSet>
+#include <QStringList>
+#include <hunspell/hunspell.hxx>
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace judanotes {
+
+struct SpellCorrector::Impl {
+    mutable std::mutex mutex;
+    std::unique_ptr<Hunspell> hunspell;
+    SpellLanguage lang = SpellLanguage::SpanishLatAm;
+    QString loadedCode;
+    QString dicPath;
+    bool enabled = true;
+    mutable QHash<QString, bool> validCache;
+    mutable QHash<QString, QString> fixCache;
+
+    bool spellLocked(const QString& w) const;
+    QString suggestBestLocked(const QString& rawWord) const;
+};
+
+namespace {
+
+QString foldAccentsLower(const QString& s) {
+    const QString kd = s.normalized(QString::NormalizationForm_KD);
+    QString out;
+    out.reserve(kd.size());
+    for (QChar c : kd) {
+        if (c.category() != QChar::Mark_NonSpacing && c.category() != QChar::Mark_SpacingCombining) {
+            out.append(c.toLower());
+        }
+    }
+    return out;
+}
+
+int editDistance(const QString& a, const QString& b) {
+    const int n = a.size();
+    const int m = b.size();
+    if (std::abs(n - m) > 3) {
+        return 99;
+    }
+    std::vector<int> prev(m + 1), curr(m + 1), pprev(m + 1);
+    for (int j = 0; j <= m; ++j) prev[j] = j;
+    for (int i = 1; i <= n; ++i) {
+        curr[0] = i;
+        for (int j = 1; j <= m; ++j) {
+            const int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            int val = std::min({prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                val = std::min(val, pprev[j - 2] + 1);
+            }
+            curr[j] = val;
+        }
+        pprev.swap(prev);
+        prev.swap(curr);
+    }
+    return prev[m];
+}
+
+bool isAllLetters(const QString& w) {
+    if (w.isEmpty()) return false;
+    for (QChar c : w) {
+        if (!c.isLetter()) return false;
+    }
+    return true;
+}
+
+bool isAllUpperAcronym(const QString& w) {
+    if (w.size() < 2 || w.size() > 7) return false;
+    for (QChar c : w) {
+        if (!c.isLetter() || !c.isUpper()) return false;
+    }
+    return true;
+}
+
+bool isCommonShortStandalone(const QString& lower, SpellLanguage lang) {
+    if (lang == SpellLanguage::SpanishLatAm) {
+        static const QSet<QString> kEs = {
+            QStringLiteral("a"),  QStringLiteral("y"),  QStringLiteral("o"),  QStringLiteral("u"),
+            QStringLiteral("e"),  QStringLiteral("de"), QStringLiteral("la"), QStringLiteral("el"),
+            QStringLiteral("en"), QStringLiteral("es"), QStringLiteral("se"), QStringLiteral("lo"),
+            QStringLiteral("le"), QStringLiteral("un"), QStringLiteral("su"), QStringLiteral("al"),
+            QStringLiteral("mi"), QStringLiteral("tu"), QStringLiteral("si"), QStringLiteral("sí"),
+            QStringLiteral("no"), QStringLiteral("me"), QStringLiteral("te"), QStringLiteral("ni"),
+            QStringLiteral("ya"), QStringLiteral("va"), QStringLiteral("ha"), QStringLiteral("he"),
+            QStringLiteral("ir"), QStringLiteral("da"), QStringLiteral("di"), QStringLiteral("vi"),
+            QStringLiteral("yo"), QStringLiteral("tú"), QStringLiteral("él"), QStringLiteral("fe"),
+            QStringLiteral("ti"), QStringLiteral("del"),QStringLiteral("las"),QStringLiteral("los"),
+            QStringLiteral("una"),QStringLiteral("uno"),QStringLiteral("por"),QStringLiteral("con"),
+            QStringLiteral("sin"),QStringLiteral("que"),QStringLiteral("qué"),QStringLiteral("mas"),
+            QStringLiteral("más"),QStringLiteral("nos"),QStringLiteral("les"),QStringLiteral("sus"),
+            QStringLiteral("mis"),QStringLiteral("tus"),QStringLiteral("ser"),QStringLiteral("ver"),
+            QStringLiteral("son"),QStringLiteral("hay"),QStringLiteral("muy"),QStringLiteral("tan"),
+            QStringLiteral("fue"),QStringLiteral("vez"),QStringLiteral("dos"),QStringLiteral("hoy"),
+            QStringLiteral("día"),QStringLiteral("uso"),QStringLiteral("red"),QStringLiteral("fin"),
+            QStringLiteral("ley"),QStringLiteral("sol"),QStringLiteral("mar"),QStringLiteral("paz"),
+            QStringLiteral("luz"),QStringLiteral("gas"),QStringLiteral("cal"),QStringLiteral("pie"),
+            QStringLiteral("pan"),QStringLiteral("mal"),QStringLiteral("par"),QStringLiteral("voz"),
+            QStringLiteral("dar"),QStringLiteral("mes"),QStringLiteral("año"),QStringLiteral("sur"),
+            QStringLiteral("van"),QStringLiteral("ese"),QStringLiteral("esa"),QStringLiteral("eso"),
+            QStringLiteral("era"),QStringLiteral("sea"),QStringLiteral("cuy"),QStringLiteral("tal"),
+            QStringLiteral("don"),QStringLiteral("dos"),QStringLiteral("mil"),QStringLiteral("cie"),
+        };
+        return kEs.contains(lower);
+    }
+    static const QSet<QString> kEn = {
+        QStringLiteral("a"),   QStringLiteral("i"),   QStringLiteral("an"),  QStringLiteral("as"),
+        QStringLiteral("at"),  QStringLiteral("be"),  QStringLiteral("by"),  QStringLiteral("do"),
+        QStringLiteral("go"),  QStringLiteral("he"),  QStringLiteral("if"),  QStringLiteral("in"),
+        QStringLiteral("is"),  QStringLiteral("it"),  QStringLiteral("me"),  QStringLiteral("my"),
+        QStringLiteral("no"),  QStringLiteral("of"),  QStringLiteral("on"),  QStringLiteral("or"),
+        QStringLiteral("so"),  QStringLiteral("to"),  QStringLiteral("up"),  QStringLiteral("us"),
+        QStringLiteral("we"),  QStringLiteral("all"), QStringLiteral("and"), QStringLiteral("are"),
+        QStringLiteral("but"), QStringLiteral("can"), QStringLiteral("for"), QStringLiteral("get"),
+        QStringLiteral("had"), QStringLiteral("has"), QStringLiteral("her"), QStringLiteral("him"),
+        QStringLiteral("his"), QStringLiteral("how"), QStringLiteral("its"), QStringLiteral("let"),
+        QStringLiteral("may"), QStringLiteral("new"), QStringLiteral("not"), QStringLiteral("now"),
+        QStringLiteral("one"), QStringLiteral("our"), QStringLiteral("out"), QStringLiteral("own"),
+        QStringLiteral("put"), QStringLiteral("run"), QStringLiteral("say"), QStringLiteral("see"),
+        QStringLiteral("set"), QStringLiteral("she"), QStringLiteral("the"), QStringLiteral("too"),
+        QStringLiteral("two"), QStringLiteral("use"), QStringLiteral("was"), QStringLiteral("way"),
+        QStringLiteral("who"), QStringLiteral("why"), QStringLiteral("yes"), QStringLiteral("yet"),
+        QStringLiteral("you"),
+    };
+    return kEn.contains(lower);
+}
+
+}  // namespace
+
+bool SpellCorrector::Impl::spellLocked(const QString& w) const {
+    if (!hunspell || w.isEmpty()) {
+        return true;
+    }
+    auto it = validCache.constFind(w);
+    if (it != validCache.constEnd()) {
+        return it.value();
+    }
+    const bool ok = hunspell->spell(w.toUtf8().toStdString());
+    if (validCache.size() > 8192) {
+        validCache.clear();
+    }
+    validCache.insert(w, ok);
+    return ok;
+}
+
+namespace {
+
+bool findDictionaryPair(SpellLanguage lang, QString& affOut, QString& dicOut, QString& codeOut) {
+    const QStringList candidates =
+        (lang == SpellLanguage::SpanishLatAm)
+            ? QStringList{QStringLiteral("es_CO"), QStringLiteral("es_MX"), QStringLiteral("es_419"),
+                          QStringLiteral("es_AR"), QStringLiteral("es_ES"), QStringLiteral("es")}
+            : QStringList{QStringLiteral("en_US"), QStringLiteral("en_US-large"), QStringLiteral("en_GB"),
+                          QStringLiteral("en")};
+    const QStringList dirs = {
+        QStringLiteral("/usr/share/hunspell"),
+        QStringLiteral("/usr/share/myspell/dicts"),
+        QStringLiteral("/usr/local/share/hunspell"),
+    };
+    for (const QString& code : candidates) {
+        for (const QString& dir : dirs) {
+            const QString aff = dir + QLatin1Char('/') + code + QStringLiteral(".aff");
+            const QString dic = dir + QLatin1Char('/') + code + QStringLiteral(".dic");
+            if (QFileInfo::exists(aff) && QFileInfo::exists(dic)) {
+                affOut = aff;
+                dicOut = dic;
+                codeOut = code;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct Token {
+    QString text;
+    bool isWord = false;
+    bool isSpace = false;
+};
+
+QVector<Token> tokenize(const QString& line) {
+    QVector<Token> toks;
+    int i = 0;
+    const int n = line.size();
+    while (i < n) {
+        const QChar c = line[i];
+        if (c.isSpace()) {
+            const int s = i;
+            while (i < n && line[i].isSpace()) ++i;
+            toks.push_back({line.mid(s, i - s), false, true});
+        } else if (c.isLetter() || c == QLatin1Char('\'') || c == QChar(0x2019)) {
+            const int s = i;
+            while (i < n && (line[i].isLetter() || line[i] == QLatin1Char('\'') || line[i] == QChar(0x2019))) ++i;
+            toks.push_back({line.mid(s, i - s), true, false});
+        } else {
+            const int s = i;
+            while (i < n && !line[i].isSpace() && !line[i].isLetter()) ++i;
+            toks.push_back({line.mid(s, i - s), false, false});
+        }
+    }
+    return toks;
+}
+
+QString preserveLeadCase(const QString& orig, const QString& replacement) {
+    if (orig.isEmpty() || replacement.isEmpty()) return replacement;
+    if (orig[0].isUpper()) {
+        QString out = replacement;
+        out[0] = out[0].toUpper();
+        return out;
+    }
+    return replacement;
+}
+
+}  // namespace
+
+QString SpellCorrector::Impl::suggestBestLocked(const QString& rawWord) const {
+    if (!hunspell || rawWord.size() < 3 || !isAllLetters(rawWord)) {
+        return rawWord;
+    }
+    if (isAllUpperAcronym(rawWord)) {
+        return rawWord;
+    }
+    const QString lower = rawWord.toLower();
+    if (spellLocked(rawWord) || spellLocked(lower)) {
+        return rawWord;
+    }
+
+    auto cached = fixCache.constFind(rawWord);
+    if (cached != fixCache.constEnd()) {
+        return cached.value();
+    }
+
+    const QString foldedOrig = foldAccentsLower(rawWord);
+    const std::vector<std::string> suggs = hunspell->suggest(rawWord.toUtf8().toStdString());
+    QString best = rawWord;
+    int bestRank = 999;
+
+    const int maxDist = (rawWord.size() <= 4) ? 1 : 2;
+    const int limit = std::min<int>(static_cast<int>(suggs.size()), 8);
+    for (int i = 0; i < limit; ++i) {
+        const QString cand = QString::fromUtf8(suggs[i].c_str()).normalized(QString::NormalizationForm_C);
+        if (cand.isEmpty() || cand.contains(QLatin1Char(' ')) || cand.contains(QLatin1Char('-'))) {
+            continue;
+        }
+        const QString candLower = cand.toLower();
+        // Priority 0: Exact match ignoring accents (e.g. "direccion" -> "dirección", "arbol" -> "árbol")!
+        if (foldAccentsLower(candLower) == foldedOrig) {
+            best = preserveLeadCase(rawWord, candLower);
+            bestRank = -1;
+            break;
+        }
+        const int d = editDistance(lower, candLower);
+        if (d <= maxDist) {
+            // Favor smaller edit distance and Hunspell's top-ranked order.
+            const int rank = d * 10 + i;
+            if (rank < bestRank) {
+                bestRank = rank;
+                best = preserveLeadCase(rawWord, candLower);
+            }
+        }
+    }
+
+    if (fixCache.size() > 4096) {
+        fixCache.clear();
+    }
+    fixCache.insert(rawWord, best);
+    return best;
+}
+
+SpellCorrector::SpellCorrector() : m_impl(std::make_unique<Impl>()) {
+    setLanguage(SpellLanguage::SpanishLatAm, nullptr);
+}
+
+SpellCorrector::~SpellCorrector() = default;
+
+bool SpellCorrector::setLanguage(SpellLanguage lang, QString* errorOut) {
+    QString aff, dic, code;
+    if (!findDictionaryPair(lang, aff, dic, code)) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("No se encontró diccionario Hunspell para %1.")
+                            .arg(lang == SpellLanguage::SpanishLatAm ? QStringLiteral("Español") : QStringLiteral("Inglés"));
+        }
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        m_impl->lang = lang;
+        m_impl->hunspell.reset();
+        m_impl->loadedCode.clear();
+        m_impl->dicPath.clear();
+        m_impl->validCache.clear();
+        m_impl->fixCache.clear();
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    if (m_impl->hunspell && m_impl->lang == lang && m_impl->dicPath == dic) {
+        return true;
+    }
+    try {
+        m_impl->hunspell = std::make_unique<Hunspell>(aff.toUtf8().constData(), dic.toUtf8().constData());
+        m_impl->lang = lang;
+        m_impl->loadedCode = code;
+        m_impl->dicPath = dic;
+        m_impl->validCache.clear();
+        m_impl->fixCache.clear();
+        return true;
+    } catch (...) {
+        m_impl->hunspell.reset();
+        if (errorOut) *errorOut = QStringLiteral("No se pudo inicializar Hunspell con %1").arg(dic);
+        return false;
+    }
+}
+
+SpellLanguage SpellCorrector::language() const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->lang;
+}
+
+QString SpellCorrector::languageCode() const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->loadedCode;
+}
+
+QString SpellCorrector::dictionaryPath() const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->dicPath;
+}
+
+bool SpellCorrector::isReady() const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->hunspell != nullptr;
+}
+
+void SpellCorrector::setEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    m_impl->enabled = enabled;
+}
+
+bool SpellCorrector::isEnabled() const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->enabled;
+}
+
+bool SpellCorrector::isWordValid(const QString& word) const {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    if (!m_impl->hunspell || word.isEmpty()) return true;
+    return m_impl->spellLocked(word) || m_impl->spellLocked(word.toLower());
+}
+
+QString SpellCorrector::correctLine(const QString& rawText) const {
+    if (rawText.isEmpty()) {
+        return rawText;
+    }
+    // Always run fast casing cleanup first (even if dictionary missing/disabled).
+    QString text = Beautifier::normalizeHandwrittenCase(rawText).normalized(QString::NormalizationForm_C);
+
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    if (!m_impl->enabled || !m_impl->hunspell) {
+        return text;
+    }
+
+    QVector<Token> toks = tokenize(text);
+
+    // Pass 1: Rejoin mistakenly split words ("trans fiere" -> "transfiere", "correc tamente" -> "correctamente").
+    // Never touch tokens separated by punctuation/digits or valid standalone common pairs ("la casa").
+    for (int i = 0; i + 2 < toks.size(); ) {
+        if (toks[i].isWord && toks[i + 1].isSpace && toks[i + 2].isWord &&
+            isAllLetters(toks[i].text) && isAllLetters(toks[i + 2].text) &&
+            !isAllUpperAcronym(toks[i].text) && !isAllUpperAcronym(toks[i + 2].text)) {
+            const QString a = toks[i].text;
+            const QString b = toks[i + 2].text;
+            const QString aLow = a.toLower();
+            const QString bLow = b.toLower();
+            const bool aValid = m_impl->spellLocked(a) || m_impl->spellLocked(aLow);
+            const bool bValid = m_impl->spellLocked(b) || m_impl->spellLocked(bLow);
+            const bool aSuspicious = !aValid || (aLow.size() <= 3 && !isCommonShortStandalone(aLow, m_impl->lang));
+            const bool bSuspicious = !bValid || (bLow.size() <= 3 && !isCommonShortStandalone(bLow, m_impl->lang));
+
+            if (aSuspicious || bSuspicious) {
+                const QString joined = a + bLow;
+                const QString joinedLow = joined.toLower();
+                if (m_impl->spellLocked(joined) || m_impl->spellLocked(joinedLow)) {
+                    toks[i].text = joined;
+                    toks.remove(i + 1, 2);
+                    continue;
+                }
+                // Check accent-restored join when one side is clearly broken (e.g. "apli cacion" -> "aplicación").
+                if (!aValid || !bValid) {
+                    const QString fixedJoin = m_impl->suggestBestLocked(joined);
+                    if (fixedJoin != joined && foldAccentsLower(fixedJoin) == foldAccentsLower(joined)) {
+                        toks[i].text = fixedJoin;
+                        toks.remove(i + 1, 2);
+                        continue;
+                    }
+                }
+            }
+        }
+        ++i;
+    }
+
+    // Pass 2: Normalize accidental mid-sentence uppercase on dictionary-known regular words
+    // only when mixed-case OCR glitches slip through, then conservative spell/accent fix.
+    for (int i = 0; i < toks.size(); ++i) {
+        if (!toks[i].isWord) {
+            continue;
+        }
+        QString& w = toks[i].text;
+        // Skip isolated single letters or all-caps acronyms (TCP, IP, OSI, SQL...)
+        if (w.size() <= 2 || isAllUpperAcronym(w) || !isAllLetters(w)) {
+            continue;
+        }
+        w = m_impl->suggestBestLocked(w);
+    }
+
+    QString out;
+    out.reserve(text.size() + 8);
+    for (const auto& t : toks) {
+        out += t.text;
+    }
+    return out;
+}
+
+}  // namespace judanotes

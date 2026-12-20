@@ -128,6 +128,7 @@ private:
     void selectBlackColor();
     void onPasteAction();
     void insertMathSymbol(const QString& unicodeGlyph, const QString& latexToken, const QString& displayName);
+    void setSpellLanguageAndPersist(SpellLanguage lang);
     void syncToolButton(ToolKind kind);
     void presentSheetAnchoredDialog(QDialog& dlg, const QPixmap& sheetSnapshot, int minW, int maxW, int maxHWithSnap, int maxHNoSnap);
     void openFreeformFormulaDialog(const QString& initialLatex = QString());
@@ -190,6 +191,9 @@ private:
     QComboBox* m_cmbZoom = nullptr;
     QToolButton* m_btnFitPage = nullptr;
     QToolButton* m_btnFitWidth = nullptr;
+    QToolButton* m_btnSpellLang = nullptr;
+    QAction* m_actSpellEs = nullptr;
+    QAction* m_actSpellEn = nullptr;
 
     QPointer<QDialog> m_activeColorDlg;
 

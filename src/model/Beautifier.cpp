@@ -803,7 +803,10 @@ QString Beautifier::normalizeHandwrittenCase(const QString& text) {
             ++i;
         }
         const int len = i - start;
-        if (len >= 2 && lowerCount > 0 && upperCount > 0) {
+        // Leave alphanumeric technical tokens (e.g. "IPv4", "IPv6", "H2O", "MHz2") untouched.
+        const bool touchesDigit = (start > 0 && out.at(start - 1).isDigit()) ||
+                                  (i < out.size() && out.at(i).isDigit());
+        if (!touchesDigit && len >= 2 && lowerCount > 0 && upperCount > 0) {
             if (out.at(start).isLower()) {
                 // Word starts lowercase (e.g. "entonceS", "gonOrrea"): clear spurious mid/end uppercase.
                 for (int k = start; k < i; ++k) {

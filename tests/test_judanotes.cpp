@@ -5934,6 +5934,107 @@ static void testBuildersEnforceOneCmLeftMargin() {
     std::cout << "[PASS] testBuildersEnforceOneCmLeftMargin (1cm=" << m1cm << "pt)\n";
 }
 
+static void testBuilderSheetPreviewHeightAndCompactLayout() {
+    QPixmap pagePix(900, 1164);
+    pagePix.fill(Qt::white);
+    const QSizeF pageSz(kLetterWidthPt, kLetterHeightPt);
+    const QPointF anchorPt(44.0, 200.0);
+
+    int formulaH735 = 0, formulaH785 = 0;
+    int textH735 = 0, textH785 = 0;
+    int planeH735 = 0, planeH785 = 0;
+
+    // FreeformFormulaDialog at compact laptop height (1140x735) and desktop height (1140x785)
+    {
+        FreeformFormulaDialog dlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+        dlg.resize(1140, 735);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* sheetCard = dlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* inkPad = dlg.findChild<MiniInkPadWidget*>();
+        auto* tabs = dlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));
+        auto* preview = dlg.findChild<QWidget*>(QStringLiteral("mathPreviewCanvas"));
+        REQUIRE(sheetCard && inkPad && tabs && preview);
+        formulaH735 = sheetCard->height();
+        REQUIRE(formulaH735 >= 200);
+        REQUIRE(inkPad->height() >= 110);
+        REQUIRE(inkPad->width() >= dlg.width() * 0.88);
+        REQUIRE(preview->height() >= 165);
+        for (auto* b : tabs->widget(0)->findChildren<QAbstractButton*>()) {
+            REQUIRE(b->height() >= 24);
+        }
+
+        dlg.resize(1140, 785);
+        QApplication::processEvents();
+        formulaH785 = sheetCard->height();
+        REQUIRE(formulaH785 >= 250);
+    }
+
+    // TextBuilderDialog at 1140x735 and 1140x785
+    {
+        TextBuilderDialog dlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+        dlg.resize(1140, 735);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* sheetCard = dlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* inkPad = dlg.findChild<MiniInkPadWidget*>();
+        auto* toolsTabs = dlg.findChild<QTabWidget*>(QStringLiteral("textBuilderToolsTabs"));
+        REQUIRE(sheetCard && inkPad && toolsTabs);
+        textH735 = sheetCard->height();
+        REQUIRE(textH735 >= 200);
+        REQUIRE(inkPad->height() >= 118);
+        REQUIRE(inkPad->width() >= dlg.width() * 0.88);
+        for (auto* b : toolsTabs->widget(0)->findChildren<QAbstractButton*>()) {
+            REQUIRE(b->height() >= 24);
+        }
+        bool foundUnclippedCharInfo = false;
+        for (QLabel* lbl : dlg.findChildren<QLabel*>()) {
+            if (lbl->text().contains(QStringLiteral("caracteres")) || lbl->minimumHeight() == 16) {
+                if (lbl->height() >= 16) {
+                    foundUnclippedCharInfo = true;
+                }
+            }
+        }
+        REQUIRE(foundUnclippedCharInfo);
+
+        dlg.resize(1140, 785);
+        QApplication::processEvents();
+        textH785 = sheetCard->height();
+        REQUIRE(textH785 >= 250);
+    }
+
+    // PlaneEditorDialog at 1140x735 and 1140x785
+    {
+        PlaneItem pl;
+        PlaneEditorDialog dlg(pl, false);
+        dlg.setSheetPageContext(pagePix, pageSz, anchorPt);
+        dlg.resize(1140, 735);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto* sheetCard = dlg.findChild<QFrame*>(QStringLiteral("sheetReferenceCard"));
+        auto* preview = dlg.findChild<QWidget*>(QStringLiteral("planePreviewCanvas"));
+        REQUIRE(sheetCard && preview);
+        planeH735 = sheetCard->height();
+        REQUIRE(planeH735 >= 260);
+        REQUIRE(preview->height() >= 195);
+
+        dlg.resize(1140, 785);
+        QApplication::processEvents();
+        planeH785 = sheetCard->height();
+        REQUIRE(planeH785 >= 310);
+    }
+
+    std::cout << "[PASS] testBuilderSheetPreviewHeightAndCompactLayout"
+              << " (formula=" << formulaH735 << "/" << formulaH785
+              << "px, text=" << textH735 << "/" << textH785
+              << "px, plane=" << planeH735 << "/" << planeH785 << "px)\n";
+}
+
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const QSettings origSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
@@ -5983,6 +6084,7 @@ int main(int argc, char* argv[]) {
     testLeftMarginMidpointSnapAndCrossPageDrag();
     testStreamlinedBuildersFullWidthInkAndFractionExit();
     testBuildersEnforceOneCmLeftMargin();
+    testBuilderSheetPreviewHeightAndCompactLayout();
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

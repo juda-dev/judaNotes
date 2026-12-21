@@ -416,18 +416,65 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
         "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }"));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(10, 6, 10, 6);
-    root->setSpacing(5);
+    root->setContentsMargins(8, 4, 8, 4);
+    root->setSpacing(3);
 
-    // ── Header Bar ──
+    // ── Compact Header Bar (Per-part colors + Size preset + Sheet toggle) ──
     auto* topBar = new QHBoxLayout();
-    topBar->setSpacing(8);
-    auto* lblHeader = new QLabel(
-        QStringLiteral("Combina fracciones, vectores de N componentes, funciones, símbolos y colores por partes sin salir de aquí."),
-        this);
-    lblHeader->setStyleSheet(QStringLiteral("color: #9fb0c8; font-size: 11.5px;"));
+    topBar->setSpacing(5);
 
-    auto* lblSize = new QLabel(QStringLiteral("Tamaño en hoja:"), this);
+    auto* lblColor = new QLabel(QStringLiteral("Color:"), this);
+    lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
+    lblColor->setToolTip(QStringLiteral(
+        "Combina fracciones, vectores de N componentes, funciones, símbolos y colores por partes sin salir de aquí."));
+    topBar->addWidget(lblColor);
+
+    const auto& palette = studyColorPalette();
+    int inkIdx = 0;
+    for (const auto& sp : palette) {
+        if (sp.isHighlighter) {
+            continue;
+        }
+        auto* btn = new QToolButton(this);
+        btn->setObjectName(inkIdx == 0 ? QStringLiteral("btnPartColorBase")
+                                       : QStringLiteral("btnPartColor_%1").arg(inkIdx));
+        btn->setFixedSize(inkIdx == 0 ? 48 : 24, 24);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
+        if (inkIdx == 0) {
+            btn->setText(QStringLiteral("Negro"));
+            btn->setStyleSheet(QStringLiteral(
+                "QToolButton { background: %1; color: #f8fafc; border: 1.5px solid #cbd5e1; "
+                "border-radius: 4px; font-size: 10.5px; padding: 1px 4px; }")
+                                   .arg(sp.color.name()));
+        } else {
+            btn->setStyleSheet(QStringLiteral(
+                "QToolButton { background: %1; border: 1.5px solid #cbd5e1; border-radius: 4px; }"
+                "QToolButton:hover { border: 2px solid #ffffff; }")
+                                   .arg(sp.color.name()));
+        }
+        const QColor targetCol = sp.color;
+        connect(btn, &QToolButton::clicked, this, [this, targetCol]() {
+            applyPartColor(targetCol);
+        });
+        topBar->addWidget(btn);
+        ++inkIdx;
+    }
+
+    auto* btnGuideCol = new QPushButton(QStringLiteral("🎨 Guía / Paleta (Botón 5)"), this);
+    btnGuideCol->setObjectName(QStringLiteral("btnFreeformColorGuide"));
+    btnGuideCol->setFocusPolicy(Qt::NoFocus);
+    btnGuideCol->setMinimumHeight(24);
+    btnGuideCol->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
+        "border-radius: 4px; padding: 2px 8px; font-weight: 600; font-size: 11px; }"
+        "QPushButton:hover { background: #31405a; }"));
+    btnGuideCol->setToolTip(QStringLiteral("Abre el mismo selector armónico con guía de colores del Botón 5 Huion"));
+    connect(btnGuideCol, &QPushButton::clicked, this, &FreeformFormulaDialog::openColorGuideDialog);
+    topBar->addWidget(btnGuideCol);
+    topBar->addStretch(1);
+
+    auto* lblSize = new QLabel(QStringLiteral("Tamaño:"), this);
     m_cmbFontSize = new QComboBox(this);
     m_cmbFontSize->setObjectName(QStringLiteral("cmbFreeformFontSize"));
     const QList<QPair<QString, double>> sizePresets = {
@@ -460,7 +507,6 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     m_btnToggleSheet->setVisible(false);
     m_btnToggleSheet->setToolTip(QStringLiteral("Mostrar u ocultar el fragmento visible de tu hoja"));
 
-    topBar->addWidget(lblHeader, 1);
     topBar->addWidget(lblSize);
     topBar->addWidget(m_cmbFontSize);
     topBar->addWidget(m_btnToggleSheet);
@@ -483,84 +529,26 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     auto* editorPane = new QWidget(m_vSplitter);
     auto* editorVBox = new QVBoxLayout(editorPane);
-    editorVBox->setContentsMargins(0, 2, 0, 0);
-    editorVBox->setSpacing(4);
+    editorVBox->setContentsMargins(0, 1, 0, 0);
+    editorVBox->setSpacing(3);
     auto* body = new QHBoxLayout();
     body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(10);
+    body->setSpacing(8);
 
     // ── Left Builder Column ──
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(4);
+    leftCol->setSpacing(3);
 
-    // Card A: Per-part color strip
-    auto* grpColor = new QFrame(editorPane);
-    grpColor->setObjectName(QStringLiteral("cardPanel"));
-    grpColor->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
-    auto* colorLay = new QHBoxLayout(grpColor);
-    colorLay->setContentsMargins(6, 3, 6, 3);
-    colorLay->setSpacing(4);
-
-    auto* lblColor = new QLabel(QStringLiteral("Color de parte:"), grpColor);
-    lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
-    colorLay->addWidget(lblColor);
-
-    const auto& palette = studyColorPalette();
-    int inkIdx = 0;
-    for (const auto& sp : palette) {
-        if (sp.isHighlighter) {
-            continue;
-        }
-        auto* btn = new QToolButton(grpColor);
-        btn->setObjectName(inkIdx == 0 ? QStringLiteral("btnPartColorBase")
-                                       : QStringLiteral("btnPartColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 50 : 24, 24);
-        btn->setFocusPolicy(Qt::NoFocus);
-        btn->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
-        if (inkIdx == 0) {
-            btn->setText(QStringLiteral("Negro"));
-            btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; color: #f8fafc; border: 1.5px solid #cbd5e1; "
-                "border-radius: 4px; font-size: 10.5px; padding: 1px 5px; }")
-                                   .arg(sp.color.name()));
-        } else {
-            btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; border: 1.5px solid #cbd5e1; border-radius: 4px; }"
-                "QToolButton:hover { border: 2px solid #ffffff; }")
-                                   .arg(sp.color.name()));
-        }
-        const QColor targetCol = sp.color;
-        connect(btn, &QToolButton::clicked, this, [this, targetCol]() {
-            applyPartColor(targetCol);
-        });
-        colorLay->addWidget(btn);
-        ++inkIdx;
-    }
-
-    auto* btnGuideCol = new QPushButton(QStringLiteral("🎨 Guía / Paleta (Botón 5)"), grpColor);
-    btnGuideCol->setObjectName(QStringLiteral("btnFreeformColorGuide"));
-    btnGuideCol->setFocusPolicy(Qt::NoFocus);
-    btnGuideCol->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
-        "border-radius: 4px; padding: 3px 9px; font-weight: 600; font-size: 11px; }"
-        "QPushButton:hover { background: #31405a; }"));
-    btnGuideCol->setToolTip(QStringLiteral("Abre el mismo selector armónico con guía de colores del Botón 5 Huion"));
-    connect(btnGuideCol, &QPushButton::clicked, this, &FreeformFormulaDialog::openColorGuideDialog);
-    colorLay->addWidget(btnGuideCol);
-    colorLay->addStretch(1);
-
-    leftCol->addWidget(grpColor);
-
-    // Card B: Categorized Inline Snippets (No extra dialogs)
+    // Card A: Categorized Inline Snippets (No extra dialogs)
     buildTemplatesTabs(editorPane, leftCol);
 
-    // Card C: Equation Composition Box + Undo / Erase Block / Visual Block Navigation
+    // Card B: Equation Composition Box + Undo / Erase Block / Visual Block Navigation
     auto* grpExpr = new QFrame(editorPane);
     grpExpr->setObjectName(QStringLiteral("cardPanel"));
     grpExpr->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* exprLay = new QVBoxLayout(grpExpr);
-    exprLay->setContentsMargins(7, 4, 7, 4);
-    exprLay->setSpacing(4);
+    exprLay->setContentsMargins(6, 3, 6, 3);
+    exprLay->setSpacing(3);
 
     auto* exprTop = new QHBoxLayout();
     exprTop->setSpacing(4);
@@ -606,7 +594,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     btnClearExpr->setFocusPolicy(Qt::NoFocus);
 
     for (QPushButton* eb : {btnUndoExpr, btnEraseBlock, btnExitBlock, btnNextSlot, btnWrapAll, btnWrapAngles, btnClearExpr}) {
-        eb->setMinimumHeight(26);
+        eb->setMinimumHeight(24);
         eb->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     }
 
@@ -622,7 +610,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     m_latexEdit = new QPlainTextEdit(grpExpr);
     m_latexEdit->setObjectName(QStringLiteral("freeformLatexEdit"));
-    m_latexEdit->setFixedHeight(38);
+    m_latexEdit->setFixedHeight(30);
     m_latexEdit->setPlaceholderText(
         QStringLiteral("Construye aquí libremente: ej. u_a = \\left(\\frac{1}{\\sqrt{6}}, \\frac{2}{\\sqrt{6}}, \\frac{-1}{\\sqrt{6}}\\right)"));
     QFont mono(QStringLiteral("DejaVu Sans Mono"));
@@ -637,25 +625,25 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
 
     body->addLayout(leftCol, 7);
 
-    // ── Right Column: Live Sheet Preview + Integrated Stylus Ink Pad ──
+    // ── Right Column: Live Sheet Preview ──
     auto* rightCol = new QVBoxLayout();
-    rightCol->setSpacing(6);
+    rightCol->setSpacing(3);
 
     auto* prevHeadRow = new QHBoxLayout();
     prevHeadRow->setSpacing(6);
     auto* lblPrev = new QLabel(QStringLiteral("Vista previa visual (cursor azul = dónde estás):"), editorPane);
-    lblPrev->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
+    lblPrev->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
     m_lblCursorContext = new QLabel(editorPane);
     m_lblCursorContext->setObjectName(QStringLiteral("lblFreeformCursorContext"));
     m_lblCursorContext->setStyleSheet(QStringLiteral(
         "color: #93c5fd; background: #1e293b; border: 1px solid #334155; border-radius: 4px; "
-        "padding: 2px 7px; font-size: 10.5px; font-weight: 600;"));
+        "padding: 1px 6px; font-size: 10.5px; font-weight: 600;"));
     prevHeadRow->addWidget(lblPrev);
     prevHeadRow->addStretch(1);
     prevHeadRow->addWidget(m_lblCursorContext);
 
     m_preview = new MathPreviewWidget(editorPane);
-    m_preview->setMinimumSize(260, 105);
+    m_preview->setMinimumSize(260, 170);
     m_lblScaleInfo = new QLabel(editorPane);
     m_lblScaleInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
 
@@ -848,34 +836,41 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
 
     auto* gStruct = new QGridLayout();
     gStruct->setSpacing(3);
-    const QList<QPair<QString, QString>> basicPieces = {
-        {QStringLiteral("a/b Fracc."), QStringLiteral("\\frac{\\slot}{\\slot}")},
-        {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}")},
-        {QStringLiteral("ⁿ√x Raíz n"), QStringLiteral("\\sqrt[\\slot]{\\slot}")},
-        {QStringLiteral("xⁿ Potencia"), QStringLiteral("{\\slot}^{\\slot}")},
-        {QStringLiteral("xₙ Subínd."), QStringLiteral("{\\slot}_{\\slot}")},
-        {QStringLiteral("a = b"), QStringLiteral("\\slot = \\slot")},
-        {QStringLiteral("( … ) Parént."), QStringLiteral("\\left(\\slot\\right)")},
-        {QStringLiteral("[ … ] Corch."), QStringLiteral("\\left[\\slot\\right]")},
-        {QStringLiteral("⟨ … ⟩ Punt."), QStringLiteral("\\left\\langle\\slot\\right\\rangle")},
-        {QStringLiteral("{ … } Llaves"), QStringLiteral("\\left\\{\\slot\\right\\}")},
-        {QStringLiteral("|x| Abs."), QStringLiteral("\\left|\\slot\\right|")},
-        {QStringLiteral("‖x‖ Norma"), QStringLiteral("\\left\\|\\slot\\right\\|")},
-        {QStringLiteral("‖x‖² Norma²"), QStringLiteral("\\left\\|\\slot\\right\\|^{2}")},
-        {QStringLiteral("v⃗ Vector"), QStringLiteral("\\vec{\\slot}")},
-        {QStringLiteral("x̂ Unitario"), QStringLiteral("\\hat{\\slot}")},
-        {QStringLiteral("x̄ Media"), QStringLiteral("\\bar{\\slot}")},
+    struct BasicPieceDef {
+        QString label;
+        QString latex;
+        QString tip;
+    };
+    const QList<BasicPieceDef> basicPieces = {
+        {QStringLiteral("a/b Frac."), QStringLiteral("\\frac{\\slot}{\\slot}"), QStringLiteral("Fracción")},
+        {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}"), QStringLiteral("Raíz cuadrada")},
+        {QStringLiteral("ⁿ√x"), QStringLiteral("\\sqrt[\\slot]{\\slot}"), QStringLiteral("Raíz enésima")},
+        {QStringLiteral("xⁿ Pot."), QStringLiteral("{\\slot}^{\\slot}"), QStringLiteral("Potencia / exponente")},
+        {QStringLiteral("xₙ Sub."), QStringLiteral("{\\slot}_{\\slot}"), QStringLiteral("Subíndice")},
+        {QStringLiteral("a = b"), QStringLiteral("\\slot = \\slot"), QStringLiteral("Igualdad")},
+        {QStringLiteral("(…) Par."), QStringLiteral("\\left(\\slot\\right)"), QStringLiteral("Paréntesis escalables")},
+        {QStringLiteral("[…] Cor."), QStringLiteral("\\left[\\slot\\right]"), QStringLiteral("Corchetes escalables")},
+        {QStringLiteral("⟨…⟩ Pnt."), QStringLiteral("\\left\\langle\\slot\\right\\rangle"), QStringLiteral("Llaves puntudas (vectores)")},
+        {QStringLiteral("{…} Lla."), QStringLiteral("\\left\\{\\slot\\right\\}"), QStringLiteral("Llaves escalables")},
+        {QStringLiteral("|x| Abs."), QStringLiteral("\\left|\\slot\\right|"), QStringLiteral("Valor absoluto")},
+        {QStringLiteral("‖x‖ Nor."), QStringLiteral("\\left\\|\\slot\\right\\|"), QStringLiteral("Norma / magnitud")},
+        {QStringLiteral("‖x‖²"), QStringLiteral("\\left\\|\\slot\\right\\|^{2}"), QStringLiteral("Norma al cuadrado")},
+        {QStringLiteral("v⃗ Vec."), QStringLiteral("\\vec{\\slot}"), QStringLiteral("Vector con flecha")},
+        {QStringLiteral("x̂ Unit."), QStringLiteral("\\hat{\\slot}"), QStringLiteral("Vector unitario")},
+        {QStringLiteral("x̄ Med."), QStringLiteral("\\bar{\\slot}"), QStringLiteral("Media / barra superior")},
     };
     for (int i = 0; i < basicPieces.size(); ++i) {
-        gStruct->addWidget(makeSnippetBtn(tabBasic, basicPieces[i].first, basicPieces[i].second), i / 6, i % 6);
+        auto* btn = makeSnippetBtn(tabBasic, basicPieces[i].label, basicPieces[i].latex);
+        btn->setToolTip(basicPieces[i].tip);
+        gStruct->addWidget(btn, i / 8, i % 8);
     }
     bLay->addLayout(gStruct);
 
-    // Quick Punctuation / Comas / Operators Grid (2 compact rows so left panel never overflows tab bar width)
+    // Quick Punctuation / Comas / Operators Grid (1 compact row)
     auto* gOps = new QGridLayout();
-    gOps->setSpacing(3);
+    gOps->setSpacing(2);
     const QList<QPair<QString, QString>> quickOps = {
-        {QStringLiteral(", (coma)"), QStringLiteral(", ")},
+        {QStringLiteral(","), QStringLiteral(", ")},
         {QStringLiteral("="), QStringLiteral(" = ")},
         {QStringLiteral("+"), QStringLiteral(" + ")},
         {QStringLiteral("−"), QStringLiteral(" - ")},
@@ -894,7 +889,10 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         const auto& op = quickOps[i];
         auto* btn = makeSnippetBtn(tabBasic, op.first, op.second,
                                    op.second == QStringLiteral(", ") ? QStringLiteral("btnFreeformComma") : QString());
-        gOps->addWidget(btn, i / 7, i % 7);
+        if (op.second == QStringLiteral(", ")) {
+            btn->setToolTip(QStringLiteral(", (coma)"));
+        }
+        gOps->addWidget(btn, 0, i);
     }
     bLay->addLayout(gOps);
 
@@ -962,14 +960,14 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
 
     tabs->addTab(tabBasic, QStringLiteral("Básico / Vectores"));
 
-    // Tab 2: Calculus, Trig, Matrices & Piecewise Functions
+    // Tab 2: Calculus, Trig, Matrices & Piecewise Functions (3 compact rows so tab height stays small)
     auto* tabCalc = new QWidget(tabs);
     auto* cLay = new QVBoxLayout(tabCalc);
-    cLay->setContentsMargins(8, 8, 8, 8);
-    cLay->setSpacing(7);
+    cLay->setContentsMargins(4, 3, 4, 3);
+    cLay->setSpacing(3);
 
     auto* gCalc = new QGridLayout();
-    gCalc->setSpacing(5);
+    gCalc->setSpacing(3);
     const QList<QPair<QString, QString>> calcPieces = {
         {QStringLiteral("∫ f(x) dx"), QStringLiteral("\\int \\slot\\, d\\slot")},
         {QStringLiteral("∫ₐᵇ f(x) dx"), QStringLiteral("\\int_{\\slot}^{\\slot} \\slot\\, d\\slot")},
@@ -993,7 +991,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("arctan"), QStringLiteral("\\arctan\\left(\\slot\\right)")},
     };
     for (int i = 0; i < calcPieces.size(); ++i) {
-        gCalc->addWidget(makeSnippetBtn(tabCalc, calcPieces[i].first, calcPieces[i].second), i / 5, i % 5);
+        gCalc->addWidget(makeSnippetBtn(tabCalc, calcPieces[i].first, calcPieces[i].second), i / 7, i % 7);
     }
     cLay->addLayout(gCalc);
 
@@ -1059,6 +1057,7 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
     symScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     symScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     symScroll->setFrameShape(QFrame::NoFrame);
+    symScroll->setMinimumHeight(70);
 
     auto* symContainer = new QWidget();
     auto* symContainerLay = new QVBoxLayout(symContainer);

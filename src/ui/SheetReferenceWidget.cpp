@@ -607,11 +607,11 @@ SheetReferencePanel::SheetReferencePanel(QWidget* parent) : QFrame(parent) {
         "QFrame#sheetReferenceCard { background: #1d2330; border: 1px solid #353d4d; border-radius: 7px; }"));
 
     auto* sheetLay = new QVBoxLayout(this);
-    sheetLay->setContentsMargins(10, 6, 10, 7);
-    sheetLay->setSpacing(4);
+    sheetLay->setContentsMargins(6, 3, 6, 4);
+    sheetLay->setSpacing(2);
 
     auto* ctrlBar = new QHBoxLayout();
-    ctrlBar->setSpacing(5);
+    ctrlBar->setSpacing(4);
     m_lblTitle = new QLabel(
         QStringLiteral("Fragmento visible de tu hoja (arrastra para mover · rueda para zoom)"), this);
     m_lblTitle->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3; border: none;"));

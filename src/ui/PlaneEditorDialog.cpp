@@ -32,7 +32,7 @@ class PlanePreviewWidget final : public QWidget {
 public:
     explicit PlanePreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("planePreviewCanvas"));
-        setMinimumSize(270, 235);
+        setMinimumSize(270, 200);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -121,8 +121,8 @@ PlaneEditorDialog::PlaneEditorDialog(const PlaneItem& initialPlane,
 
 void PlaneEditorDialog::setupUi(bool editingExisting) {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(8, 4, 8, 4);
+    root->setSpacing(3);
 
     // ── Vertical Splitter: Top (Visible Sheet Reference) | Bottom (Config + Live 1:1 Preview) ──
     m_vSplitter = new QSplitter(Qt::Vertical, this);
@@ -134,18 +134,18 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
 
     auto* editorPane = new QWidget(m_vSplitter);
     auto* body = new QHBoxLayout(editorPane);
-    body->setContentsMargins(0, 4, 0, 0);
-    body->setSpacing(12);
+    body->setContentsMargins(0, 1, 0, 0);
+    body->setSpacing(8);
 
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(7);
+    leftCol->setSpacing(4);
 
     // ── Card 1: Dimension, Physical Footprint, and Enabled Axes ──
     auto* grpTop = new QFrame(editorPane);
     grpTop->setStyleSheet(QStringLiteral("QFrame { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* topLay = new QVBoxLayout(grpTop);
-    topLay->setContentsMargins(9, 7, 9, 7);
-    topLay->setSpacing(6);
+    topLay->setContentsMargins(7, 4, 7, 4);
+    topLay->setSpacing(3);
 
     auto* r1 = new QHBoxLayout();
     r1->setSpacing(6);
@@ -237,7 +237,7 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
 
     auto* tabAxes = new QWidget(m_mainTabs);
     auto* axesOuter = new QVBoxLayout(tabAxes);
-    axesOuter->setContentsMargins(6, 6, 6, 6);
+    axesOuter->setContentsMargins(4, 3, 4, 3);
     m_axisTabs = new QTabWidget(tabAxes);
     buildAxisTab(m_axisTabs, 0, QStringLiteral("Eje X"));
     buildAxisTab(m_axisTabs, 1, QStringLiteral("Eje Y"));
@@ -248,8 +248,8 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     // Tab 2: Points / Vectors
     auto* tabPts = new QWidget(m_mainTabs);
     auto* ptsLay = new QVBoxLayout(tabPts);
-    ptsLay->setContentsMargins(8, 8, 8, 8);
-    ptsLay->setSpacing(7);
+    ptsLay->setContentsMargins(5, 4, 5, 4);
+    ptsLay->setSpacing(4);
 
     auto* ptForm1 = new QHBoxLayout();
     ptForm1->setSpacing(5);
@@ -336,7 +336,7 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
     m_tblPoints->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_tblPoints->verticalHeader()->setVisible(false);
     m_tblPoints->verticalHeader()->setDefaultSectionSize(23);
-    m_tblPoints->setMinimumHeight(105);
+    m_tblPoints->setMinimumHeight(72);
     m_tblPoints->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tblPoints->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ptsLay->addWidget(m_tblPoints, 1);
@@ -458,8 +458,8 @@ void PlaneEditorDialog::setupUi(bool editingExisting) {
 void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QString& title) {
     auto* page = new QWidget(axisTabs);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(8, 8, 8, 8);
-    lay->setSpacing(6);
+    lay->setContentsMargins(5, 4, 5, 4);
+    lay->setSpacing(4);
 
     AxisEditor& ed = m_axes[axisIdx];
 
@@ -542,7 +542,7 @@ void PlaneEditorDialog::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QS
     ed.tblTicks->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     ed.tblTicks->verticalHeader()->setVisible(false);
     ed.tblTicks->verticalHeader()->setDefaultSectionSize(23);
-    ed.tblTicks->setMinimumHeight(105);
+    ed.tblTicks->setMinimumHeight(72);
     ed.tblTicks->setSelectionBehavior(QAbstractItemView::SelectRows);
     lay->addWidget(ed.tblTicks, 1);
 

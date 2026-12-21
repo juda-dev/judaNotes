@@ -168,18 +168,69 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
         "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }"));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(8, 4, 8, 4);
+    root->setSpacing(3);
 
-    // ── Header Bar ──
+    // ── Compact Header Bar (Colors + Size preset + Sheet toggle) ──
     auto* topBar = new QHBoxLayout();
-    topBar->setSpacing(8);
-    auto* lblHeader = new QLabel(
-        QStringLiteral("Edita libremente tus apuntes de texto, selecciona palabras para cambiar color y agrega símbolos o signos."),
-        this);
-    lblHeader->setStyleSheet(QStringLiteral("color: #9fb0c8; font-size: 11.5px;"));
+    topBar->setSpacing(5);
 
-    auto* lblSize = new QLabel(QStringLiteral("Tamaño en hoja:"), this);
+    auto* lblColor = new QLabel(QStringLiteral("Color:"), this);
+    lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11px; color: #dbe4f3;"));
+    lblColor->setToolTip(QStringLiteral(
+        "Edita libremente tus apuntes de texto, selecciona palabras para cambiar color y agrega símbolos o signos."));
+    topBar->addWidget(lblColor);
+
+    const auto& palette = studyColorPalette();
+    int inkIdx = 0;
+    for (const auto& sp : palette) {
+        if (sp.isHighlighter) {
+            continue;
+        }
+        auto* btn = new QToolButton(this);
+        btn->setObjectName(inkIdx == 0 ? QStringLiteral("btnTextPartColorBase")
+                                       : QStringLiteral("btnTextPartColor_%1").arg(inkIdx));
+        btn->setFixedSize(inkIdx == 0 ? 48 : 24, 24);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
+        if (inkIdx == 0) {
+            btn->setText(QStringLiteral("Negro"));
+            btn->setStyleSheet(QStringLiteral(
+                "QToolButton { background: %1; color: #f8fafc; border: 1.5px solid #cbd5e1; "
+                "border-radius: 4px; font-size: 10.5px; padding: 1px 4px; }")
+                                   .arg(sp.color.name()));
+        } else {
+            btn->setStyleSheet(QStringLiteral(
+                "QToolButton { background: %1; border: 1.5px solid #cbd5e1; border-radius: 4px; }"
+                "QToolButton:hover { border: 2px solid #ffffff; }")
+                                   .arg(sp.color.name()));
+        }
+        const QColor targetCol = sp.color;
+        connect(btn, &QToolButton::clicked, this, [this, targetCol]() {
+            applySelectionOrCursorColor(targetCol);
+        });
+        topBar->addWidget(btn);
+        ++inkIdx;
+    }
+
+    auto* btnGuideCol = new QPushButton(QStringLiteral("🎨 Guía / Paleta (Botón 5)"), this);
+    btnGuideCol->setObjectName(QStringLiteral("btnTextBuilderColorGuide"));
+    btnGuideCol->setFocusPolicy(Qt::NoFocus);
+    btnGuideCol->setMinimumHeight(24);
+    btnGuideCol->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
+        "border-radius: 4px; padding: 2px 8px; font-weight: 600; font-size: 11px; }"
+        "QPushButton:hover { background: #31405a; }"));
+    connect(btnGuideCol, &QPushButton::clicked, this, &TextBuilderDialog::openColorGuideDialog);
+    topBar->addWidget(btnGuideCol);
+
+    m_lblActiveColorChip = new QLabel(this);
+    m_lblActiveColorChip->setObjectName(QStringLiteral("lblTextActiveColor"));
+    m_lblActiveColorChip->setFixedHeight(22);
+    topBar->addWidget(m_lblActiveColorChip);
+    topBar->addStretch(1);
+
+    auto* lblSize = new QLabel(QStringLiteral("Tamaño:"), this);
     m_cmbFontSize = new QComboBox(this);
     m_cmbFontSize->setObjectName(QStringLiteral("cmbTextBuilderFontSize"));
     const QList<QPair<QString, double>> sizePresets = {
@@ -213,7 +264,6 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_btnToggleSheet->setVisible(false);
     m_btnToggleSheet->setToolTip(QStringLiteral("Mostrar u ocultar el fragmento visible de tu hoja"));
 
-    topBar->addWidget(lblHeader, 1);
     topBar->addWidget(lblSize);
     topBar->addWidget(m_cmbFontSize);
     topBar->addWidget(m_btnToggleSheet);
@@ -239,78 +289,17 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
 
     auto* editorPane = new QWidget(m_vSplitter);
     auto* editorVBox = new QVBoxLayout(editorPane);
-    editorVBox->setContentsMargins(0, 2, 0, 0);
-    editorVBox->setSpacing(4);
+    editorVBox->setContentsMargins(0, 1, 0, 0);
+    editorVBox->setSpacing(3);
     auto* body = new QHBoxLayout();
     body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(10);
+    body->setSpacing(8);
 
-    // ── Left Column: Colors + Tabbed Text Tools & Full Symbols + Rich Text Editor ──
+    // ── Left Column: Tabbed Text Tools & Full Symbols + Rich Text Editor ──
     auto* leftCol = new QVBoxLayout();
-    leftCol->setSpacing(6);
+    leftCol->setSpacing(3);
 
-    // Card A: Color strip (same cohesive harmony + Botón 5/6)
-    auto* grpColor = new QFrame(editorPane);
-    grpColor->setObjectName(QStringLiteral("cardPanel"));
-    grpColor->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
-    auto* colorLay = new QHBoxLayout(grpColor);
-    colorLay->setContentsMargins(9, 6, 9, 6);
-    colorLay->setSpacing(5);
-
-    auto* lblColor = new QLabel(QStringLiteral("Color:"), grpColor);
-    lblColor->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 11.5px; color: #dbe4f3;"));
-    colorLay->addWidget(lblColor);
-
-    const auto& palette = studyColorPalette();
-    int inkIdx = 0;
-    for (const auto& sp : palette) {
-        if (sp.isHighlighter) {
-            continue;
-        }
-        auto* btn = new QToolButton(grpColor);
-        btn->setObjectName(inkIdx == 0 ? QStringLiteral("btnTextPartColorBase")
-                                       : QStringLiteral("btnTextPartColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 52 : 24, 24);
-        btn->setFocusPolicy(Qt::NoFocus);
-        btn->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
-        if (inkIdx == 0) {
-            btn->setText(QStringLiteral("Negro"));
-            btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; color: #f8fafc; border: 1.5px solid #cbd5e1; "
-                "border-radius: 4px; font-size: 10.5px; padding: 1px 5px; }")
-                                   .arg(sp.color.name()));
-        } else {
-            btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; border: 1.5px solid #cbd5e1; border-radius: 4px; }"
-                "QToolButton:hover { border: 2px solid #ffffff; }")
-                                   .arg(sp.color.name()));
-        }
-        const QColor targetCol = sp.color;
-        connect(btn, &QToolButton::clicked, this, [this, targetCol]() {
-            applySelectionOrCursorColor(targetCol);
-        });
-        colorLay->addWidget(btn);
-        ++inkIdx;
-    }
-
-    auto* btnGuideCol = new QPushButton(QStringLiteral("🎨 Guía / Paleta (Botón 5)"), grpColor);
-    btnGuideCol->setObjectName(QStringLiteral("btnTextBuilderColorGuide"));
-    btnGuideCol->setFocusPolicy(Qt::NoFocus);
-    btnGuideCol->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #263145; color: #93c5fd; border: 1px solid #3b82f6; "
-        "border-radius: 4px; padding: 3px 9px; font-weight: 600; font-size: 11px; }"
-        "QPushButton:hover { background: #31405a; }"));
-    connect(btnGuideCol, &QPushButton::clicked, this, &TextBuilderDialog::openColorGuideDialog);
-    colorLay->addWidget(btnGuideCol);
-
-    colorLay->addStretch(1);
-    m_lblActiveColorChip = new QLabel(grpColor);
-    m_lblActiveColorChip->setObjectName(QStringLiteral("lblTextActiveColor"));
-    m_lblActiveColorChip->setFixedHeight(22);
-    colorLay->addWidget(m_lblActiveColorChip);
-    leftCol->addWidget(grpColor);
-
-    // Card B: Tabbed Text Punctuation/Signs + Complete Searchable Symbols
+    // Card A: Tabbed Text Punctuation/Signs + Complete Searchable Symbols
     auto* toolsTabs = new QTabWidget(editorPane);
     toolsTabs->setObjectName(QStringLiteral("textBuilderToolsTabs"));
     toolsTabs->setUsesScrollButtons(false);
@@ -318,8 +307,8 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
 
     auto* tabSigns = new QWidget(toolsTabs);
     auto* toolsLay = new QVBoxLayout(tabSigns);
-    toolsLay->setContentsMargins(7, 6, 7, 6);
-    toolsLay->setSpacing(5);
+    toolsLay->setContentsMargins(5, 4, 5, 4);
+    toolsLay->setSpacing(3);
 
     auto* actionRow = new QHBoxLayout();
     actionRow->setSpacing(5);
@@ -424,7 +413,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     symScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     symScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     symScroll->setFrameShape(QFrame::NoFrame);
-    symScroll->setMinimumHeight(105);
+    symScroll->setMinimumHeight(76);
 
     auto* symContainer = new QWidget();
     auto* symContainerLay = new QVBoxLayout(symContainer);
@@ -509,8 +498,8 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     grpEdit->setObjectName(QStringLiteral("cardPanel"));
     grpEdit->setStyleSheet(QStringLiteral("QFrame#cardPanel { background: #1d2330; border: 1px solid #30394b; border-radius: 7px; }"));
     auto* editLay = new QVBoxLayout(grpEdit);
-    editLay->setContentsMargins(8, 4, 8, 5);
-    editLay->setSpacing(3);
+    editLay->setContentsMargins(6, 3, 6, 3);
+    editLay->setSpacing(2);
 
     auto* lblTip = new QLabel(
         QStringLiteral("Texto en tu letra (selecciona palabras para cambiarles el color, envolver en ( ) o editar sin borrar):"),
@@ -521,8 +510,8 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     m_textEdit = new QTextEdit(grpEdit);
     m_textEdit->setObjectName(QStringLiteral("textBuilderEditor"));
     m_textEdit->setAcceptRichText(false);
-    m_textEdit->setMinimumHeight(58);
-    m_textEdit->setMaximumHeight(96);
+    m_textEdit->setMinimumHeight(54);
+    m_textEdit->setMaximumHeight(88);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
         "border-radius: 6px; padding: 6px 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));

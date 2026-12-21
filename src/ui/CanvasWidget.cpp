@@ -2311,31 +2311,28 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
         p.fillRect(r.translated(3, 4), QColor(0, 0, 0, 65));
         p.drawPixmap(r.topLeft(), m_pageCache.value(i));
 
-        if (m_excludeSelectionFromCache && m_selectionPage == i) {
-            if (m_draggingSelection && !m_selectionDragCache.isNull()) {
-                const int targetPg = (m_dragTargetPage >= 0 && m_dragTargetPage < m_layouts.size())
-                                         ? m_dragTargetPage
-                                         : i;
-                const QRectF& tr = m_layouts[targetPg].rect;
-                const QPointF drawOrigin = (targetPg == i)
-                                               ? (m_dragCacheOrigin + m_dragTotalDelta)
-                                               : (m_dragCacheOrigin + m_dragTargetOffset);
-                p.drawPixmap(tr.topLeft() + drawOrigin * m_zoom, m_selectionDragCache);
-                if (m_dragSnappedToCenter && i < m_notebook->pages.size()) {
-                    const double cx = tr.left() + printableCenterX(m_notebook->pages[targetPg].width) * m_zoom;
-                    p.save();
-                    p.setPen(QPen(QColor(14, 165, 233, 210), 1.35, Qt::DashLine));
-                    p.drawLine(QPointF(cx, tr.top()), QPointF(cx, tr.bottom()));
-                    p.restore();
-                }
-            } else if (m_scalingSelection && i < m_notebook->pages.size()) {
+        const int dragDst = (m_dragTargetPage >= 0 && m_dragTargetPage < m_layouts.size())
+                                ? m_dragTargetPage
+                                : m_selectionPage;
+        if (m_excludeSelectionFromCache && m_draggingSelection && !m_selectionDragCache.isNull() && dragDst == i) {
+            const QPointF drawOrigin = (dragDst == m_selectionPage)
+                                           ? (m_dragCacheOrigin + m_dragTotalDelta)
+                                           : (m_dragCacheOrigin + m_dragTargetOffset);
+            p.drawPixmap(r.topLeft() + drawOrigin * m_zoom, m_selectionDragCache);
+            if (m_dragSnappedToCenter && dragDst < m_notebook->pages.size()) {
+                const double cx = r.left() + printableCenterX(m_notebook->pages[dragDst].width) * m_zoom;
                 p.save();
-                p.setClipRect(r);
-                p.translate(r.topLeft());
-                p.scale(m_zoom, m_zoom);
-                renderPageItems(p, m_notebook->pages[i], /*onlySelected=*/true, /*excludeSelected=*/false);
+                p.setPen(QPen(QColor(14, 165, 233, 210), 1.35, Qt::DashLine));
+                p.drawLine(QPointF(cx, r.top()), QPointF(cx, r.bottom()));
                 p.restore();
             }
+        } else if (m_excludeSelectionFromCache && m_selectionPage == i && m_scalingSelection && i < m_notebook->pages.size()) {
+            p.save();
+            p.setClipRect(r);
+            p.translate(r.topLeft());
+            p.scale(m_zoom, m_zoom);
+            renderPageItems(p, m_notebook->pages[i], /*onlySelected=*/true, /*excludeSelected=*/false);
+            p.restore();
         }
 
         p.setPen(QPen(i == m_currentPage ? QColor(88, 152, 245) : QColor(90, 96, 108), i == m_currentPage ? 1.5 : 1.0));
@@ -2841,11 +2838,10 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
             const Page& dstPg = m_notebook->pages[targetPage];
             QPointF dstDelta = delta;
             if (targetPage != m_activePage) {
-                const QPointF srcRefWidget = pageToWidget(m_activePage, m_dragStartPage);
                 const QPointF curInDst = widgetToPage(targetPage, liveWidgetPt);
-                const QPointF startInDst = widgetToPage(targetPage, srcRefWidget);
-                // Preserve exact grab point relative to the selection box when crossing pages.
-                dstDelta = curInDst - startInDst;
+                // Map the grabbed point (m_dragStartPage in source coords) directly to curInDst in destination coords
+                // so the item lands right under the cursor on the target page instead of reusing source page Y.
+                dstDelta = curInDst - m_dragStartPage;
             }
 
             QRectF rawMoved = m_cachedSelBox.translated(dstDelta);

@@ -5680,7 +5680,58 @@ static void testLeftMarginMidpointSnapAndCrossPageDrag() {
     QImage shot(canvas.grab().toImage());
     REQUIRE(!shot.isNull());
 
-    // 3. insertImage clamps left edge >= 1 cm
+    // 3. Real mouse drag of an image from bottom of page 0 (y=650) onto top of page 1 (y=90)
+    //    must land at y~=90 on page 1 (NOT reuse source page y=650!).
+    {
+        Notebook dragNb;
+        dragNb.title = QStringLiteral("RealCrossPageDrag");
+        Page dp0, dp1;
+        ImageItem dim;
+        dim.id = nextItemId();
+        dim.rect = QRectF(120.0, 650.0, 120.0, 80.0);
+        dim.image = QImage(120, 80, QImage::Format_RGB32);
+        dim.image.fill(QColor(40, 160, 90));
+        dp0.images.push_back(dim);
+        dragNb.pages = {dp0, dp1};
+
+        QScrollArea dsa;
+        dsa.resize(900, 1900);
+        CanvasWidget dc;
+        dc.setNotebook(&dragNb);
+        dc.setZoomMode(CanvasWidget::ZoomMode::Manual);
+        dc.setZoom(1.0);
+        dsa.setWidget(&dc);
+        dsa.show();
+        QApplication::processEvents();
+
+        dc.setTool(ToolKind::Lasso);
+        dc.selectAllOnCurrentPage();
+        const QPointF startW = dc.pageToWidget(0, QPointF(180.0, 690.0));  // center of image on page 0
+        const QPointF endW = dc.pageToWidget(1, QPointF(210.0, 130.0));    // drop so top-left = (150, 90) on page 1
+
+        QMouseEvent press(QEvent::MouseButtonPress, startW, dc.mapToGlobal(startW),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent move(QEvent::MouseMove, endW, dc.mapToGlobal(endW),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, endW, dc.mapToGlobal(endW),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&dc, &press);
+        QApplication::sendEvent(&dc, &move);
+        QApplication::sendEvent(&dc, &release);
+        QApplication::processEvents();
+
+        REQUIRE(dragNb.pages[0].images.isEmpty());
+        REQUIRE(dragNb.pages[1].images.size() == 1);
+        const QRectF landed = dragNb.pages[1].images[0].rect;
+        if (std::abs(landed.top() - 90.0) > 4.0 || std::abs(landed.left() - 150.0) > 4.0) {
+            std::cerr << "CROSS-PAGE DRAG LANDED WRONG: " << landed.left() << "," << landed.top()
+                      << " (expected 150,90)\n";
+        }
+        REQUIRE(std::abs(landed.top() - 90.0) <= 4.0);
+        REQUIRE(std::abs(landed.left() - 150.0) <= 4.0);
+    }
+
+    // 4. insertImage clamps left edge >= 1 cm
     QImage tinyImg(40, 40, QImage::Format_RGB32);
     tinyImg.fill(Qt::red);
     canvas.insertImage(tinyImg);

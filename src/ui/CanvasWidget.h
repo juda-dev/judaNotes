@@ -127,6 +127,7 @@ public:
     }
     /// Moves the currently selected items onto dstPage applying delta (clamped to printable bounds).
     bool moveSelectionToPage(int dstPage, const QPointF& delta);
+    QPointF pageToWidget(int pageIdx, const QPointF& pagePos) const;
     void jumpToPagePoint(int pageIndex, const QPointF& pagePos, bool highlight = true);
     void scrollToNotebookEnd();
     void syncCurrentPageToViewport();
@@ -221,7 +222,6 @@ private:
     void updateLayout();
     QRectF pageRectWidget(int idx) const;
     QPointF widgetToPage(int pageIdx, const QPointF& widgetPos) const;
-    QPointF pageToWidget(int pageIdx, const QPointF& pagePos) const;
     int hitTestPage(const QPointF& widgetPos) const;
     int visibleCenterPage() const;
 

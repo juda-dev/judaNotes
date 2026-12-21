@@ -28,6 +28,7 @@ class QListWidgetItem;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
+class QSplitter;
 class QStackedWidget;
 class QTabBar;
 class QTabWidget;
@@ -37,6 +38,10 @@ class QUndoGroup;
 class QUndoStack;
 
 namespace judanotes {
+
+class FormulaBuilderBar;
+class PlaneBuilderBar;
+class TextBuilderBar;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -54,6 +59,13 @@ public:
     void selectTreeRoot();
     bool renameTreePath(const QString& oldPath, const QString& newBaseName, QString* errorOut = nullptr);
     bool deleteTreePath(const QString& targetPath, QString* errorOut = nullptr);
+
+    bool hasActiveBuilderMode() const { return m_builderMode != BuilderMode::None; }
+    int activeBuilderModeInt() const { return static_cast<int>(m_builderMode); }
+    FormulaBuilderBar* formulaBuilderBar() const { return m_formulaBuilderBar; }
+    TextBuilderBar* textBuilderBar() const { return m_textBuilderBar; }
+    PlaneBuilderBar* planeBuilderBar() const { return m_planeBuilderBar; }
+    QWidget* builderDrawerWidget() const { return m_builderDrawer; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -148,6 +160,29 @@ private:
     void openEditSelectedPlaneDialog();
     void openEditPlaneDialog(int pageIdx, uint64_t planeId);
 
+    enum class BuilderMode { None = 0, Formula = 1, Text = 2, Plane = 3 };
+    void setupBuilderWorkspace();
+    void enterFormulaBuilderMode(const QString& initialLatex = QString(),
+                                 bool editMode = false,
+                                 int editPage = -1,
+                                 const QVector<uint64_t>& replaceIds = {},
+                                 const QPointF& seedAnchor = QPointF(),
+                                 double seedFontSize = -1.0,
+                                 const QColor& seedColor = QColor());
+    void enterTextBuilderMode(bool editSelected = false);
+    void enterPlaneBuilderMode(bool is3D,
+                               bool editMode = false,
+                               int editPage = -1,
+                               uint64_t replacePlaneId = 0);
+    void toggleBuilderDrawer(QWidget* content, const QString& title);
+    void closeBuilderDrawer();
+    void commitAndNewBuilderPiece();
+    void swapStagedBuilderPiece(int idx);
+    void acceptBuilderMode();
+    void exitBuilderMode();
+    void scrollCanvasToPagePoint(int pageIdx, const QPointF& pagePos);
+    void syncToolbarFontSizeCombo(double ptSize);
+
     QString m_workspaceDir;
     QVector<OpenNotebookTab> m_tabs;
     int m_activeTab = -1;
@@ -158,9 +193,23 @@ private:
     bool m_switchingTabs = false;
 
     QUndoGroup* m_undoGroup = nullptr;
+    QWidget* m_workspaceContainer = nullptr;
+    QSplitter* m_workspaceSplitter = nullptr;
     QStackedWidget* m_centralStack = nullptr;
     CanvasWidget* m_canvas = nullptr;
     QScrollArea* m_scrollArea = nullptr;
+    QWidget* m_builderDrawer = nullptr;
+    QLabel* m_lblBuilderDrawerTitle = nullptr;
+    QStackedWidget* m_builderDrawerStack = nullptr;
+    QStackedWidget* m_builderDockHost = nullptr;
+    FormulaBuilderBar* m_formulaBuilderBar = nullptr;
+    TextBuilderBar* m_textBuilderBar = nullptr;
+    PlaneBuilderBar* m_planeBuilderBar = nullptr;
+    BuilderMode m_builderMode = BuilderMode::None;
+    int m_builderPageIdx = 0;
+    QVector<uint64_t> m_builderReplaceIds;
+    QVector<CanvasWidget::BuilderOverlayPiece> m_builderStagedPieces;
+    QPointer<QWidget> m_activeDrawerContent;
     QWidget* m_newTabHub = nullptr;
     QLineEdit* m_editHubFilter = nullptr;
     QWidget* m_hubListContainer = nullptr;

@@ -6,6 +6,7 @@
 #include "model/MathLayout.h"
 #include "model/NoteTypes.h"
 #include "model/PlaneRenderer.h"
+#include "ui/BuilderModeBar.h"
 #include "ui/CanvasWidget.h"
 #include "ui/FreeformFormulaDialog.h"
 #include "ui/MainWindow.h"
@@ -3083,14 +3084,13 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     }
 
     auto insertSymbolFromFreeform = [&](const QString& latexTok) {
-        QTimer::singleShot(40, [&]() {
-            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
-            if (fdlg && fdlg->isVisible()) {
-                fdlg->setLatexText(latexTok);
-                fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
-            }
-        });
         actOpenFreeform->trigger();
+        QApplication::processEvents();
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(fb && fb->isVisible());
+        fb->setLatexText(latexTok);
+        fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
     };
 
     actTitle->trigger();  // 24 pt
@@ -3130,7 +3130,7 @@ static void testStartupFitWidthAndHuionExpressActions() {
         QApplication::processEvents();
 
         auto* canvas = win.findChild<CanvasWidget*>();
-        auto* scrollArea = win.findChild<QScrollArea*>();
+        auto* scrollArea = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
         REQUIRE(canvas != nullptr && scrollArea != nullptr);
         REQUIRE(canvas->zoomMode() == CanvasWidget::ZoomMode::FitWidth);
         REQUIRE(scrollArea->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
@@ -3477,7 +3477,7 @@ static void testMultiNotebookTabsPerformanceAndIsolation() {
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* tabBar = win.findChild<QTabBar*>(QStringLiteral("notebookTabBar"));
         auto* btnNewTab = win.findChild<QToolButton*>(QStringLiteral("btnNewTab"));
-        auto* scrollArea = win.findChild<QScrollArea*>();
+        auto* scrollArea = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
         REQUIRE(canvas && tabBar && btnNewTab && scrollArea);
         REQUIRE(win.tabCount() == 1);
         REQUIRE(!tabBar->tabsClosable());
@@ -4020,20 +4020,16 @@ static void testCustomEditablePlanesScaleAndPoints() {
         const QPointF unitY = PlaneRenderer::mapMathToOffset(resizedPl, 0.0, 1.0);
         REQUIRE(std::abs(std::abs(unitX.x()) - std::abs(unitY.y())) < 0.001);
 
-        // Directly verify re-edit action from Planos dropdown
-        bool sawEditDlg = false;
-        QTimer::singleShot(35, [&]() {
-            auto* dlg = win.findChild<PlaneEditorDialog*>(QStringLiteral("PlaneEditorDialog"));
-            if (!dlg || !dlg->isVisible()) {
-                return;
-            }
-            sawEditDlg = true;
-            REQUIRE(dlg->hasSheetSnapshot());
-            dlg->addCoordinatePointsFromText(QStringLiteral("(-1, 1), (2, 5)"), true);
-            dlg->findChild<QPushButton*>(QStringLiteral("btnAcceptPlane"))->click();
-        });
+        // Directly verify re-edit action from Planos dropdown (opens live in-window PlaneBuilderBar)
         actEditPlane->trigger();
-        REQUIRE(sawEditDlg);
+        QApplication::processEvents();
+        auto* pb = win.planeBuilderBar();
+        REQUIRE(pb && pb->isVisible());
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        pb->addCoordinatePointsFromText(QStringLiteral("(-1, 1), (2, 5)"), true);
+        pb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
 
@@ -4338,20 +4334,16 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         canvas->undoStack()->undo();
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 3);
 
-        // Launch FreeformFormulaDialog from MainWindow toolbar action and insert multi-color vector
-        bool sawFreeform = false;
-        QTimer::singleShot(40, [&]() {
-            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
-            if (!fdlg || !fdlg->isVisible()) {
-                return;
-            }
-            sawFreeform = true;
-            REQUIRE(fdlg->hasSheetSnapshot());
-            fdlg->setLatexText(QStringLiteral("\\color{#dc2626}{f(x) =} x^{2} + \\frac{1}{2}"));
-            fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
-        });
+        // Launch in-window FormulaBuilderBar from MainWindow toolbar action and insert multi-color vector
         actOpenFreeform->trigger();
-        REQUIRE(sawFreeform);
+        QApplication::processEvents();
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(fb && fb->isVisible());
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        fb->setLatexText(QStringLiteral("\\color{#dc2626}{f(x) =} x^{2} + \\frac{1}{2}"));
+        fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 4);
         REQUIRE(canvas->notebook()->pages[0].maths.last().latex.contains(QStringLiteral("\\color{#dc2626}")));
     }
@@ -4820,7 +4812,7 @@ static void testZBarNotebookSearchMatrixExitContextPasteAndPlusMinus() {
         QApplication::processEvents();
 
         auto* canvas = win.findChild<CanvasWidget*>();
-        auto* sa = win.findChild<QScrollArea*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
         auto* actSearch = win.findChild<QAction*>(QStringLiteral("actQuickSearch"));
         auto* editSearch = win.findChild<QLineEdit*>(QStringLiteral("editNotebookSearch"));
         auto* chkCurrentOnly = win.findChild<QCheckBox*>(QStringLiteral("chkSearchCurrentOnly"));
@@ -4933,69 +4925,55 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         auto* actEditText = win.findChild<QAction*>(QStringLiteral("actEditSelectedText"));
         REQUIRE(canvas && actEditMath && actOpenText && actEditText);
 
-        // Select the single formula and edit it from Fórmulas dropdown action
+        // Select the single formula and edit it from Fórmulas dropdown action (in-window FormulaBuilderBar)
         canvas->selectAllOnCurrentPage();
-        bool sawMathDlg = false;
-        QTimer::singleShot(40, [&]() {
-            auto* fdlg = win.findChild<FreeformFormulaDialog*>(QStringLiteral("FreeformFormulaDialog"));
-            if (!fdlg || !fdlg->isVisible()) {
-                return;
-            }
-            sawMathDlg = true;
-            REQUIRE(fdlg->resultLatex().contains(QStringLiteral("\\frac{1}{2}")));
-            fdlg->setLatexText(QStringLiteral("\\frac{3}{4} + x"));
-            fdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptFreeformFormula"))->click();
-        });
         actEditMath->trigger();
-        REQUIRE(sawMathDlg);
+        QApplication::processEvents();
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(fb && fb->isVisible());
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(fb->resultLatex().contains(QStringLiteral("\\frac{1}{2}")));
+        fb->setLatexText(QStringLiteral("\\frac{3}{4} + x"));
+        fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4}+x") ||
                 canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4} + x"));
 
-        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") in TextBuilderDialog
+        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") in in-window TextBuilderBar
         canvas->selectAllOnCurrentPage();
-        bool sawEditTextDlg = false;
-        QTimer::singleShot(40, [&]() {
-            auto* tdlg = win.findChild<TextBuilderDialog*>(QStringLiteral("TextBuilderDialog"));
-            if (!tdlg || !tdlg->isVisible()) {
-                return;
-            }
-            sawEditTextDlg = true;
-            REQUIRE(tdlg->hasSheetSnapshot());
-            auto* ed = tdlg->findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
-            REQUIRE(ed != nullptr);
-            REQUIRE(ed->toPlainText() == QStringLiteral("Vector: flecha con magnitud"));
-            const TextItem seedCheck = tdlg->resultTextItem();
-            REQUIRE(seedCheck.colorSpans.size() >= 2);
-            REQUIRE(seedCheck.colorSpans[0].color == QColor(43, 76, 126));
-
-            QTextCursor endC = ed->textCursor();
-            endC.movePosition(QTextCursor::End);
-            ed->setTextCursor(endC);
-            tdlg->insertTextToken(QStringLiteral(" y dirección"));
-            tdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptTextBuilder"))->click();
-        });
         actEditText->trigger();
-        REQUIRE(sawEditTextDlg);
+        QApplication::processEvents();
+        auto* tb = win.textBuilderBar();
+        REQUIRE(tb && tb->isVisible());
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        auto* ed = tb->textEdit();
+        REQUIRE(ed != nullptr);
+        REQUIRE(ed->toPlainText() == QStringLiteral("Vector: flecha con magnitud"));
+        const TextItem seedCheck = tb->resultTextItem();
+        REQUIRE(seedCheck.colorSpans.size() >= 2);
+        REQUIRE(seedCheck.colorSpans[0].color == QColor(43, 76, 126));
+
+        QTextCursor endC = ed->textCursor();
+        endC.movePosition(QTextCursor::End);
+        ed->setTextCursor(endC);
+        tb->insertTextToken(QStringLiteral(" y dirección"));
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Vector: flecha con magnitud y dirección"));
         REQUIRE(canvas->notebook()->pages[0].texts[0].colorSpans.size() >= 2);
 
-        // Open blank TextBuilderDialog from Writing Pen dropdown ("Constructor de texto…") and insert
-        bool sawNewTextDlg = false;
-        QTimer::singleShot(40, [&]() {
-            auto* tdlg = win.findChild<TextBuilderDialog*>(QStringLiteral("TextBuilderDialog"));
-            if (!tdlg || !tdlg->isVisible()) {
-                return;
-            }
-            sawNewTextDlg = true;
-            auto* ed = tdlg->findChild<QTextEdit*>(QStringLiteral("textBuilderEditor"));
-            REQUIRE(ed != nullptr);
-            ed->setPlainText(QStringLiteral("Nota nueva"));
-            tdlg->findChild<QPushButton*>(QStringLiteral("btnAcceptTextBuilder"))->click();
-        });
+        // Open blank TextBuilderBar from Writing Pen dropdown ("Constructor de texto…") and insert
         actOpenText->trigger();
-        REQUIRE(sawNewTextDlg);
+        QApplication::processEvents();
+        REQUIRE(tb->isVisible());
+        tb->textEdit()->setPlainText(QStringLiteral("Nota nueva"));
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
         REQUIRE(canvas->notebook()->pages[0].texts[1].text == QStringLiteral("Nota nueva"));
     }
@@ -6085,6 +6063,151 @@ int main(int argc, char* argv[]) {
     testStreamlinedBuildersFullWidthInkAndFractionExit();
     testBuildersEnforceOneCmLeftMargin();
     testBuilderSheetPreviewHeightAndCompactLayout();
+
+    // End-to-end test: In-window Builder Workspace (Formula, Text, Plane) with live Canvas overlay & pinnable drawers
+    {
+        QTemporaryDir wsTmp;
+        REQUIRE(wsTmp.isValid());
+        const QString nbPath = wsTmp.filePath(QStringLiteral("inwindow.jdnote"));
+        Notebook seed;
+        seed.title = QStringLiteral("InWindowTest");
+        seed.pages.resize(1);
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, seed, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
+        REQUIRE(canvas && sa);
+
+        // 1) Formula Builder Mode (no modal dialog, live canvas full width!)
+        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        REQUIRE(actFormula);
+        actFormula->trigger();
+        QApplication::processEvents();
+
+        REQUIRE(win.hasActiveBuilderMode());
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(canvas->isBuilderOverlayActive());
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(fb && fb->isVisible());
+        const int vpWithInk = sa->viewport()->height();
+        REQUIRE(vpWithInk >= 330);  // Real live sheet dominates the window even with ink pad open!
+
+        // Toggle Templates & Symbols side drawer cleanly
+        auto* btnTpl = fb->findChild<QToolButton*>(QStringLiteral("btnFbTemplatesDrawer"));
+        auto* btnSym = fb->findChild<QToolButton*>(QStringLiteral("btnFbSymbolsDrawer"));
+        auto* btnInk = fb->findChild<QToolButton*>(QStringLiteral("btnFbInkToggle"));
+        REQUIRE(btnTpl && btnSym && btnInk);
+        btnTpl->click();
+        QApplication::processEvents();
+        REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
+        btnSym->click();
+        QApplication::processEvents();
+        REQUIRE(win.builderDrawerWidget()->isVisible());
+        btnSym->click();
+        QApplication::processEvents();
+        REQUIRE(!win.builderDrawerWidget()->isVisible());
+
+        // Collapsing ink pad expands the live sheet viewport dramatically!
+        btnInk->click();
+        QApplication::processEvents();
+        REQUIRE(!fb->isInkPadVisible());
+        REQUIRE(sa->viewport()->height() >= vpWithInk + 80);
+        btnInk->click();
+        QApplication::processEvents();
+        REQUIRE(fb->isInkPadVisible());
+
+        // Dragging "Aquí" directly on the real CanvasWidget moves anchor & enforces 1 cm margin!
+        const QPointF startAnchor = canvas->builderOverlayAnchor();
+        const QPointF startW = canvas->pageToWidget(0, startAnchor + QPointF(20.0, 10.0));
+        const QPointF dragEndW = canvas->pageToWidget(0, QPointF(210.0, 260.0));
+        QMouseEvent p1(QEvent::MouseButtonPress, startW, canvas->mapToGlobal(startW),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent m1(QEvent::MouseMove, dragEndW, canvas->mapToGlobal(dragEndW),
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent r1(QEvent::MouseButtonRelease, dragEndW, canvas->mapToGlobal(dragEndW),
+                       Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &p1);
+        QApplication::sendEvent(canvas, &m1);
+        QApplication::sendEvent(canvas, &r1);
+        QApplication::processEvents();
+        REQUIRE(canvas->builderOverlayAnchor().x() >= kLeftBindingMarginPt - 0.01);
+        REQUIRE(std::abs(canvas->builderOverlayAnchor().y() - 250.0) < 20.0);
+
+        // Smart Sig. [ ] inside matrix subscript works identically via MathBlockNav
+        fb->setLatexText(QStringLiteral("\\begin{pmatrix} {I}_{1} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        QTextCursor tc = fb->latexEdit()->textCursor();
+        tc.setPosition(fb->latexEdit()->toPlainText().indexOf(QLatin1Char('1')) + 1);
+        fb->latexEdit()->setTextCursor(tc);
+        REQUIRE(fb->selectNextSlot(false));
+        fb->latexEdit()->insertPlainText(QStringLiteral(" + "));
+        REQUIRE(fb->latexEdit()->toPlainText() == QStringLiteral("\\begin{pmatrix} {I}_{1} +  & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        REQUIRE(fb->selectNextSlot(false));
+        REQUIRE(fb->latexEdit()->textCursor().selectedText() == QStringLiteral("\\slot"));
+
+        // Stage first formula, add second, accept atomically!
+        fb->setLatexText(QStringLiteral("E = mc^{2}"));
+        auto* btnCommitFb = fb->findChild<QPushButton*>(QStringLiteral("btnBuilderCommit"));
+        auto* btnAcceptFb = fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"));
+        REQUIRE(btnCommitFb && btnAcceptFb);
+        btnCommitFb->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->builderStagedPieces().size() == 1);
+        fb->setLatexText(QStringLiteral("F = ma"));
+        btnAcceptFb->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+        REQUIRE(!canvas->isBuilderOverlayActive());
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+
+        // 2) Text Builder Mode
+        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
+        REQUIRE(actText);
+        actText->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        auto* tb = win.textBuilderBar();
+        REQUIRE(tb && tb->isVisible());
+        tb->textEdit()->setPlainText(QStringLiteral("Ley de Newton"));
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
+
+        // 3) Plane Builder Mode (auto-opens right drawer & updates live plane!)
+        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
+        REQUIRE(actPlane);
+        actPlane->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        REQUIRE(win.builderDrawerWidget()->isVisible());
+        auto* pb = win.planeBuilderBar();
+        REQUIRE(pb && pb->isVisible());
+        REQUIRE(sa->viewport()->height() >= 510);  // Plane mode gives nearly 100% vertical height to the real sheet!
+        pb->addCoordinatePoint(2.0, 3.0, 0.0, QStringLiteral("P"), true);
+        pb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+        REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 1);
+
+        // 4) Switching tabs exits builder mode cleanly without leaking overlay
+        actFormula->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.hasActiveBuilderMode());
+        win.openNewLauncherTab();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+        REQUIRE(!canvas->isBuilderOverlayActive());
+
+        std::cout << "[PASS] testInWindowBuilderWorkspace (formulaVp=" << vpWithInk
+                  << "px, liveOverlay+drawer+drag+commit OK)\n";
+    }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {

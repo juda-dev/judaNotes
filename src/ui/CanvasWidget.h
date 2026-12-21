@@ -177,6 +177,31 @@ public:
     QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
     QRectF cachedSelectionBounds(int pageIdx) const;
 
+    /// Live in-window builder overlay pieces rendered directly on top of the real notebook page.
+    struct BuilderOverlayPiece {
+        enum class Kind { Text, Math, Plane };
+        Kind kind = Kind::Math;
+        TextItem textItem;
+        MathItem mathItem;
+        PlaneItem planeItem;
+        bool hasContent = false;
+    };
+
+    void setBuilderOverlayActive(bool active);
+    bool isBuilderOverlayActive() const { return m_builderOverlayActive; }
+    void setBuilderOverlayAnchor(int pageIdx, const QPointF& pagePos);
+    int builderOverlayPage() const { return m_builderOverlayPage; }
+    QPointF builderOverlayAnchor() const { return m_builderOverlayAnchor; }
+    void setBuilderActivePiece(const BuilderOverlayPiece& piece);
+    void setBuilderStagedPieces(const QVector<BuilderOverlayPiece>& pieces);
+    const QVector<BuilderOverlayPiece>& builderStagedPieces() const { return m_builderStaged; }
+    void setBuilderExcludedItemIds(const QSet<uint64_t>& ids);
+    void clearBuilderOverlay();
+    QPointF suggestedBuilderAnchor(int& pageIdxOut) const;
+    void commitBuilderTexts(int pageIdx, const QVector<TextItem>& items, const QVector<uint64_t>& replaceIds = {});
+    void commitBuilderMaths(int pageIdx, const QVector<MathItem>& items, const QVector<uint64_t>& replaceIds = {});
+    void commitBuilderPlane(int pageIdx, const PlaneItem& plane, uint64_t replaceId = 0);
+
     void eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages = false);
 
     void deleteSelection();
@@ -197,6 +222,8 @@ signals:
     void toolChangedExternally(ToolKind newTool);
     void editPlaneRequested(int pageIdx, uint64_t planeId);
     void editMathRequested(int pageIdx, uint64_t mathId);
+    void builderAnchorMoved(int pageIdx, QPointF pagePos);
+    void builderStagedPieceClicked(int index);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -275,6 +302,12 @@ private:
     QPointF snapPointToGuides(int pageIdx, QPointF pt) const;
     QString formatRulerCoord(double pagePt) const;
     void drawRulersAndGuides(QPainter& p);
+    void drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pageWidgetRect) const;
+    QRectF builderPieceBounds(int pageIdx, const BuilderOverlayPiece& piece) const;
+    QPointF clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiece& piece, QPointF desiredPos, bool* snappedMidOut = nullptr) const;
+    bool beginBuilderOverlayPointer(int pageIdx, const QPointF& widgetPos, const QPointF& globalPos);
+    void moveBuilderOverlayPointer(const QPointF& widgetPos, const QPointF& globalPos);
+    void endBuilderOverlayPointer();
     bool beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective);
     void moveRulerOrGuideDrag(const QPointF& widgetPos);
     void endRulerOrGuideDrag(const QPointF& widgetPos);
@@ -422,6 +455,25 @@ private:
     double m_inlineEditFontSize = 15.0;
     QString m_inlineEditFontFamily = QStringLiteral("Coming Soon");
     QColor m_inlineEditColor = QColor(18, 22, 32);
+
+    bool m_builderOverlayActive = false;
+    int m_builderOverlayPage = 0;
+    QPointF m_builderOverlayAnchor = QPointF(kLeftBindingMarginPt + 12.0, 96.0);
+    BuilderOverlayPiece m_builderActivePiece;
+    QVector<BuilderOverlayPiece> m_builderStaged;
+    QSet<uint64_t> m_builderExcludedItemIds;
+    bool m_builderPointerDown = false;
+    bool m_builderDraggingActive = false;
+    bool m_builderDraggingStaged = false;
+    bool m_builderPendingPanOrPlace = false;
+    bool m_builderSnappedCenter = false;
+    int m_builderPressedPage = -1;
+    int m_builderStagedIdx = -1;
+    QPointF m_builderDragOffset;
+    QPointF m_builderPressPagePos;
+    QPointF m_builderPressGlobalPos;
+    QPointF m_builderLastPanGlobal;
+    bool m_builderDragMoved = false;
 };
 
 }  // namespace judanotes

@@ -1350,6 +1350,245 @@ bool FreeformFormulaDialog::exitCurrentBlock() {
     return true;
 }
 
+namespace {
+
+int findMatchingBraceClose(const QString& txt, int openIdx) {
+    if (openIdx < 0 || openIdx >= txt.size() || txt.at(openIdx) != QLatin1Char('{')) {
+        return -1;
+    }
+    int depth = 0;
+    for (int i = openIdx; i < txt.size(); ++i) {
+        const QChar ch = txt.at(i);
+        if (ch == QLatin1Char('\\')) {
+            ++i;
+            continue;
+        }
+        if (ch == QLatin1Char('{')) {
+            ++depth;
+        } else if (ch == QLatin1Char('}')) {
+            --depth;
+            if (depth == 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+int findMatchingBracketClose(const QString& txt, int openIdx) {
+    if (openIdx < 0 || openIdx >= txt.size() || txt.at(openIdx) != QLatin1Char('[')) {
+        return -1;
+    }
+    int depth = 0;
+    for (int i = openIdx; i < txt.size(); ++i) {
+        const QChar ch = txt.at(i);
+        if (ch == QLatin1Char('\\')) {
+            ++i;
+            continue;
+        }
+        if (ch == QLatin1Char('[')) {
+            ++depth;
+        } else if (ch == QLatin1Char(']')) {
+            --depth;
+            if (depth == 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+int findMatchingRightDelim(const QString& txt, int leftPos, int& afterRightOut) {
+    int depth = 0;
+    for (int i = leftPos; i < txt.size(); ++i) {
+        if (txt.at(i) != QLatin1Char('\\')) {
+            continue;
+        }
+        if (txt.mid(i).startsWith(QStringLiteral("\\left"))) {
+            const int end = i + 5;
+            if (end < txt.size() && !txt.at(end).isLetter()) {
+                ++depth;
+                i += 4;
+                continue;
+            }
+        }
+        if (txt.mid(i).startsWith(QStringLiteral("\\right"))) {
+            const int end = i + 6;
+            if (end < txt.size() && !txt.at(end).isLetter()) {
+                --depth;
+                if (depth == 0) {
+                    int after = end;
+                    if (after < txt.size() && txt.at(after) == QLatin1Char('\\')) {
+                        ++after;
+                        if (after < txt.size() && txt.at(after).isLetter()) {
+                            while (after < txt.size() && txt.at(after).isLetter()) ++after;
+                        } else if (after < txt.size()) {
+                            ++after;
+                        }
+                    } else if (after < txt.size()) {
+                        ++after;
+                    }
+                    afterRightOut = after;
+                    return i;
+                }
+                i += 5;
+                continue;
+            }
+        }
+    }
+    afterRightOut = -1;
+    return -1;
+}
+
+struct OpenMathBlock {
+    enum class Kind { Brace, SqrtOptBracket, LeftRight };
+    Kind kind = Kind::Brace;
+    int openPos = -1;
+    bool isColorWrapper = false;
+};
+
+// Returns true if pos lies inside a sub-block (_{...}, ^{...}, \sqrt{...}, \frac{...}{...}, \vec{...}, \left...\right, etc.),
+// ignoring \begin{...}/\end{...} environment wrappers and transparent \color{#rrggbb}{...} baseline wrappers.
+bool findInnerSubBlock(const QString& txt, int pos, OpenMathBlock& outBlock, int& outClosePos, int& outAfterPos) {
+    QVector<OpenMathBlock> stack;
+    bool nextBraceIsColor = false;
+    bool prevWasSqrt = false;
+
+    for (int i = 0; i < pos && i < txt.size(); ++i) {
+        const QChar ch = txt.at(i);
+        if (ch == QLatin1Char('\\')) {
+            if (txt.mid(i).startsWith(QStringLiteral("\\begin{"))) {
+                const int endB = txt.indexOf(QLatin1Char('}'), i + 7);
+                if (endB >= 0) {
+                    prevWasSqrt = false;
+                    nextBraceIsColor = false;
+                    i = endB;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\end{"))) {
+                const int endB = txt.indexOf(QLatin1Char('}'), i + 5);
+                if (endB >= 0) {
+                    prevWasSqrt = false;
+                    nextBraceIsColor = false;
+                    i = endB;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\color{"))) {
+                const int endB = txt.indexOf(QLatin1Char('}'), i + 7);
+                if (endB >= 0) {
+                    nextBraceIsColor = true;
+                    prevWasSqrt = false;
+                    i = endB;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\sqrt"))) {
+                const int end = i + 5;
+                if (end >= txt.size() || !txt.at(end).isLetter()) {
+                    prevWasSqrt = true;
+                    nextBraceIsColor = false;
+                    i += 4;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\left"))) {
+                const int end = i + 5;
+                if (end < txt.size() && !txt.at(end).isLetter()) {
+                    stack.push_back({OpenMathBlock::Kind::LeftRight, i, false});
+                    prevWasSqrt = false;
+                    nextBraceIsColor = false;
+                    i += 4;
+                    continue;
+                }
+            }
+            if (txt.mid(i).startsWith(QStringLiteral("\\right"))) {
+                const int end = i + 6;
+                if (end < txt.size() && !txt.at(end).isLetter()) {
+                    for (int k = stack.size() - 1; k >= 0; --k) {
+                        if (stack[k].kind == OpenMathBlock::Kind::LeftRight) {
+                            stack.resize(k);
+                            break;
+                        }
+                    }
+                    prevWasSqrt = false;
+                    nextBraceIsColor = false;
+                    i += 5;
+                    continue;
+                }
+            }
+            // Skip escaped single char or command word
+            int endCmd = i + 1;
+            if (endCmd < txt.size() && txt.at(endCmd).isLetter()) {
+                while (endCmd < txt.size() && txt.at(endCmd).isLetter()) ++endCmd;
+                i = endCmd - 1;
+            } else {
+                ++i;
+            }
+            prevWasSqrt = false;
+            nextBraceIsColor = false;
+            continue;
+        }
+        if (ch == QLatin1Char('[')) {
+            if (prevWasSqrt) {
+                stack.push_back({OpenMathBlock::Kind::SqrtOptBracket, i, false});
+            }
+            prevWasSqrt = false;
+            nextBraceIsColor = false;
+        } else if (ch == QLatin1Char(']')) {
+            if (!stack.isEmpty() && stack.last().kind == OpenMathBlock::Kind::SqrtOptBracket) {
+                stack.pop_back();
+            }
+            prevWasSqrt = false;
+            nextBraceIsColor = false;
+        } else if (ch == QLatin1Char('{')) {
+            stack.push_back({OpenMathBlock::Kind::Brace, i, nextBraceIsColor});
+            nextBraceIsColor = false;
+            prevWasSqrt = false;
+        } else if (ch == QLatin1Char('}')) {
+            for (int k = stack.size() - 1; k >= 0; --k) {
+                if (stack[k].kind == OpenMathBlock::Kind::Brace) {
+                    stack.resize(k);
+                    break;
+                }
+            }
+            nextBraceIsColor = false;
+            prevWasSqrt = false;
+        } else if (!ch.isSpace()) {
+            nextBraceIsColor = false;
+            prevWasSqrt = false;
+        }
+    }
+
+    for (int k = stack.size() - 1; k >= 0; --k) {
+        const OpenMathBlock& b = stack[k];
+        if (b.isColorWrapper) {
+            continue;
+        }
+        int closePos = -1;
+        int afterPos = -1;
+        if (b.kind == OpenMathBlock::Kind::Brace) {
+            closePos = findMatchingBraceClose(txt, b.openPos);
+            afterPos = (closePos >= 0) ? (closePos + 1) : -1;
+        } else if (b.kind == OpenMathBlock::Kind::SqrtOptBracket) {
+            closePos = findMatchingBracketClose(txt, b.openPos);
+            afterPos = (closePos >= 0) ? (closePos + 1) : -1;
+        } else if (b.kind == OpenMathBlock::Kind::LeftRight) {
+            closePos = findMatchingRightDelim(txt, b.openPos, afterPos);
+        }
+        if (closePos >= pos && afterPos >= 0) {
+            outBlock = b;
+            outClosePos = closePos;
+            outAfterPos = afterPos;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
 bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
     if (!m_latexEdit) {
         return false;
@@ -1357,12 +1596,67 @@ bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
     const QString txt = m_latexEdit->toPlainText();
     const QString token = QStringLiteral("\\slot");
     QTextCursor cur = m_latexEdit->textCursor();
+    auto selectSlotAt = [&](int slotPos) {
+        cur.setPosition(slotPos);
+        cur.setPosition(slotPos + token.size(), QTextCursor::KeepAnchor);
+        m_latexEdit->setTextCursor(cur);
+        m_latexEdit->setFocus();
+    };
+
     int idx = -1;
     if (!backwards) {
         const int searchFrom = std::min(static_cast<int>(txt.size()), cur.selectionEnd());
+        const bool onSlot = (cur.selectedText() == token);
+
+        // Inside a sub-block (_{1|}, ^{2|}, \sqrt{x|}, \frac{1}{2|}, \vec{v|}, \left...\right),
+        // stay inside the block for remaining \slot's (and sibling arg groups like \frac{1|}{\slot}),
+        // otherwise step out cleanly to the central baseline right after '}' before advancing to the next matrix cell!
+        OpenMathBlock inner;
+        int closePos = -1;
+        int afterPos = -1;
+        if (!onSlot && findInnerSubBlock(txt, searchFrom, inner, closePos, afterPos)) {
+            const int innerSlot = txt.indexOf(token, searchFrom);
+            if (innerSlot >= 0 && innerSlot < closePos) {
+                selectSlotAt(innerSlot);
+                return true;
+            }
+            // Check immediately following sibling brace group (e.g., \frac{1|}{\slot}, \sqrt[n|]{\slot})
+            int stepOutPos = afterPos;
+            if (inner.kind == OpenMathBlock::Kind::Brace || inner.kind == OpenMathBlock::Kind::SqrtOptBracket) {
+                if (afterPos < txt.size() && txt.at(afterPos) == QLatin1Char('{')) {
+                    const int sibClose = findMatchingBraceClose(txt, afterPos);
+                    if (sibClose > afterPos) {
+                        if (innerSlot > afterPos && innerSlot < sibClose) {
+                            selectSlotAt(innerSlot);
+                            return true;
+                        }
+                        stepOutPos = sibClose + 1;
+                    }
+                } else if (inner.kind == OpenMathBlock::Kind::Brace &&
+                           afterPos + 1 < txt.size() &&
+                           (txt.at(afterPos) == QLatin1Char('_') || txt.at(afterPos) == QLatin1Char('^')) &&
+                           txt.at(afterPos + 1) == QLatin1Char('{')) {
+                    // Base group {I|}_{1} or {x|}^{2}: jump to sibling \slot if empty, else exit past sibling to baseline.
+                    const int sibClose = findMatchingBraceClose(txt, afterPos + 1);
+                    if (sibClose > afterPos + 1) {
+                        if (innerSlot > afterPos + 1 && innerSlot < sibClose) {
+                            selectSlotAt(innerSlot);
+                            return true;
+                        }
+                        stepOutPos = sibClose + 1;
+                    }
+                }
+            }
+            cur.setPosition(std::min(static_cast<int>(txt.size()), stepOutPos));
+            m_latexEdit->setTextCursor(cur);
+            m_latexEdit->setFocus();
+            updatePreview();
+            return true;
+        }
+
         idx = txt.indexOf(token, searchFrom);
         if (idx < 0) {
-            // If cursor is inside a block (like \sqrt{6|}) and no slot exists ahead, step cleanly out past '}' first!
+            // If cursor is inside a block (like \begin{pmatrix}...\end{pmatrix}) and no slot exists ahead, step cleanly out!
             if (exitCurrentBlock()) {
                 return true;
             }
@@ -1378,10 +1672,7 @@ bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
     if (idx < 0) {
         return false;
     }
-    cur.setPosition(idx);
-    cur.setPosition(idx + token.size(), QTextCursor::KeepAnchor);
-    m_latexEdit->setTextCursor(cur);
-    m_latexEdit->setFocus();
+    selectSlotAt(idx);
     return true;
 }
 

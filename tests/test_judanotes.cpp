@@ -5793,6 +5793,84 @@ static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
         REQUIRE(latexEdit->textCursor().position() == latexEdit->toPlainText().size());  // \frac{1}{2}|
         latexEdit->insertPlainText(QStringLiteral(" + x"));
         REQUIRE(fdlg.resultLatex() == QStringLiteral("\\frac{1}{2} + x"));
+
+        // 5. selectNextSlot() inside sub-blocks in a matrix cell steps out onto the CENTRAL BASELINE
+        //    first (so user can type '+', '-', etc.) before advancing to the next matrix cell '\slot'!
+        auto checkSmartNextSlot = [&](const QString& expr, int cursorPos, const QString& afterFirstInsert,
+                                      const QString& expectedAfterFirstType, const QString& expectedNextSelected = QStringLiteral("\\slot")) {
+            latexEdit->setPlainText(expr);
+            QTextCursor tc = latexEdit->textCursor();
+            tc.setPosition(cursorPos);
+            latexEdit->setTextCursor(tc);
+            REQUIRE(fdlg.selectNextSlot(false));
+            // Typing right after 1st Sig. [ ] must land on central baseline
+            QTextCursor after1 = latexEdit->textCursor();
+            after1.insertText(afterFirstInsert);
+            latexEdit->setTextCursor(after1);
+            REQUIRE(latexEdit->toPlainText() == expectedAfterFirstType);
+            // 2nd Sig. [ ] must now advance to the next \slot (next matrix cell or sibling slot)
+            REQUIRE(fdlg.selectNextSlot(false));
+            REQUIRE(latexEdit->textCursor().selectedText() == expectedNextSelected);
+        };
+
+        // 5a. Subscript inside matrix cell: {I}_{1|} & \slot -> 1st: {I}_{1}| & \slot -> 2nd: selects \slot
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} {I}_{1} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            checkSmartNextSlot(ex, ex.indexOf(QLatin1Char('1')) + 1, QStringLiteral(" + "),
+                               QStringLiteral("\\begin{pmatrix} {I}_{1} +  & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        }
+        // 5b. Colored subscript inside matrix cell: \color{#2b4c7e}{{I}_{1|}} & \slot
+        //     1st exits _{1} keeping color; 2nd jumps right past transparent \color wrapper to next cell \slot!
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} \\color{#2b4c7e}{{I}_{1}} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            checkSmartNextSlot(ex, ex.indexOf(QLatin1Char('1')) + 1, QStringLiteral(" - "),
+                               QStringLiteral("\\begin{pmatrix} \\color{#2b4c7e}{{I}_{1} - } & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        }
+        // 5c. Nested subscript + superscript: {I}_{a^{2|}} & \slot -> 1st exits ^{2}, 2nd exits _{a^{2}}, 3rd selects \slot
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} {I}_{a^{2}} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            latexEdit->setPlainText(ex);
+            QTextCursor tc = latexEdit->textCursor();
+            tc.setPosition(ex.indexOf(QLatin1Char('2')) + 1);
+            latexEdit->setTextCursor(tc);
+            REQUIRE(fdlg.selectNextSlot(false));
+            REQUIRE(latexEdit->textCursor().position() == ex.indexOf(QStringLiteral("}}")) + 1);  // after ^{2}, inside _{...}
+            REQUIRE(fdlg.selectNextSlot(false));
+            REQUIRE(latexEdit->textCursor().position() == ex.indexOf(QStringLiteral("}}")) + 2);  // central baseline after _{a^{2}}
+            latexEdit->insertPlainText(QStringLiteral(" + 1"));
+            REQUIRE(latexEdit->toPlainText() == QStringLiteral("\\begin{pmatrix} {I}_{a^{2}} + 1 & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+            REQUIRE(fdlg.selectNextSlot(false));
+            REQUIRE(latexEdit->textCursor().selectedText() == QStringLiteral("\\slot"));
+        }
+        // 5d. Square root inside matrix cell: \sqrt{x|} & \slot -> 1st exits \sqrt{x}, 2nd selects \slot
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} \\sqrt{x} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            checkSmartNextSlot(ex, ex.indexOf(QStringLiteral("\\sqrt{x}")) + 7, QStringLiteral(" + 2"),
+                               QStringLiteral("\\begin{pmatrix} \\sqrt{x} + 2 & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        }
+        // 5e. Fraction denominator inside matrix cell: \frac{1}{2|} & \slot -> 1st exits {2}, 2nd selects \slot
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} \\frac{1}{2} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            checkSmartNextSlot(ex, ex.indexOf(QLatin1Char('2')) + 1, QStringLiteral(" - 3"),
+                               QStringLiteral("\\begin{pmatrix} \\frac{1}{2} - 3 & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        }
+        // 5f. Fraction numerator with empty denominator: \frac{1|}{\slot} -> 1st selects denominator \slot!
+        {
+            const QString ex = QStringLiteral("\\frac{1}{\\slot}");
+            latexEdit->setPlainText(ex);
+            QTextCursor tc = latexEdit->textCursor();
+            tc.setPosition(ex.indexOf(QLatin1Char('1')) + 1);
+            latexEdit->setTextCursor(tc);
+            REQUIRE(fdlg.selectNextSlot(false));
+            REQUIRE(latexEdit->textCursor().selectedText() == QStringLiteral("\\slot"));
+            REQUIRE(latexEdit->textCursor().selectionStart() == ex.indexOf(QStringLiteral("\\slot")));
+        }
+        // 5g. Base group with filled subscript: {I|}_{1} & \slot -> 1st exits past _{1} to baseline, 2nd selects \slot
+        {
+            const QString ex = QStringLiteral("\\begin{pmatrix} {I}_{1} & \\slot \\\\ \\slot & \\slot \\end{pmatrix}");
+            checkSmartNextSlot(ex, ex.indexOf(QLatin1Char('I')) + 1, QStringLiteral(" + 5"),
+                               QStringLiteral("\\begin{pmatrix} {I}_{1} + 5 & \\slot \\\\ \\slot & \\slot \\end{pmatrix}"));
+        }
     }
     {
         TextBuilderDialog tdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);

@@ -6129,10 +6129,12 @@ int main(int argc, char* argv[]) {
         btnTpl->click();
         QApplication::processEvents();
         REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
+        REQUIRE(win.builderDrawerWidget()->width() <= 275);
         assertFitsLaptop("FORMULA+TEMPLATES");
         btnSym->click();
         QApplication::processEvents();
         REQUIRE(win.builderDrawerWidget()->isVisible());
+        REQUIRE(win.builderDrawerWidget()->width() <= 275);
         assertFitsLaptop("FORMULA+SYMBOLS");
         btnSym->click();
         QApplication::processEvents();

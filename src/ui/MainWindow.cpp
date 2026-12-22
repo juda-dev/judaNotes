@@ -3331,7 +3331,7 @@ void MainWindow::setupBuilderWorkspace() {
     // Pinnable side drawer hosting Templates, Symbols, or Plane Inspector right beside the FULL live sheet!
     m_builderDrawer = new QFrame(m_workspaceSplitter);
     m_builderDrawer->setObjectName(QStringLiteral("builderSideDrawer"));
-    m_builderDrawer->setMinimumSize(290, 100);
+    m_builderDrawer->setMinimumSize(258, 100);
     m_builderDrawer->setMaximumWidth(460);
     m_builderDrawer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
     m_builderDrawer->setStyleSheet(QStringLiteral(
@@ -3475,7 +3475,8 @@ void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
     m_builderDrawer->setVisible(true);
     if (m_workspaceSplitter) {
         const int totalW = std::max(800, m_workspaceSplitter->width());
-        const int drW = 350;
+        const bool isPlaneInspector = (m_planeBuilderBar && content == m_planeBuilderBar->inspectorWidget());
+        const int drW = isPlaneInspector ? 302 : 268;
         m_workspaceSplitter->setSizes({std::max(400, totalW - drW), drW});
     }
 }

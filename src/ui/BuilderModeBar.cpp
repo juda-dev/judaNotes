@@ -172,12 +172,12 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
     panel->setObjectName(objNamePrefix + QStringLiteral("SymbolsPanel"));
     panel->setStyleSheet(drawerStyleSheet());
     auto* lay = new QVBoxLayout(panel);
-    lay->setContentsMargins(6, 6, 6, 6);
-    lay->setSpacing(5);
+    lay->setContentsMargins(4, 4, 4, 4);
+    lay->setSpacing(4);
 
     auto* filterEdit = new QLineEdit(panel);
     filterEdit->setObjectName(objNamePrefix + QStringLiteral("SymbolFilter"));
-    filterEdit->setPlaceholderText(QStringLiteral("Filtrar símbolo (theta, ángulo, ±, pi…)"));
+    filterEdit->setPlaceholderText(QStringLiteral("Filtrar símbolo…"));
     filterEdit->setClearButtonEnabled(true);
     lay->addWidget(filterEdit);
 
@@ -191,8 +191,70 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
 
     auto* container = new QWidget();
     auto* cLay = new QVBoxLayout(container);
-    cLay->setContentsMargins(1, 1, 3, 1);
-    cLay->setSpacing(5);
+    cLay->setContentsMargins(0, 0, 2, 0);
+    cLay->setSpacing(4);
+
+    auto compactSymLabel = [](const QString& rawLabel) -> QString {
+        QString s = rawLabel.simplified();
+        const int p = s.indexOf(QLatin1Char('('));
+        if (p > 1) s = s.left(p).trimmed();
+        s.replace(QStringLiteral("Aproximadamente igual"), QStringLiteral("Aprox. igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Aproximadamente"), QStringLiteral("Aprox."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Composición de funciones"), QStringLiteral("Comp. func."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Composición de"), QStringLiteral("Comp."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Producto punto"), QStringLiteral("Prod. punto"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Producto cruz"), QStringLiteral("Prod. cruz"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Llave puntuda"), QStringLiteral("Puntuda"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Menor o igual que"), QStringLiteral("Menor/igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Mayor o igual que"), QStringLiteral("Mayor/igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Menor o igual"), QStringLiteral("Menor/igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Mayor o igual"), QStringLiteral("Mayor/igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Mucho menor que"), QStringLiteral("Mucho menor"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Mucho mayor que"), QStringLiteral("Mucho mayor"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Idéntico / Congruente"), QStringLiteral("Idéntico"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Proporcional a"), QStringLiteral("Proporc."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Delta minúscula"), QStringLiteral("Delta min."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Sigma minúscula"), QStringLiteral("Sigma min."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Omega minúscula"), QStringLiteral("Omega min."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Delta mayúscula"), QStringLiteral("Delta may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Sigma mayúscula"), QStringLiteral("Sigma may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Omega mayúscula"), QStringLiteral("Omega may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Theta mayúscula"), QStringLiteral("Theta may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Phi mayúscula"), QStringLiteral("Phi may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Grado sexagesimal"), QStringLiteral("Grado"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Símbolo de ángulo"), QStringLiteral("Ángulo"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Perpendicular"), QStringLiteral("Perp."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Más o menos"), QStringLiteral("Más/menos"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Menos o más"), QStringLiteral("Menos/más"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Distinto de"), QStringLiteral("Distinto"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Derivada parcial"), QStringLiteral("Parcial"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Tiende a / Flecha simple"), QStringLiteral("Tiende a"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Entonces / Implica"), QStringLiteral("Implica"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("No pertenece a"), QStringLiteral("No pert."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("No pertenece"), QStringLiteral("No pert."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Pertenece a"), QStringLiteral("Pertenece"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Subconjunto propio"), QStringLiteral("Subconj. prop."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Subconjunto o igual"), QStringLiteral("Subconj./igual"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Subconjunto"), QStringLiteral("Subconj."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Unión de conjuntos"), QStringLiteral("Unión"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Intersección de conjuntos"), QStringLiteral("Intersección"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Intersección"), QStringLiteral("Intersec."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Equivalente"), QStringLiteral("Equiv."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Implicación"), QStringLiteral("Implica"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Conjunto vacío"), QStringLiteral("Vacío"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Números reales"), QStringLiteral("Reales"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Números enteros"), QStringLiteral("Enteros"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Números naturales"), QStringLiteral("Naturales"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Números complejos"), QStringLiteral("Complejos"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Números racionales"), QStringLiteral("Racionales"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Doble flecha"), QStringLiteral("Dob. flecha"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Flecha derecha"), QStringLiteral("Flecha der."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Flecha izquierda"), QStringLiteral("Flecha izq."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Si y solo si"), QStringLiteral("Sii"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Para todo"), QStringLiteral("Para todo"), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Por lo tanto"), QStringLiteral("Por tanto"), Qt::CaseInsensitive);
+        return s.trimmed();
+    };
 
     struct Entry { QToolButton* btn = nullptr; QString blob; };
     struct Cat { QLabel* header = nullptr; QVector<Entry> entries; };
@@ -213,16 +275,18 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
         for (const auto& item : cat.items) {
             auto* b = new QToolButton(container);
             b->setFocusPolicy(Qt::NoFocus);
-            b->setMinimumHeight(25);
-            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            b->setMinimumSize(0, 24);
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            b->setStyleSheet(QStringLiteral(
+                "QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
+                "border-radius: 4px; padding: 2px 3px; font-size: 10.5px; }"
+                "QToolButton:hover { background: #2e3b52; border-color: #60a5fa; }"));
             const QString glyphTxt = item.glyph.isEmpty() ? item.latex : item.glyph;
-            QString shortDesc = item.label.trimmed();
-            const int p = shortDesc.indexOf(QLatin1Char('('));
-            if (p > 1) shortDesc = shortDesc.left(p).trimmed();
+            const QString shortDesc = compactSymLabel(item.label);
             QString txt = (!glyphTxt.isEmpty() && !shortDesc.startsWith(glyphTxt))
                               ? QStringLiteral("%1 %2").arg(glyphTxt, shortDesc)
                               : shortDesc;
-            if (txt.size() > 19) txt = txt.left(18) + QStringLiteral("…");
+            if (txt.size() > 16) txt = txt.left(15) + QStringLiteral("…");
             b->setText(txt);
             b->setToolTip(insertAsLatex
                               ? QStringLiteral("%1\nLaTeX: %2").arg(item.label, item.latex)
@@ -556,8 +620,12 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         b->setText(label);
         if (!tip.isEmpty()) b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
-        b->setMinimumHeight(25);
-        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setMinimumSize(0, 24);
+        b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        b->setStyleSheet(QStringLiteral(
+            "QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
+            "border-radius: 4px; padding: 2px 3px; font-size: 10.5px; }"
+            "QToolButton:hover { background: #2e3b52; border-color: #60a5fa; }"));
         connect(b, &QToolButton::clicked, this, [this, latex]() { insertSnippet(latex); });
         return b;
     };
@@ -577,7 +645,7 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         {QStringLiteral("a/b Fracc."), QStringLiteral("\\frac{\\slot}{\\slot}")},
         {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}")},
         {QStringLiteral("ⁿ√x Raíz n"), QStringLiteral("\\sqrt[\\slot]{\\slot}")},
-        {QStringLiteral("xⁿ Potencia"), QStringLiteral("{\\slot}^{\\slot}")},
+        {QStringLiteral("xⁿ Potenc."), QStringLiteral("{\\slot}^{\\slot}")},
         {QStringLiteral("xₙ Subínd."), QStringLiteral("{\\slot}_{\\slot}")},
         {QStringLiteral("a = b"), QStringLiteral("\\slot = \\slot")},
         {QStringLiteral("(…) Parént."), QStringLiteral("\\left(\\slot\\right)")},
@@ -586,9 +654,9 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         {QStringLiteral("{…} Llaves"), QStringLiteral("\\left\\{\\slot\\right\\}")},
         {QStringLiteral("|x| Abs."), QStringLiteral("\\left|\\slot\\right|")},
         {QStringLiteral("‖x‖ Norma"), QStringLiteral("\\left\\|\\slot\\right\\|")},
-        {QStringLiteral("‖x‖² Norma²"), QStringLiteral("\\left\\|\\slot\\right\\|^{2}")},
+        {QStringLiteral("‖x‖² Nor.²"), QStringLiteral("\\left\\|\\slot\\right\\|^{2}")},
         {QStringLiteral("v⃗ Vector"), QStringLiteral("\\vec{\\slot}")},
-        {QStringLiteral("x̂ Unitario"), QStringLiteral("\\hat{\\slot}")},
+        {QStringLiteral("x̂ Unit."), QStringLiteral("\\hat{\\slot}")},
         {QStringLiteral("x̄ Media"), QStringLiteral("\\bar{\\slot}")},
     };
     for (int i = 0; i < basicPieces.size(); ++i) {
@@ -603,7 +671,7 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     auto* gOps = new QGridLayout();
     gOps->setSpacing(3);
     const QList<QPair<QString, QString>> quickOps = {
-        {QStringLiteral(", (coma)"), QStringLiteral(", ")},
+        {QStringLiteral(","), QStringLiteral(", ")},
         {QStringLiteral("="), QStringLiteral(" = ")},
         {QStringLiteral("+"), QStringLiteral(" + ")},
         {QStringLiteral("−"), QStringLiteral(" - ")},
@@ -619,7 +687,9 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         {QStringLiteral("⇒"), QStringLiteral(" \\Rightarrow ")},
     };
     for (int i = 0; i < quickOps.size(); ++i) {
-        gOps->addWidget(makeBtn(tabBasic, quickOps[i].first, quickOps[i].second), i / 4, i % 4);
+        gOps->addWidget(makeBtn(tabBasic, quickOps[i].first, quickOps[i].second,
+                                quickOps[i].second == QStringLiteral(", ") ? QStringLiteral(", (coma)") : QString()),
+                        i / 5, i % 5);
     }
     bLay->addLayout(gOps);
 

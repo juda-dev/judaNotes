@@ -40,6 +40,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
@@ -60,6 +61,27 @@
 #include <functional>
 
 namespace judanotes {
+
+namespace {
+
+/// QStackedWidget whose sizeHint / minimumSizeHint strictly track ONLY the currently visible page
+/// so hidden builder bars (e.g. FormulaBuilderBar while in PlaneBuilderBar mode) never inflate window height.
+class ActivePageStackedWidget final : public QStackedWidget {
+public:
+    explicit ActivePageStackedWidget(QWidget* parent = nullptr) : QStackedWidget(parent) {
+        connect(this, &QStackedWidget::currentChanged, this, [this](int) {
+            updateGeometry();
+        });
+    }
+    QSize sizeHint() const override {
+        return currentWidget() ? currentWidget()->sizeHint() : QSize(0, 0);
+    }
+    QSize minimumSizeHint() const override {
+        return currentWidget() ? currentWidget()->minimumSizeHint() : QSize(0, 0);
+    }
+};
+
+}  // namespace
 
 namespace {
 
@@ -3309,8 +3331,9 @@ void MainWindow::setupBuilderWorkspace() {
     // Pinnable side drawer hosting Templates, Symbols, or Plane Inspector right beside the FULL live sheet!
     m_builderDrawer = new QFrame(m_workspaceSplitter);
     m_builderDrawer->setObjectName(QStringLiteral("builderSideDrawer"));
-    m_builderDrawer->setMinimumWidth(300);
+    m_builderDrawer->setMinimumSize(290, 100);
     m_builderDrawer->setMaximumWidth(460);
+    m_builderDrawer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
     m_builderDrawer->setStyleSheet(QStringLiteral(
         "QFrame#builderSideDrawer { background: #171c26; border-left: 2px solid #2d6cdf; }"));
     auto* drLay = new QVBoxLayout(m_builderDrawer);
@@ -3320,7 +3343,7 @@ void MainWindow::setupBuilderWorkspace() {
     auto* drHeader = new QWidget(m_builderDrawer);
     drHeader->setStyleSheet(QStringLiteral("background: #1d2433; border-bottom: 1px solid #303b50;"));
     auto* drHLay = new QHBoxLayout(drHeader);
-    drHLay->setContentsMargins(8, 5, 6, 5);
+    drHLay->setContentsMargins(8, 4, 6, 4);
     m_lblBuilderDrawerTitle = new QLabel(QStringLiteral("Herramientas"), drHeader);
     m_lblBuilderDrawerTitle->setStyleSheet(QStringLiteral("color: #f1f5f9; font-weight: bold; font-size: 11.5px; border: none;"));
     auto* btnCloseDrawer = new QToolButton(drHeader);
@@ -3335,7 +3358,9 @@ void MainWindow::setupBuilderWorkspace() {
     drHLay->addWidget(btnCloseDrawer);
     drLay->addWidget(drHeader);
 
-    m_builderDrawerStack = new QStackedWidget(m_builderDrawer);
+    m_builderDrawerStack = new ActivePageStackedWidget(m_builderDrawer);
+    m_builderDrawerStack->setMinimumHeight(80);
+    m_builderDrawerStack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     drLay->addWidget(m_builderDrawerStack, 1);
     m_builderDrawer->setVisible(false);
     m_workspaceSplitter->addWidget(m_builderDrawer);
@@ -3343,8 +3368,8 @@ void MainWindow::setupBuilderWorkspace() {
     m_workspaceSplitter->setStretchFactor(1, 0);
     outerLay->addWidget(m_workspaceSplitter, 1);
 
-    // Bottom docked integrated builder mode bar
-    m_builderDockHost = new QStackedWidget(m_workspaceContainer);
+    // Bottom docked integrated builder mode bar (tracks active bar height only!)
+    m_builderDockHost = new ActivePageStackedWidget(m_workspaceContainer);
     m_builderDockHost->setObjectName(QStringLiteral("builderDockHost"));
     m_builderDockHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
@@ -3415,6 +3440,25 @@ void MainWindow::setupBuilderWorkspace() {
     connect(m_formulaBuilderBar, &FormulaBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
     connect(m_textBuilderBar, &TextBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
     connect(m_planeBuilderBar, &PlaneBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
+
+    auto relayoutDock = [this](bool) {
+        if (m_builderDockHost) {
+            m_builderDockHost->updateGeometry();
+        }
+        if (m_workspaceContainer && m_workspaceContainer->layout()) {
+            m_workspaceContainer->layout()->activate();
+        }
+    };
+    connect(m_formulaBuilderBar, &FormulaBuilderBar::inkPadVisibilityChanged, this, relayoutDock);
+    connect(m_textBuilderBar, &TextBuilderBar::inkPadVisibilityChanged, this, relayoutDock);
+
+    auto* escBuilder = new QShortcut(QKeySequence(Qt::Key_Escape), m_workspaceContainer);
+    escBuilder->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escBuilder, &QShortcut::activated, this, [this]() {
+        if (m_builderMode != BuilderMode::None) {
+            exitBuilderMode();
+        }
+    });
 }
 
 void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
@@ -3514,6 +3558,7 @@ void MainWindow::enterFormulaBuilderMode(const QString& initialLatex,
 
     m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
     m_builderDockHost->setVisible(true);
+    m_builderDockHost->updateGeometry();
     closeBuilderDrawer();
     m_formulaBuilderBar->beginSession(m_canvas->textFontFamily(), col, fs, initialLatex, editMode);
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -3571,6 +3616,7 @@ void MainWindow::enterTextBuilderMode(bool editSelected) {
 
     m_builderDockHost->setCurrentWidget(m_textBuilderBar);
     m_builderDockHost->setVisible(true);
+    m_builderDockHost->updateGeometry();
     closeBuilderDrawer();
     m_textBuilderBar->beginSession(
         editSelected && !seed.fontFamily.isEmpty() ? seed.fontFamily : m_canvas->textFontFamily(),
@@ -3625,6 +3671,7 @@ void MainWindow::enterPlaneBuilderMode(bool is3D, bool editMode, int editPage, u
 
     m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
     m_builderDockHost->setVisible(true);
+    m_builderDockHost->updateGeometry();
     m_planeBuilderBar->beginSession(initial, editMode);
     toggleBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);

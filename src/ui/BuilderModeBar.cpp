@@ -63,7 +63,7 @@ QString barStyleSheet() {
         "QWidget#formulaBuilderBar, QWidget#textBuilderBar, QWidget#planeBuilderBar {"
         "  background: #141923; border-top: 2px solid #2d6cdf; color: #f1f5f9;"
         "}"
-        "QLabel { color: #dce4f0; font-size: 11px; }"
+        "QLabel { color: #e2e8f0; background: transparent; border: none; font-size: 11px; }"
         "QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit {"
         "  background: #0f141c; color: #f8fafc; border: 1px solid #323c4e; border-radius: 4px; padding: 2px 5px; font-size: 11px;"
         "}"
@@ -78,13 +78,18 @@ QString barStyleSheet() {
         "QPushButton#btnBuilderCommit:hover { background: #26594a; }"
         "QPushButton#btnBuilderCancel { background: #2a2430; color: #fecaca; border: 1px solid #7f3a46; }"
         "QPushButton#btnBuilderCancel:hover { background: #3f2830; }"
-        "QCheckBox { color: #e2e8f0; font-size: 11px; spacing: 3px; }");
+        "QCheckBox { color: #f1f5f9; background: transparent; font-size: 11px; spacing: 3px; }"
+        "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #64748b; background: #0f141c; }"
+        "QCheckBox::indicator:checked { background: #3b82f6; border-color: #93c5fd; }");
 }
 
 QString drawerStyleSheet() {
     return QStringLiteral(
         "QWidget { background: #171c26; color: #f1f5f9; }"
-        "QLabel { color: #dce4f0; font-size: 11px; }"
+        "QLabel { color: #e2e8f0; background: transparent; border: none; font-size: 11px; }"
+        "QCheckBox { color: #f1f5f9; background: transparent; font-size: 11px; spacing: 4px; }"
+        "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #64748b; background: #0f141c; }"
+        "QCheckBox::indicator:checked { background: #3b82f6; border-color: #93c5fd; }"
         "QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTableWidget {"
         "  background: #0f141c; color: #f8fafc; border: 1px solid #323c4e; border-radius: 4px; padding: 2px 5px; font-size: 11px;"
         "}"
@@ -179,7 +184,10 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
     auto* scroll = new QScrollArea(panel);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setMinimumHeight(80);
+    scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
 
     auto* container = new QWidget();
     auto* cLay = new QVBoxLayout(container);
@@ -201,7 +209,7 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
         cu.header = hdr;
         int col = 0;
         int row = 0;
-        constexpr int kCols = 3;
+        constexpr int kCols = 2;
         for (const auto& item : cat.items) {
             auto* b = new QToolButton(container);
             b->setFocusPolicy(Qt::NoFocus);
@@ -214,7 +222,7 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
             QString txt = (!glyphTxt.isEmpty() && !shortDesc.startsWith(glyphTxt))
                               ? QStringLiteral("%1 %2").arg(glyphTxt, shortDesc)
                               : shortDesc;
-            if (txt.size() > 16) txt = txt.left(15) + QStringLiteral("…");
+            if (txt.size() > 19) txt = txt.left(18) + QStringLiteral("…");
             b->setText(txt);
             b->setToolTip(insertAsLatex
                               ? QStringLiteral("%1\nLaTeX: %2").arg(item.label, item.latex)
@@ -263,20 +271,22 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
                                      QWidget* parent)
     : QWidget(parent), m_hwRec(hwRec), m_mathRec(mathRec) {
     setObjectName(QStringLiteral("formulaBuilderBar"));
+    setAttribute(Qt::WA_StyledBackground, true);
     setStyleSheet(barStyleSheet());
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(6, 4, 6, 4);
     root->setSpacing(3);
 
-    // Row 1: Compact Action & Tool Strip
+    // Compact Bar Stylesheet (fits 1366x768 effortlessly even with left sidebar open!)
     auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(4);
+    topRow->setSpacing(3);
 
-    auto* badge = new QLabel(QStringLiteral("∑ Fórmulas"), this);
+    auto* badge = new QLabel(QStringLiteral("∑ Fórm."), this);
+    badge->setToolTip(QStringLiteral("Modo Constructor de Fórmulas en vivo"));
     badge->setStyleSheet(QStringLiteral(
         "background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 4px; "
-        "padding: 2px 7px; font-weight: bold; font-size: 11px;"));
+        "padding: 2px 6px; font-weight: bold; font-size: 10.5px;"));
     topRow->addWidget(badge);
 
     // Per-part colors
@@ -286,17 +296,17 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
         if (sp.isHighlighter) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("fbColorBase") : QStringLiteral("fbColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 44 : 22, 22);
+        btn->setFixedSize(inkIdx == 0 ? 38 : 20, 22);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(QStringLiteral("%1 — %2").arg(sp.name, sp.roleHint));
         if (inkIdx == 0) {
             btn->setText(QStringLiteral("Negro"));
             btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 10px; padding: 0 3px; }")
+                "QToolButton { background: %1; color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 9.5px; padding: 0 2px; }")
                                    .arg(sp.color.name()));
         } else {
             btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; border: 1px solid #cbd5e1; border-radius: 4px; }"
+                "QToolButton { background: %1; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0; }"
                 "QToolButton:hover { border: 2px solid #ffffff; }")
                                    .arg(sp.color.name()));
         }
@@ -309,27 +319,30 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     btnGuide->setObjectName(QStringLiteral("btnFbColorGuide"));
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
     btnGuide->setFocusPolicy(Qt::NoFocus);
-    btnGuide->setFixedWidth(28);
+    btnGuide->setFixedWidth(26);
     connect(btnGuide, &QPushButton::clicked, this, &FormulaBuilderBar::openColorGuideDialog);
     topRow->addWidget(btnGuide);
 
-    // Block navigation & edit controls
+    // Block navigation & edit controls (compact labels so everything fits on 1366px with sidebar open)
     m_btnUndo = new QPushButton(QStringLiteral("↩"), this);
     m_btnUndo->setToolTip(QStringLiteral("Deshacer último cambio (Ctrl+Z)"));
     m_btnUndo->setFocusPolicy(Qt::NoFocus);
+    m_btnUndo->setFixedWidth(26);
     m_btnUndo->setEnabled(false);
 
-    auto* btnErase = new QPushButton(QStringLiteral("⌫ Bloque"), this);
+    auto* btnErase = new QPushButton(QStringLiteral("⌫ Bloq."), this);
     btnErase->setObjectName(QStringLiteral("btnFbEraseBlock"));
+    btnErase->setToolTip(QStringLiteral("Borrar selección o bloque anterior"));
     btnErase->setFocusPolicy(Qt::NoFocus);
-    btnErase->setStyleSheet(QStringLiteral("QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; }"));
+    btnErase->setStyleSheet(QStringLiteral("QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; padding: 2px 5px; }"));
 
     auto* btnExit = new QPushButton(QStringLiteral("↪ Salir"), this);
     btnExit->setObjectName(QStringLiteral("btnFbExitBlock"));
+    btnExit->setToolTip(QStringLiteral("Salir del bloque actual (Alt+→)"));
     btnExit->setFocusPolicy(Qt::NoFocus);
-    btnExit->setStyleSheet(QStringLiteral("QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; }"));
+    btnExit->setStyleSheet(QStringLiteral("QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 2px 5px; }"));
 
-    auto* btnNext = new QPushButton(QStringLiteral("⏭ Sig. [ ]"), this);
+    auto* btnNext = new QPushButton(QStringLiteral("⏭ Sig."), this);
     btnNext->setObjectName(QStringLiteral("btnFbNextSlot"));
     btnNext->setToolTip(QStringLiteral("Salir del subíndice/raíz a la línea central o pasar al siguiente hueco [ ] (Tab)"));
     btnNext->setFocusPolicy(Qt::NoFocus);
@@ -356,14 +369,14 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     // Floating / Pinnable drawer toggles
     m_btnTemplates = new QToolButton(this);
     m_btnTemplates->setObjectName(QStringLiteral("btnFbTemplatesDrawer"));
-    m_btnTemplates->setText(QStringLiteral("⊞ Plantillas"));
+    m_btnTemplates->setText(QStringLiteral("⊞ Plant."));
     m_btnTemplates->setCheckable(true);
     m_btnTemplates->setFocusPolicy(Qt::NoFocus);
     m_btnTemplates->setToolTip(QStringLiteral("Abrir/cerrar panel lateral de fracciones, raíces, vectores, cálculo y matrices"));
 
     m_btnSymbols = new QToolButton(this);
     m_btnSymbols->setObjectName(QStringLiteral("btnFbSymbolsDrawer"));
-    m_btnSymbols->setText(QStringLiteral("θ Símbolos"));
+    m_btnSymbols->setText(QStringLiteral("θ Símb."));
     m_btnSymbols->setCheckable(true);
     m_btnSymbols->setFocusPolicy(Qt::NoFocus);
     m_btnSymbols->setToolTip(QStringLiteral("Abrir/cerrar buscador completo de símbolos matemáticos"));
@@ -384,11 +397,11 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     m_cmbFontSize = new QComboBox(this);
     m_cmbFontSize->setObjectName(QStringLiteral("cmbFbFontSize"));
     populateSizeCombo(m_cmbFontSize, 15.0);
-    m_cmbFontSize->setMaximumWidth(122);
+    m_cmbFontSize->setMaximumWidth(104);
     installStylusSafeComboBox(m_cmbFontSize);
     topRow->addWidget(m_cmbFontSize);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar y nueva"), this);
+    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
     m_btnCommitNew->setToolTip(QStringLiteral("Fijar esta ecuación en tu hoja y empezar una nueva al instante"));
@@ -402,7 +415,7 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
     btnCancel->setToolTip(QStringLiteral("Salir del modo constructor (Esc)"));
-    btnCancel->setFixedWidth(28);
+    btnCancel->setFixedWidth(26);
     btnCancel->setFocusPolicy(Qt::NoFocus);
     topRow->addWidget(btnCancel);
 
@@ -520,9 +533,23 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     m_templatesPanel = new QWidget(this);
     m_templatesPanel->setObjectName(QStringLiteral("fbTemplatesDrawerPanel"));
     m_templatesPanel->setStyleSheet(drawerStyleSheet());
+    m_templatesPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto* outer = new QVBoxLayout(m_templatesPanel);
-    outer->setContentsMargins(6, 6, 6, 6);
-    outer->setSpacing(6);
+    outer->setContentsMargins(4, 4, 4, 4);
+    outer->setSpacing(4);
+
+    auto* tplScroll = new QScrollArea(m_templatesPanel);
+    tplScroll->setWidgetResizable(true);
+    tplScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tplScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    tplScroll->setFrameShape(QFrame::NoFrame);
+    tplScroll->setMinimumHeight(80);
+    tplScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+
+    auto* tplBody = new QWidget();
+    auto* tplBodyLay = new QVBoxLayout(tplBody);
+    tplBodyLay->setContentsMargins(0, 0, 2, 0);
+    tplBodyLay->setSpacing(4);
 
     auto makeBtn = [this](QWidget* p, const QString& label, const QString& latex, const QString& tip = QString()) {
         auto* b = new QToolButton(p);
@@ -535,7 +562,7 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         return b;
     };
 
-    auto* tabs = new QTabWidget(m_templatesPanel);
+    auto* tabs = new QTabWidget(tplBody);
     tabs->tabBar()->setExpanding(false);
 
     // Tab 1: Basic / Vectors
@@ -701,7 +728,9 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     connect(btnCases, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(true, QStringLiteral("cases")); });
     tabs->addTab(tabCalc, QStringLiteral("Cálculo / Matrices"));
 
-    outer->addWidget(tabs, 1);
+    tplBodyLay->addWidget(tabs, 1);
+    tplScroll->setWidget(tplBody);
+    outer->addWidget(tplScroll, 1);
 }
 
 void FormulaBuilderBar::buildSymbolsPanel() {
@@ -747,6 +776,8 @@ void FormulaBuilderBar::setInkPadVisible(bool visible) {
         QSignalBlocker blk(m_btnInkToggle);
         m_btnInkToggle->setChecked(visible);
     }
+    if (layout()) layout()->activate();
+    updateGeometry();
     emit inkPadVisibilityChanged(visible);
 }
 
@@ -925,6 +956,7 @@ void FormulaBuilderBar::updatePreview() {
 TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     : QWidget(parent), m_hwRec(hwRec) {
     setObjectName(QStringLiteral("textBuilderBar"));
+    setAttribute(Qt::WA_StyledBackground, true);
     setStyleSheet(barStyleSheet());
 
     auto* root = new QVBoxLayout(this);
@@ -932,12 +964,12 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     root->setSpacing(3);
 
     auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(4);
+    topRow->setSpacing(3);
 
     auto* badge = new QLabel(QStringLiteral("✍ Texto"), this);
     badge->setStyleSheet(QStringLiteral(
         "background: #14532d; color: #dcfce7; border: 1px solid #22c55e; border-radius: 4px; "
-        "padding: 2px 7px; font-weight: bold; font-size: 11px;"));
+        "padding: 2px 6px; font-weight: bold; font-size: 10.5px;"));
     topRow->addWidget(badge);
 
     const auto& palette = studyColorPalette();
@@ -946,17 +978,17 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         if (sp.isHighlighter) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("tbColorBase") : QStringLiteral("tbColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 44 : 22, 22);
+        btn->setFixedSize(inkIdx == 0 ? 38 : 20, 22);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(QStringLiteral("%1 — %2").arg(sp.name, sp.roleHint));
         if (inkIdx == 0) {
             btn->setText(QStringLiteral("Negro"));
             btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 10px; padding: 0 3px; }")
+                "QToolButton { background: %1; color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 9.5px; padding: 0 2px; }")
                                    .arg(sp.color.name()));
         } else {
             btn->setStyleSheet(QStringLiteral(
-                "QToolButton { background: %1; border: 1px solid #cbd5e1; border-radius: 4px; }"
+                "QToolButton { background: %1; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0; }"
                 "QToolButton:hover { border: 2px solid #ffffff; }")
                                    .arg(sp.color.name()));
         }
@@ -968,7 +1000,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
 
     auto* btnGuide = new QPushButton(QStringLiteral("🎨"), this);
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
-    btnGuide->setFixedWidth(28);
+    btnGuide->setFixedWidth(26);
     btnGuide->setFocusPolicy(Qt::NoFocus);
     connect(btnGuide, &QPushButton::clicked, this, &TextBuilderBar::openColorGuideDialog);
     topRow->addWidget(btnGuide);
@@ -978,12 +1010,16 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     topRow->addWidget(m_lblActiveColorChip);
 
     m_btnUndo = new QPushButton(QStringLiteral("↩"), this);
+    m_btnUndo->setFixedWidth(26);
     m_btnUndo->setFocusPolicy(Qt::NoFocus);
     m_btnUndo->setEnabled(false);
     m_btnRedo = new QPushButton(QStringLiteral("↪"), this);
+    m_btnRedo->setFixedWidth(26);
     m_btnRedo->setFocusPolicy(Qt::NoFocus);
     m_btnRedo->setEnabled(false);
-    auto* btnBullet = new QPushButton(QStringLiteral("• Viñeta"), this);
+    auto* btnBullet = new QPushButton(QStringLiteral("•"), this);
+    btnBullet->setToolTip(QStringLiteral("Insertar viñeta"));
+    btnBullet->setFixedWidth(26);
     btnBullet->setFocusPolicy(Qt::NoFocus);
     auto* btnParen = new QPushButton(QStringLiteral("(…)"), this);
     btnParen->setFocusPolicy(Qt::NoFocus);
@@ -1004,7 +1040,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
 
     m_btnSymbols = new QToolButton(this);
     m_btnSymbols->setObjectName(QStringLiteral("btnTbSymbolsDrawer"));
-    m_btnSymbols->setText(QStringLiteral("θ Símbolos"));
+    m_btnSymbols->setText(QStringLiteral("θ Símb."));
     m_btnSymbols->setCheckable(true);
     m_btnSymbols->setFocusPolicy(Qt::NoFocus);
 
@@ -1022,12 +1058,13 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     m_cmbFontSize = new QComboBox(this);
     m_cmbFontSize->setObjectName(QStringLiteral("cmbTbFontSize"));
     populateSizeCombo(m_cmbFontSize, 15.0);
-    m_cmbFontSize->setMaximumWidth(122);
+    m_cmbFontSize->setMaximumWidth(104);
     installStylusSafeComboBox(m_cmbFontSize);
     topRow->addWidget(m_cmbFontSize);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar y nueva"), this);
+    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
+    m_btnCommitNew->setToolTip(QStringLiteral("Fijar este bloque en tu hoja y empezar uno nuevo"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
     topRow->addWidget(m_btnCommitNew);
 
@@ -1038,7 +1075,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
 
     auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
-    btnCancel->setFixedWidth(28);
+    btnCancel->setFixedWidth(26);
     btnCancel->setFocusPolicy(Qt::NoFocus);
     topRow->addWidget(btnCancel);
 
@@ -1223,6 +1260,8 @@ void TextBuilderBar::setInkPadVisible(bool visible) {
         QSignalBlocker blk(m_btnInkToggle);
         m_btnInkToggle->setChecked(visible);
     }
+    if (layout()) layout()->activate();
+    updateGeometry();
     emit inkPadVisibilityChanged(visible);
 }
 
@@ -1360,6 +1399,7 @@ void TextBuilderBar::onRecognizeInkClicked() {
 
 PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("planeBuilderBar"));
+    setAttribute(Qt::WA_StyledBackground, true);
     setStyleSheet(barStyleSheet());
 
     auto* row = new QHBoxLayout(this);
@@ -1484,11 +1524,14 @@ void PlaneBuilderBar::buildInspectorPanel() {
     m_inspectorPanel = new QWidget(this);
     m_inspectorPanel->setObjectName(QStringLiteral("pbInspectorPanel"));
     m_inspectorPanel->setStyleSheet(drawerStyleSheet());
+    m_inspectorPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto* lay = new QVBoxLayout(m_inspectorPanel);
-    lay->setContentsMargins(6, 6, 6, 6);
-    lay->setSpacing(5);
+    lay->setContentsMargins(5, 5, 5, 5);
+    lay->setSpacing(4);
 
     m_mainTabs = new QTabWidget(m_inspectorPanel);
+    m_mainTabs->setMinimumHeight(80);
+    m_mainTabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto* tabAxes = new QWidget(m_mainTabs);
     auto* axesLay = new QVBoxLayout(tabAxes);
     axesLay->setContentsMargins(4, 4, 4, 4);
@@ -1561,6 +1604,7 @@ void PlaneBuilderBar::buildInspectorPanel() {
     ptsLay->addLayout(batchRow);
 
     m_tblPoints = new QTableWidget(0, 4, tabPts);
+    m_tblPoints->setMinimumHeight(60);
     m_tblPoints->setHorizontalHeaderLabels({QStringLiteral("Coord."), QStringLiteral("Etiq."), QStringLiteral("Vec"), QStringLiteral("Col")});
     m_tblPoints->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_tblPoints->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -1631,13 +1675,19 @@ void PlaneBuilderBar::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QStr
     ed.spinMin = new QDoubleSpinBox(page);
     ed.spinMin->setRange(-100000.0, 0.0);
     ed.spinMin->setDecimals(1);
+    ed.spinMin->setMinimumWidth(46);
+    ed.spinMin->setMaximumWidth(66);
     ed.spinMax = new QDoubleSpinBox(page);
     ed.spinMax->setRange(0.0, 100000.0);
     ed.spinMax->setDecimals(1);
+    ed.spinMax->setMinimumWidth(46);
+    ed.spinMax->setMaximumWidth(66);
     ed.spinStep = new QDoubleSpinBox(page);
     ed.spinStep->setRange(0.05, 50000.0);
     ed.spinStep->setValue(1.0);
     ed.spinStep->setDecimals(1);
+    ed.spinStep->setMinimumWidth(44);
+    ed.spinStep->setMaximumWidth(58);
     auto* btnGen = new QPushButton(QStringLiteral("Rango"), page);
     rGen->addWidget(new QLabel(QStringLiteral("De:"), page));
     rGen->addWidget(ed.spinMin, 1);
@@ -1663,6 +1713,7 @@ void PlaneBuilderBar::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QStr
     lay->addLayout(rQuick);
 
     ed.tblTicks = new QTableWidget(0, 2, page);
+    ed.tblTicks->setMinimumHeight(60);
     ed.tblTicks->setHorizontalHeaderLabels({QStringLiteral("Valor"), QStringLiteral("Etiqueta")});
     ed.tblTicks->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     ed.tblTicks->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);

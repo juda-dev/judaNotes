@@ -47,6 +47,8 @@
 #include <QPdfWriter>
 #include <QRawFont>
 #include <QScrollArea>
+#include <QStackedWidget>
+#include <QStatusBar>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
@@ -6098,7 +6100,28 @@ int main(int argc, char* argv[]) {
         const int vpWithInk = sa->viewport()->height();
         REQUIRE(vpWithInk >= 330);  // Real live sheet dominates the window even with ink pad open!
 
-        // Toggle Templates & Symbols side drawer cleanly
+        // Toggle Templates & Symbols side drawer cleanly & verify ZERO window overflow at 1366x768!
+        auto assertFitsLaptop = [&](const char* state) {
+            auto* wc = win.findChild<QWidget*>(QStringLiteral("workspaceContainer"));
+            auto* dock = win.findChild<QStackedWidget*>(QStringLiteral("builderDockHost"));
+            REQUIRE(wc && dock && win.statusBar());
+            if (win.width() > 1366 || win.height() > 768 || (wc->y() + dock->y() + dock->height()) > win.statusBar()->y()) {
+                std::cerr << "OVERFLOW in " << state << ": win=" << win.width() << "x" << win.height()
+                          << " dockBottom=" << (wc->y() + dock->y() + dock->height())
+                          << " sbY=" << win.statusBar()->y() << "\n";
+            }
+            REQUIRE(win.width() <= 1366);
+            REQUIRE(win.height() <= 768);
+            REQUIRE((wc->y() + dock->y() + dock->height()) <= win.statusBar()->y());
+            QWidget* activeBar = dock->currentWidget();
+            REQUIRE(activeBar && activeBar->isVisible());
+            auto* acc = activeBar->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"));
+            auto* can = activeBar->findChild<QPushButton*>(QStringLiteral("btnBuilderCancel"));
+            REQUIRE(acc && can && acc->isVisible() && can->isVisible());
+            REQUIRE(can->geometry().right() <= activeBar->rect().right());
+        };
+        assertFitsLaptop("FORMULA");
+
         auto* btnTpl = fb->findChild<QToolButton*>(QStringLiteral("btnFbTemplatesDrawer"));
         auto* btnSym = fb->findChild<QToolButton*>(QStringLiteral("btnFbSymbolsDrawer"));
         auto* btnInk = fb->findChild<QToolButton*>(QStringLiteral("btnFbInkToggle"));
@@ -6106,9 +6129,11 @@ int main(int argc, char* argv[]) {
         btnTpl->click();
         QApplication::processEvents();
         REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
+        assertFitsLaptop("FORMULA+TEMPLATES");
         btnSym->click();
         QApplication::processEvents();
         REQUIRE(win.builderDrawerWidget()->isVisible());
+        assertFitsLaptop("FORMULA+SYMBOLS");
         btnSym->click();
         QApplication::processEvents();
         REQUIRE(!win.builderDrawerWidget()->isVisible());
@@ -6173,13 +6198,17 @@ int main(int argc, char* argv[]) {
         REQUIRE(win.activeBuilderModeInt() == 2);
         auto* tb = win.textBuilderBar();
         REQUIRE(tb && tb->isVisible());
+        assertFitsLaptop("TEXT");
+        tb->findChild<QToolButton*>(QStringLiteral("btnTbSymbolsDrawer"))->click();
+        QApplication::processEvents();
+        assertFitsLaptop("TEXT+SYMBOLS");
         tb->textEdit()->setPlainText(QStringLiteral("Ley de Newton"));
         tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
 
-        // 3) Plane Builder Mode (auto-opens right drawer & updates live plane!)
+        // 3) Plane Builder Mode (auto-opens right drawer & updates live plane, compact 38px bar!)
         auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
         REQUIRE(actPlane);
         actPlane->trigger();
@@ -6188,13 +6217,45 @@ int main(int argc, char* argv[]) {
         REQUIRE(win.builderDrawerWidget()->isVisible());
         auto* pb = win.planeBuilderBar();
         REQUIRE(pb && pb->isVisible());
-        REQUIRE(sa->viewport()->height() >= 510);  // Plane mode gives nearly 100% vertical height to the real sheet!
+        assertFitsLaptop("PLANE");
+        REQUIRE(pb->height() <= 46);
+        REQUIRE(sa->viewport()->height() >= 550);  // Plane mode gives nearly 100% vertical height to the real sheet!
         pb->addCoordinatePoint(2.0, 3.0, 0.0, QStringLiteral("P"), true);
         pb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 1);
+
+        // 3b) Verify editing an existing formula, text, and plane directly via actions!
+        canvas->selectAllOnCurrentPage();
+        win.findChild<QAction*>(QStringLiteral("actEditSelectedMath"))->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        assertFitsLaptop("EDIT_MATH");
+        fb->findChild<QPushButton*>(QStringLiteral("btnBuilderCancel"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+
+        canvas->selectAllOnCurrentPage();
+        win.findChild<QAction*>(QStringLiteral("actEditSelectedText"))->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        assertFitsLaptop("EDIT_TEXT");
+        tb->textEdit()->setPlainText(QStringLiteral("Ley editada"));
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Ley editada"));
+
+        canvas->selectAllOnCurrentPage();
+        win.findChild<QAction*>(QStringLiteral("actEditSelectedPlane"))->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        assertFitsLaptop("EDIT_PLANE");
+        pb->addCoordinatePoint(-1.0, 2.0, 0.0, QStringLiteral("Q"), false);
+        pb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
 
         // 4) Switching tabs exits builder mode cleanly without leaking overlay
         actFormula->trigger();

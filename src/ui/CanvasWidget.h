@@ -375,6 +375,7 @@ private:
     QPointF m_shapeEnd;
     QPointF m_lastErasePagePos;
     QPointF m_lastPanGlobal;
+    QPointF m_panAccum;
     qint64 m_lastTabletMs = 0;
 
     int m_selectionPage = -1;

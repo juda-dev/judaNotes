@@ -1388,9 +1388,35 @@ void TextBuilderBar::onRecognizeInkClicked() {
         if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("No se pudo reconocer el trazo. Intenta escribirlo más claro."));
         return;
     }
-    insertTextToken(outLines.join(QLatin1Char(' ')));
+    const QString rec = outLines.join(QLatin1Char(' ')).trimmed();
+    if (rec.isEmpty()) {
+        if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("No se pudo reconocer el trazo. Intenta escribirlo más claro."));
+        return;
+    }
+    QString toInsert = rec;
+    if (m_textEdit) {
+        const QString full = m_textEdit->toPlainText();
+        const QTextCursor cur = m_textEdit->textCursor();
+        const int selStart = std::clamp(cur.selectionStart(), 0, static_cast<int>(full.size()));
+        const int selEnd = std::clamp(cur.selectionEnd(), selStart, static_cast<int>(full.size()));
+        if (selStart > 0) {
+            const QChar prev = full.at(selStart - 1);
+            const bool isOpening = QStringLiteral("([{«\"'¿¡-/\n").contains(prev);
+            if (!prev.isSpace() && !isOpening && !toInsert.startsWith(QLatin1Char(' ')) &&
+                !QStringLiteral(".,;:!?)]}»").contains(toInsert.at(0))) {
+                toInsert.prepend(QLatin1Char(' '));
+            }
+        }
+        if (selEnd < full.size()) {
+            const QChar next = full.at(selEnd);
+            if (next.isLetterOrNumber() && !toInsert.endsWith(QLatin1Char(' '))) {
+                toInsert.append(QLatin1Char(' '));
+            }
+        }
+    }
+    insertTextToken(toInsert);
     m_inkPad->clear();
-    if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("Insertado: «%1».").arg(outLines.join(QLatin1Char(' '))));
+    if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("Insertado: «%1».").arg(rec));
 }
 
 // ============================================================================

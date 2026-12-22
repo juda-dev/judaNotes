@@ -2038,6 +2038,9 @@ void CanvasWidget::renderPageItems(QPainter& p,
         return true;
     };
     auto wantPlane = [&](const PlaneItem& pl) {
+        if (extraSkipIds && extraSkipIds->contains(pl.id)) {
+            return false;
+        }
         if (onlySelected || excludeSelected) {
             const bool sel = m_selectedPlaneIds.contains(pl.id);
             if (onlySelected ? !sel : sel) return false;
@@ -2494,6 +2497,7 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
         if (effective == ToolKind::Hand) {
             m_panning = true;
             m_lastPanGlobal = event->globalPosition();
+            m_panAccum = QPointF();
             setCursor(Qt::ClosedHandCursor);
             event->accept();
             return;
@@ -2520,11 +2524,16 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
             return;
         }
         if (m_panning) {
-            const QPointF delta = event->globalPosition() - m_lastPanGlobal;
+            constexpr double kHuionPanSpeed = 2.25;
+            const QPointF delta = (event->globalPosition() - m_lastPanGlobal) * kHuionPanSpeed;
             m_lastPanGlobal = event->globalPosition();
-            if (auto* sa = qobject_cast<QScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr)) {
-                sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - static_cast<int>(delta.x()));
-                sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - static_cast<int>(delta.y()));
+            m_panAccum += delta;
+            const int stepX = static_cast<int>(m_panAccum.x());
+            const int stepY = static_cast<int>(m_panAccum.y());
+            m_panAccum -= QPointF(stepX, stepY);
+            if (auto* sa = findParentScrollArea()) {
+                sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - stepX);
+                sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - stepY);
             }
             event->accept();
             return;
@@ -2575,6 +2584,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::MiddleButton || (m_tool == ToolKind::Hand && event->button() == Qt::LeftButton)) {
         m_panning = true;
         m_lastPanGlobal = event->globalPosition();
+        m_panAccum = QPointF();
         setCursor(Qt::ClosedHandCursor);
         return;
     }
@@ -2607,11 +2617,16 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     if (m_panning) {
-        const QPointF delta = event->globalPosition() - m_lastPanGlobal;
+        constexpr double kPanSpeed = 1.65;
+        const QPointF delta = (event->globalPosition() - m_lastPanGlobal) * kPanSpeed;
         m_lastPanGlobal = event->globalPosition();
-        if (auto* sa = qobject_cast<QScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr)) {
-            sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - static_cast<int>(delta.x()));
-            sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - static_cast<int>(delta.y()));
+        m_panAccum += delta;
+        const int stepX = static_cast<int>(m_panAccum.x());
+        const int stepY = static_cast<int>(m_panAccum.y());
+        m_panAccum -= QPointF(stepX, stepY);
+        if (auto* sa = findParentScrollArea()) {
+            sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - stepX);
+            sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - stepY);
         }
         return;
     }
@@ -6424,12 +6439,11 @@ void CanvasWidget::setBuilderExcludedItemIds(const QSet<uint64_t>& ids) {
         return;
     }
     m_builderExcludedItemIds = ids;
-    m_pageCache.remove(m_builderOverlayPage);
+    m_pageCache.clear();
     update();
 }
 
 void CanvasWidget::clearBuilderOverlay() {
-    const int oldPg = m_builderOverlayPage;
     m_builderOverlayActive = false;
     m_builderPointerDown = false;
     m_builderDraggingActive = false;
@@ -6440,7 +6454,7 @@ void CanvasWidget::clearBuilderOverlay() {
     m_builderActivePiece = BuilderOverlayPiece{};
     if (!m_builderExcludedItemIds.isEmpty()) {
         m_builderExcludedItemIds.clear();
-        m_pageCache.remove(oldPg);
+        m_pageCache.clear();
     }
     setTool(m_tool);
     update();
@@ -6489,8 +6503,20 @@ QRectF CanvasWidget::builderPieceBounds(int pageIdx, const BuilderOverlayPiece& 
         return b.isEmpty() ? QRectF(tmp.originPage - QPointF(40, 40), QSizeF(80, 80)) : b;
     }
     if (!piece.hasContent) {
-        return QRectF(piece.kind == BuilderOverlayPiece::Kind::Text ? piece.textItem.pos : piece.mathItem.pos,
-                      QSizeF(58.0, 24.0));
+        const double rawFs = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.fontSize : piece.mathItem.fontSize;
+        const double fs = std::clamp(rawFs > 0.0 ? rawFs : (m_preferredFontSize > 0.0 ? m_preferredFontSize : 15.0), 8.0, 36.0);
+        const QString fam = (piece.kind == BuilderOverlayPiece::Kind::Text && !piece.textItem.fontFamily.isEmpty())
+                                ? piece.textItem.fontFamily
+                                : ((piece.kind == BuilderOverlayPiece::Kind::Math && !piece.mathItem.fontFamily.isEmpty())
+                                       ? piece.mathItem.fontFamily
+                                       : m_textFontFamily);
+        QFont f(fam);
+        f.setPointSizeF(fs);
+        f.setItalic(true);
+        const QFontMetricsF fm(f);
+        const QPointF pos = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.pos : piece.mathItem.pos;
+        return QRectF(pos, QSizeF(std::max(32.0, fm.horizontalAdvance(QStringLiteral("Aquí")) + fs * 1.15),
+                                  std::max(14.0, fm.height() * 1.12)));
     }
     if (piece.kind == BuilderOverlayPiece::Kind::Text) {
         TextItem tmp = piece.textItem;
@@ -6570,8 +6596,15 @@ void CanvasWidget::drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pa
         if (piece.kind == BuilderOverlayPiece::Kind::Plane) {
             PlaneRenderer::render(p, piece.planeItem);
         } else if (!piece.hasContent) {
-            QFont f(m_textFontFamily);
-            f.setPointSizeF(12.0);
+            const double rawFs = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.fontSize : piece.mathItem.fontSize;
+            const double fs = std::clamp(rawFs > 0.0 ? rawFs : (m_preferredFontSize > 0.0 ? m_preferredFontSize : 15.0), 8.0, 36.0);
+            const QString fam = (piece.kind == BuilderOverlayPiece::Kind::Text && !piece.textItem.fontFamily.isEmpty())
+                                    ? piece.textItem.fontFamily
+                                    : ((piece.kind == BuilderOverlayPiece::Kind::Math && !piece.mathItem.fontFamily.isEmpty())
+                                           ? piece.mathItem.fontFamily
+                                           : m_textFontFamily);
+            QFont f(fam);
+            f.setPointSizeF(fs);
             f.setItalic(true);
             p.setFont(f);
             p.setPen(QColor(37, 99, 235, 225));
@@ -6687,11 +6720,15 @@ void CanvasWidget::moveBuilderOverlayPointer(const QPointF& widgetPos, const QPo
     }
     if (m_builderPendingPanOrPlace && m_builderDragMoved) {
         setCursor(Qt::ClosedHandCursor);
-        const QPointF delta = globalPos - m_builderLastPanGlobal;
+        const QPointF delta = (globalPos - m_builderLastPanGlobal) * 2.0;
         m_builderLastPanGlobal = globalPos;
+        m_panAccum += delta;
+        const int stepX = static_cast<int>(m_panAccum.x());
+        const int stepY = static_cast<int>(m_panAccum.y());
+        m_panAccum -= QPointF(stepX, stepY);
         if (auto* sa = findParentScrollArea()) {
-            sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - static_cast<int>(delta.x()));
-            sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - static_cast<int>(delta.y()));
+            sa->horizontalScrollBar()->setValue(sa->horizontalScrollBar()->value() - stepX);
+            sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->value() - stepY);
         }
     }
 }

@@ -6266,6 +6266,135 @@ int main(int argc, char* argv[]) {
         REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(!canvas->isBuilderOverlayActive());
 
+        // 5) "Aquí" placeholder scales proportionally with selected font size (Mini 10pt < Normal 15pt < Grande 30pt)
+        {
+            Notebook szNb;
+            szNb.title = QStringLiteral("AquiScale");
+            szNb.pages.resize(1);
+            CanvasWidget sc;
+            sc.setNotebook(&szNb);
+            sc.resize(640, 820);
+            sc.setZoomMode(CanvasWidget::ZoomMode::Manual);
+            sc.setZoom(1.0);
+            sc.show();
+            QApplication::processEvents();
+            sc.setBuilderOverlayActive(true);
+            sc.setBuilderOverlayAnchor(0, QPointF(100, 120));
+
+            CanvasWidget::BuilderOverlayPiece pSmall;
+            pSmall.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
+            pSmall.mathItem.fontSize = 10.0;
+            pSmall.hasContent = false;
+            sc.setBuilderActivePiece(pSmall);
+            QApplication::processEvents();
+            const QImage imgSmall = sc.grab().toImage();
+
+            CanvasWidget::BuilderOverlayPiece pBig;
+            pBig.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
+            pBig.mathItem.fontSize = 30.0;
+            pBig.hasContent = false;
+            sc.setBuilderActivePiece(pBig);
+            QApplication::processEvents();
+            const QImage imgBig = sc.grab().toImage();
+
+            auto countBlue = [&](const QImage& im) {
+                const QRect roi = sc.pageRectToWidgetRect(0, QRectF(80, 100, 260, 140)).toAlignedRect().intersected(im.rect());
+                int c = 0;
+                for (int y = roi.top(); y < roi.bottom(); y += 2) {
+                    for (int x = roi.left(); x < roi.right(); x += 2) {
+                        const QColor col = im.pixelColor(x, y);
+                        if (col.blue() > col.red() + 10 && col.blue() > 160) ++c;
+                    }
+                }
+                return c;
+            };
+            REQUIRE(countBlue(imgSmall) > 20);
+            REQUIRE(countBlue(imgBig) > countBlue(imgSmall) * 3);
+        }
+
+        // 6) Editing a Plane hides the original plane completely (no ghost plane rendered behind!)
+        {
+            Notebook gNb;
+            gNb.title = QStringLiteral("PlaneGhost");
+            Page gp;
+            PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(180, 220), QColor(18, 22, 32), 1.4, QStringLiteral("Coming Soon"));
+            pl.id = nextItemId();
+            gp.planes.push_back(pl);
+            gNb.pages.push_back(gp);
+
+            CanvasWidget gc;
+            gc.setNotebook(&gNb);
+            gc.resize(640, 820);
+            gc.setZoomMode(CanvasWidget::ZoomMode::Manual);
+            gc.setZoom(1.0);
+            gc.show();
+            QApplication::processEvents();
+
+            auto countDarkInRect = [](const QImage& im, const QRect& r) {
+                int dark = 0;
+                const QRect clamped = r.intersected(im.rect());
+                for (int y = clamped.top(); y < clamped.bottom(); ++y) {
+                    for (int x = clamped.left(); x < clamped.right(); ++x) {
+                        const QColor c = im.pixelColor(x, y);
+                        if (c.red() < 120 && c.green() < 120 && c.blue() < 120) ++dark;
+                    }
+                }
+                return dark;
+            };
+
+            const QRect origBox = gc.pageRectToWidgetRect(0, PlaneRenderer::bounds(pl)).toAlignedRect();
+            const int beforeDark = countDarkInRect(gc.grab().toImage(), origBox);
+            REQUIRE(beforeDark > 100);
+
+            // Enter edit overlay, exclude original plane ID, and move active plane far away to (440, 560)
+            gc.setBuilderOverlayActive(true);
+            gc.setBuilderExcludedItemIds({pl.id});
+            gc.setBuilderOverlayAnchor(0, QPointF(440, 560));
+            CanvasWidget::BuilderOverlayPiece bp;
+            bp.kind = CanvasWidget::BuilderOverlayPiece::Kind::Plane;
+            bp.planeItem = pl;
+            bp.planeItem.originPage = QPointF(440, 560);
+            bp.hasContent = true;
+            gc.setBuilderActivePiece(bp);
+            QApplication::processEvents();
+
+            const int ghostDark = countDarkInRect(gc.grab().toImage(), origBox);
+            REQUIRE(ghostDark == 0);
+        }
+
+        // 7) Plane with Mostrar 0 + cm units keeps Y=-1cm pixel ink clearly rendered (never silently dropped!)
+        {
+            PlaneItem pl = PlaneRenderer::makeDefaultPlane(false, QPointF(150, 150), QColor(18, 22, 32), 1.4, QStringLiteral("Coming Soon"));
+            pl.minX = -4; pl.maxX = 4; pl.minY = -4; pl.maxY = 4;
+            pl.ticksX = PlaneRenderer::generateUniformTicks(-4, 4, 1);
+            pl.ticksY = PlaneRenderer::generateUniformTicks(-4, 4, 1);
+            pl.unitX = QStringLiteral("cm");
+            pl.unitY = QStringLiteral("cm");
+            pl.appendUnitToTicks = true;
+            pl.showOriginZero = true;
+            pl.pixelsPerUnit = 18.0;
+
+            QImage img(300, 300, QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            PlaneRenderer::render(p, pl);
+            p.end();
+            img.save(QStringLiteral("/tmp/chk_plane_minus1.png"));
+
+            // Ensure dark ink exists right at Y=-1 row (y=150+18=168) either left or right of Y-axis for the '-1cm' label!
+            int labelInk = 0;
+            for (int y = 162; y <= 174; ++y) {
+                for (int x = 120; x <= 145; ++x) {
+                    if (img.pixelColor(x, y).lightness() < 200) ++labelInk;
+                }
+                for (int x = 155; x <= 182; ++x) {
+                    if (img.pixelColor(x, y).lightness() < 200) ++labelInk;
+                }
+            }
+            REQUIRE(labelInk >= 12);
+        }
+
         std::cout << "[PASS] testInWindowBuilderWorkspace (formulaVp=" << vpWithInk
                   << "px, liveOverlay+drawer+drag+commit OK)\n";
     }

@@ -456,15 +456,21 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
     };
 
     if (!plane.is3D) {
-        // Reserve origin zero spot first so -1 on X/Y never collides with 0
+        // Reserve origin zero spot tucked tightly near (0,0) so -1 on X/Y stays fully visible
         if (plane.showOriginZero) {
-            const double zw = ftfm.horizontalAdvance(QStringLiteral("0"));
             const bool onlyFirstQuad = plane.showPosX && plane.showPosY && !plane.showNegX && !plane.showNegY;
-            const QRectF zeroRect(onlyFirstQuad ? (O.x() - zw - 3.0) : (O.x() - tickHalf - zw - 2.0),
-                                  O.y() + tickHalf + 1.0, zw + 1.0, ftfm.height());
+            QFont zeroFont = fittedTickFont;
+            zeroFont.setPointSizeF(std::max(2.6, effTickPt * (onlyFirstQuad ? 0.95 : 0.84)));
+            const QFontMetricsF zfm(zeroFont);
+            const double zw = zfm.horizontalAdvance(QStringLiteral("0"));
+            const double zh = zfm.height();
+            const QRectF zeroRect(onlyFirstQuad ? (O.x() - zw - 2.5) : (O.x() - zw - 2.0),
+                                  O.y() + 1.2, zw + 1.0, zh);
             occupiedLabels.push_back(zeroRect);
+            p.setFont(zeroFont);
             p.setPen(plane.color);
             p.drawText(zeroRect, Qt::AlignRight | Qt::AlignTop, QStringLiteral("0"));
+            p.setFont(fittedTickFont);
         }
 
         // X axis ticks (draw all notches and fit ALL labels cleanly centered under each tick)
@@ -491,7 +497,7 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
                 }
             }
         }
-        // Y axis ticks
+        // Y axis ticks (guarantee every tick label, especially -1 / -1cm near 0, stays visible!)
         for (const auto& t : prioritizeTicks(plane.ticksY)) {
             if (std::abs(t.value) < 1e-6) continue;
             if ((t.value > 0.0 && !plane.showPosY) || (t.value < 0.0 && !plane.showNegY)) continue;
@@ -502,9 +508,23 @@ void PlaneRenderer::render(QPainter& p, const PlaneItem& plane) {
             if (!txt.isEmpty()) {
                 const double tw = ftfm.horizontalAdvance(txt);
                 const QRectF exactRect(pt.x() - tickHalf - tw - 2.0, pt.y() - ftfm.height() * 0.5, tw, ftfm.height());
-                if (canPlaceLabel(exactRect, 0.35, 0.25)) {
+                if (canPlaceLabel(exactRect, 0.25, 0.15)) {
                     p.setPen(plane.color);
                     p.drawText(exactRect.adjusted(-3.0, -0.8, 1.0, 0.8), Qt::AlignRight | Qt::AlignVCenter, txt);
+                } else {
+                    // Fallback 1: shift slightly away from origin so -1 clears '0' on the same side
+                    const double dyShift = (t.value < 0.0) ? ftfm.height() * 0.38 : -ftfm.height() * 0.38;
+                    const QRectF shiftedRect = exactRect.translated(0.0, dyShift);
+                    if (canPlaceLabel(shiftedRect, 0.2, 0.1)) {
+                        p.setPen(plane.color);
+                        p.drawText(shiftedRect.adjusted(-3.0, -0.8, 1.0, 0.8), Qt::AlignRight | Qt::AlignVCenter, txt);
+                    } else {
+                        // Fallback 2: place cleanly on the right side of the Y-axis tick so no value ever vanishes
+                        const QRectF rightRect(pt.x() + tickHalf + 2.0, pt.y() - ftfm.height() * 0.5, tw, ftfm.height());
+                        occupiedLabels.push_back(rightRect);
+                        p.setPen(plane.color);
+                        p.drawText(rightRect.adjusted(-1.0, -0.8, 3.0, 0.8), Qt::AlignLeft | Qt::AlignVCenter, txt);
+                    }
                 }
             }
         }

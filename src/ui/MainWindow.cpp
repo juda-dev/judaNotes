@@ -1419,6 +1419,7 @@ void MainWindow::setSpellLanguageAndPersist(SpellLanguage lang) {
     }
     if (m_actSpellEs) m_actSpellEs->setChecked(!isEn);
     if (m_actSpellEn) m_actSpellEn->setChecked(isEn);
+    if (m_textBuilderBar) m_textBuilderBar->rehighlightSpelling();
     showFooterMessage(
         ok ? QStringLiteral("Corrector ortográfico: %1 (%2)")
                  .arg(isEn ? QStringLiteral("Inglés") : QStringLiteral("Español Latinoamérica"),

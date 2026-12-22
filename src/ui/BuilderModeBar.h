@@ -18,6 +18,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
+class QSyntaxHighlighter;
 class QTabWidget;
 class QTableWidget;
 class QTextEdit;
@@ -153,6 +154,7 @@ public:
     void insertTextToken(const QString& token);
     void setFromTextItem(const TextItem& item);
     void clearEditor();
+    void rehighlightSpelling();
 
     QWidget* symbolsWidget() const { return m_symbolsPanel; }
     QTextEdit* textEdit() const { return m_textEdit; }
@@ -169,6 +171,8 @@ signals:
 
 private slots:
     void onRecognizeInkClicked();
+    void onCorrectTextClicked();
+    void showSpellContextMenu(const QPoint& pos);
 
 private:
     void buildSymbolsPanel();
@@ -197,7 +201,9 @@ private:
     QWidget* m_inkCard = nullptr;
     MiniInkPadWidget* m_inkPad = nullptr;
     QToolButton* m_btnAutoLower = nullptr;
+    QPushButton* m_btnCorrect = nullptr;
     QLabel* m_lblInkHint = nullptr;
+    QSyntaxHighlighter* m_spellHighlighter = nullptr;
     QWidget* m_symbolsPanel = nullptr;
     QPointer<QDialog> m_activeColorDlg;
 };

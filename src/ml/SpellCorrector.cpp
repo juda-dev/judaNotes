@@ -258,6 +258,20 @@ QString preserveLeadCase(const QString& orig, const QString& replacement) {
     return replacement;
 }
 
+/// Rare archaic/regional Hunspell entries that collide with everyday OCR typos
+/// (e.g. es_CO.dic accepts "establee" from archaic verb "establear", masking "establece").
+QString bogusWordOverride(const QString& lower, SpellLanguage lang) {
+    if (lang == SpellLanguage::SpanishLatAm) {
+        if (lower == QStringLiteral("establee")) return QStringLiteral("establece");
+        if (lower == QStringLiteral("estableen")) return QStringLiteral("establecen");
+    }
+    return {};
+}
+
+bool isHyphenChar(QChar c) {
+    return c == QLatin1Char('-') || c == QChar(0x2013) /*–*/ || c == QChar(0x2014) /*—*/;
+}
+
 }  // namespace
 
 QString SpellCorrector::Impl::suggestBestLocked(const QString& rawWord) const {
@@ -268,6 +282,10 @@ QString SpellCorrector::Impl::suggestBestLocked(const QString& rawWord) const {
         return rawWord;
     }
     const QString lower = rawWord.toLower();
+    const QString forced = bogusWordOverride(lower, lang);
+    if (!forced.isEmpty()) {
+        return preserveLeadCase(rawWord, forced);
+    }
     if (spellLocked(rawWord) || spellLocked(lower)) {
         return rawWord;
     }
@@ -388,8 +406,61 @@ bool SpellCorrector::isEnabled() const {
 
 bool SpellCorrector::isWordValid(const QString& word) const {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
-    if (!m_impl->hunspell || word.isEmpty()) return true;
-    return m_impl->spellLocked(word) || m_impl->spellLocked(word.toLower());
+    if (!m_impl->enabled || !m_impl->hunspell || word.isEmpty()) return true;
+    const QString lower = word.toLower();
+    if (!bogusWordOverride(lower, m_impl->lang).isEmpty()) return false;
+    return m_impl->spellLocked(word) || m_impl->spellLocked(lower);
+}
+
+QStringList SpellCorrector::suggestionsForWord(const QString& word, int maxSuggestions) const {
+    QStringList out;
+    if (word.isEmpty() || maxSuggestions <= 0) return out;
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    if (!m_impl->enabled || !m_impl->hunspell) return out;
+
+    const QString lower = word.toLower();
+    const QString forced = bogusWordOverride(lower, m_impl->lang);
+    if (!forced.isEmpty()) {
+        out.push_back(preserveLeadCase(word, forced));
+        return out;
+    }
+    if (m_impl->spellLocked(word) || m_impl->spellLocked(lower)) {
+        return out;
+    }
+
+    const std::vector<std::string> suggs = m_impl->hunspell->suggest(word.toUtf8().toStdString());
+    const int limit = std::min<int>(static_cast<int>(suggs.size()), maxSuggestions * 2);
+    for (int i = 0; i < limit && out.size() < maxSuggestions; ++i) {
+        const QString cand = QString::fromUtf8(suggs[i].c_str()).normalized(QString::NormalizationForm_C);
+        if (cand.isEmpty() || cand.contains(QLatin1Char('-'))) continue;
+        const QString cased = preserveLeadCase(word, cand);
+        if (!out.contains(cased, Qt::CaseSensitive)) {
+            out.push_back(cased);
+        }
+    }
+    return out;
+}
+
+QString SpellCorrector::normalizePunctuationSpacing(const QString& text) {
+    if (text.size() < 2) return text;
+    QString out;
+    out.reserve(text.size() + 8);
+    const int n = text.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar c = text[i];
+        out.append(c);
+        if ((c == QLatin1Char(',') || c == QLatin1Char(';') || c == QLatin1Char(':')) && i + 1 < n) {
+            const QChar next = text[i + 1];
+            const bool isUrlColon = (c == QLatin1Char(':') && next == QLatin1Char('/'));
+            const bool isWordCharAfter = next.isLetter();
+            if (!isUrlColon && isWordCharAfter) {
+                // Always space after ',', ';', ':' before a letter ("Sesión:Estable" -> "Sesión: Estable",
+                // "e,admini" -> "e, admini"), while leaving "3,14", "12:30", "http://" intact.
+                out.append(QLatin1Char(' '));
+            }
+        }
+    }
+    return out;
 }
 
 QString SpellCorrector::correctLine(const QString& rawText) const {
@@ -405,6 +476,55 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
     }
 
     QVector<Token> toks = tokenize(text);
+
+    // Pass 0.5: Repair stray OCR hyphens injected inside a word (e.g. "admini-tea" -> "administra",
+    // "admi-nistra" -> "administra", "con-ecta" -> "conecta").
+    // Preserves legitimate compound hyphenations where both halves are valid words (e.g. "teórico-práctico"),
+    // acronyms ("TCP-IP"), and digit-adjacent tokens ("UTF-8").
+    for (int i = 0; i + 2 < toks.size(); ++i) {
+        if (!toks[i].isWord || toks[i + 1].isWord || toks[i + 1].isSpace || !toks[i + 2].isWord) {
+            continue;
+        }
+        if (toks[i + 1].text.size() != 1 || !isHyphenChar(toks[i + 1].text[0])) {
+            continue;
+        }
+        const QString& w1 = toks[i].text;
+        const QString& w2 = toks[i + 2].text;
+        if (!isAllLetters(w1) || !isAllLetters(w2) || isAllUpperAcronym(w1) || isAllUpperAcronym(w2)) {
+            continue;
+        }
+        const bool digitLeft = (i > 0 && !toks[i - 1].isSpace && !toks[i - 1].text.isEmpty() && toks[i - 1].text.back().isDigit());
+        const bool digitRight = (i + 3 < toks.size() && !toks[i + 3].isSpace && !toks[i + 3].text.isEmpty() && toks[i + 3].text.front().isDigit());
+        if (digitLeft || digitRight) {
+            continue;
+        }
+        const QString joined = w1 + w2.toLower();
+        if (joined.size() < 4 || joined.size() > 26) {
+            continue;
+        }
+        const QString joinedLow = joined.toLower();
+        const bool w1Valid = m_impl->spellLocked(w1) || m_impl->spellLocked(w1.toLower());
+        const bool w2Valid = m_impl->spellLocked(w2) || m_impl->spellLocked(w2.toLower());
+        const QString forcedJoined = bogusWordOverride(joinedLow, m_impl->lang);
+        if (!forcedJoined.isEmpty()) {
+            toks[i].text = preserveLeadCase(w1, forcedJoined);
+            toks.remove(i + 1, 2);
+            continue;
+        }
+        if (m_impl->spellLocked(joined) || m_impl->spellLocked(joinedLow)) {
+            toks[i].text = joined;
+            toks.remove(i + 1, 2);
+            continue;
+        }
+        if (!w1Valid || !w2Valid) {
+            const QString fixed = m_impl->suggestBestLocked(joined);
+            if (fixed != joined) {
+                toks[i].text = fixed;
+                toks.remove(i + 1, 2);
+                continue;
+            }
+        }
+    }
 
     // Pass 1: Rejoin mistakenly split words across 2..8 consecutive single-space-separated fragments.
     // Handles both exact/accent-restored multi-splits ("con fi gu ra cion" -> "configuración",

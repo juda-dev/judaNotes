@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <memory>
 
 namespace judanotes {
@@ -34,6 +35,13 @@ public:
 
     /// Returns true if the word is accepted by the active dictionary.
     bool isWordValid(const QString& word) const;
+
+    /// Returns top spelling suggestions for a single word (empty if valid or disabled).
+    QStringList suggestionsForWord(const QString& word, int maxSuggestions = 6) const;
+
+    /// Cleans missing spaces after punctuation (`Sesión:Estable` -> `Sesión: Estable`,
+    /// `e,admini` -> `e, admini`) while preserving numbers (`3,14`, `12:30`) and URLs (`http://`).
+    static QString normalizePunctuationSpacing(const QString& text);
 
     /// Applies casing cleanup, split-word joining, accent restoration, and
     /// conservative spell correction to a recognized line of text.

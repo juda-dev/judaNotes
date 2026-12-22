@@ -22,12 +22,14 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QSyntaxHighlighter>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -1156,11 +1158,80 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     m_textEdit->setObjectName(QStringLiteral("tbTextEditor"));
     m_textEdit->setAcceptRichText(false);
     m_textEdit->setFixedHeight(62);
+    m_textEdit->setContextMenuPolicy(Qt::CustomContextMenu);
     m_textEdit->setStyleSheet(QStringLiteral(
         "QTextEdit { background: #ffffff; color: #121620; border: 1px solid #475569; "
         "border-radius: 5px; padding: 4px 8px; selection-background-color: #bfdbfe; selection-color: #1e293b; }"));
     m_textEdit->setPlaceholderText(QStringLiteral("Escribe aquí tus apuntes (selecciona palabras para cambiarles color) o usa el lápiz abajo…"));
     root->addWidget(m_textEdit);
+
+    // Real-time visual spellcheck highlighter (red wavy underline; never exported to canvas/PDF).
+    class TextSpellHighlighter final : public QSyntaxHighlighter {
+    public:
+        TextSpellHighlighter(QTextDocument* doc, HandwritingRecognizer* rec)
+            : QSyntaxHighlighter(doc), m_rec(rec) {}
+
+    protected:
+        void highlightBlock(const QString& text) override {
+            if (!m_rec) return;
+            const SpellCorrector& sc = m_rec->spellCorrector();
+            if (!sc.isReady() || !sc.isEnabled() || text.isEmpty()) return;
+
+            QTextCharFormat badFmt;
+            badFmt.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
+            badFmt.setUnderlineColor(QColor(220, 38, 38));
+
+            auto isAcronym = [](const QString& w) {
+                if (w.size() < 2) return false;
+                for (QChar c : w) {
+                    if (!c.isLetter() || !c.isUpper()) return false;
+                }
+                return true;
+            };
+            auto isWordCh = [](QChar c) { return c.isLetter(); };
+
+            const int n = text.size();
+            int i = 0;
+            while (i < n) {
+                if (!isWordCh(text[i])) {
+                    ++i;
+                    continue;
+                }
+                const int s1 = i;
+                while (i < n && isWordCh(text[i])) ++i;
+                const int e1 = i;
+                const QString w1 = text.mid(s1, e1 - s1);
+                const bool digitLeft = (s1 > 0 && text[s1 - 1].isDigit());
+
+                // Check OCR-hyphenated word pairs (e.g. "admini-tea") as a single token.
+                if (i + 1 < n && (text[i] == QLatin1Char('-') || text[i] == QChar(0x2013)) && isWordCh(text[i + 1])) {
+                    const int s2 = i + 1;
+                    int j = s2;
+                    while (j < n && isWordCh(text[j])) ++j;
+                    const QString w2 = text.mid(s2, j - s2);
+                    const bool digitRight = (j < n && text[j].isDigit());
+                    if (!digitLeft && !digitRight && !isAcronym(w1) && !isAcronym(w2) &&
+                        (!sc.isWordValid(w1) || !sc.isWordValid(w2))) {
+                        setFormat(s1, j - s1, badFmt);
+                    }
+                    i = j;
+                    continue;
+                }
+
+                const bool digitRight = (e1 < n && text[e1].isDigit());
+                if (digitLeft || digitRight || w1.size() <= 1 || isAcronym(w1)) {
+                    continue;
+                }
+                if (!sc.isWordValid(w1)) {
+                    setFormat(s1, e1 - s1, badFmt);
+                }
+            }
+        }
+
+    private:
+        HandwritingRecognizer* m_rec = nullptr;
+    };
+    m_spellHighlighter = new TextSpellHighlighter(m_textEdit->document(), m_hwRec);
 
     m_lblCharInfo = new QLabel(this);
     m_lblCharInfo->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10px;"));
@@ -1179,14 +1250,30 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     lblInk->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 10.5px; color: #dbe4f3; border: none;"));
     m_lblInkHint = new QLabel(QStringLiteral("Escribe a lo ancho y pulsa 'Pasar al texto'."), m_inkCard);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10px; border: none; margin-left: 6px;"));
+    m_btnCorrect = new QPushButton(QStringLiteral("✓ Corregir"), m_inkCard);
+    m_btnCorrect->setObjectName(QStringLiteral("btnTbCorrectSpelling"));
+    m_btnCorrect->setFocusPolicy(Qt::NoFocus);
+    m_btnCorrect->setEnabled(m_hwRec && m_hwRec->spellCorrector().isReady());
+    m_btnCorrect->setToolTip(QStringLiteral(
+        "Revisar y corregir ortografía, guiones rotos (ej. admini-tea → administra),\n"
+        "palabras separadas (Estable C e → establece), espacios tras ,/: y mayúsculas\n"
+        "en medio de frase. Puedes deshacer con Ctrl+Z."));
+    m_btnCorrect->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #1c3a32; color: #bbf7d0; border: 1px solid #2f855a; font-weight: 600; padding: 2px 8px; }"
+        "QPushButton:hover { background: #244f44; border-color: #4ade80; }"));
+
     m_btnAutoLower = new QToolButton(m_inkCard);
     m_btnAutoLower->setObjectName(QStringLiteral("btnTbAutoLower"));
-    m_btnAutoLower->setText(QStringLiteral("Aa"));
+    m_btnAutoLower->setText(QStringLiteral("aa auto"));
     m_btnAutoLower->setCheckable(true);
     m_btnAutoLower->setChecked(true);
     m_btnAutoLower->setFocusPolicy(Qt::NoFocus);
+    m_btnAutoLower->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #222b3c; color: #cbd5e1; border: 1px solid #38455c; border-radius: 4px; padding: 2px 7px; font-size: 11px; }"
+        "QToolButton:checked { background: #1e40af; color: #ffffff; border: 1px solid #60a5fa; font-weight: 600; }"
+        "QToolButton:hover { border-color: #93c5fd; }"));
     m_btnAutoLower->setToolTip(QStringLiteral(
-        "Evitar mayúsculas iniciales accidentales en medio de frase al pasar a texto.\n"
+        "ACTIVO: evita mayúsculas iniciales accidentales en medio de frase al pasar a texto o corregir.\n"
         "Conserva inicios de oración, nombres propios, siglas y palabras en TODO MAYÚSCULAS.\n"
         "Desactívalo si deseas conservar mayúsculas en títulos o nombres comunes."));
     auto* btnRec = new QPushButton(QStringLiteral("Pasar al texto"), m_inkCard);
@@ -1198,6 +1285,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     btnClrInk->setFocusPolicy(Qt::NoFocus);
     inkHdr->addWidget(lblInk);
     inkHdr->addWidget(m_lblInkHint, 1);
+    inkHdr->addWidget(m_btnCorrect);
     inkHdr->addWidget(m_btnAutoLower);
     inkHdr->addWidget(btnRec);
     inkHdr->addWidget(btnClrInk);
@@ -1222,6 +1310,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         }
     });
     connect(m_textEdit, &QTextEdit::textChanged, this, &TextBuilderBar::emitCurrentText);
+    connect(m_textEdit, &QWidget::customContextMenuRequested, this, &TextBuilderBar::showSpellContextMenu);
     connect(m_textEdit, &QTextEdit::undoAvailable, m_btnUndo, &QPushButton::setEnabled);
     connect(m_textEdit, &QTextEdit::redoAvailable, m_btnRedo, &QPushButton::setEnabled);
     connect(m_btnUndo, &QPushButton::clicked, m_textEdit, &QTextEdit::undo);
@@ -1235,6 +1324,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         emit drawerToggleRequested(m_symbolsPanel, QStringLiteral("θ Símbolos y Signos"));
     });
     connect(m_btnInkToggle, &QToolButton::toggled, this, &TextBuilderBar::setInkPadVisible);
+    connect(m_btnCorrect, &QPushButton::clicked, this, &TextBuilderBar::onCorrectTextClicked);
     connect(btnRec, &QPushButton::clicked, this, &TextBuilderBar::onRecognizeInkClicked);
     connect(btnClrInk, &QPushButton::clicked, this, [this]() { if (m_inkPad) m_inkPad->clear(); });
     connect(m_btnCommitNew, &QPushButton::clicked, this, &TextBuilderBar::commitAndNewRequested);
@@ -1263,7 +1353,133 @@ void TextBuilderBar::beginSession(const QString& fontFamily,
     refreshEditorFont();
     updateActiveColorBadge();
     setFromTextItem(initialItem);
+    rehighlightSpelling();
     if (m_textEdit) m_textEdit->setFocus();
+}
+
+void TextBuilderBar::rehighlightSpelling() {
+    if (m_spellHighlighter) m_spellHighlighter->rehighlight();
+}
+
+void TextBuilderBar::onCorrectTextClicked() {
+    if (!m_textEdit || !m_hwRec) return;
+    const SpellCorrector& sc = m_hwRec->spellCorrector();
+    const QString orig = m_textEdit->toPlainText();
+    if (orig.isEmpty()) {
+        if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("No hay texto para corregir."));
+        return;
+    }
+
+    const bool autoLower = (!m_btnAutoLower || m_btnAutoLower->isChecked());
+    const QStringList lines = orig.split(QLatin1Char('\n'));
+    QStringList fixedLines;
+    fixedLines.reserve(lines.size());
+    for (const QString& ln : lines) {
+        QString fixed = SpellCorrector::normalizePunctuationSpacing(ln);
+        fixed = sc.correctLine(fixed);
+        if (autoLower) {
+            fixed = sc.normalizeMidSentenceCase(fixed);
+        }
+        fixedLines << fixed;
+    }
+    const QString updated = fixedLines.join(QLatin1Char('\n'));
+    if (updated == orig) {
+        rehighlightSpelling();
+        if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("Ortografía correcta ✓."));
+        return;
+    }
+
+    // Minimal common-prefix/common-suffix replacement inside one undo block preserves
+    // untouched color spans on the rest of the paragraph and makes Ctrl+Z atomic.
+    int prefix = 0;
+    const int minLen = std::min(orig.size(), updated.size());
+    while (prefix < minLen && orig[prefix] == updated[prefix]) {
+        ++prefix;
+    }
+    int origEnd = orig.size();
+    int updEnd = updated.size();
+    while (origEnd > prefix && updEnd > prefix && orig[origEnd - 1] == updated[updEnd - 1]) {
+        --origEnd;
+        --updEnd;
+    }
+
+    QTextCursor c(m_textEdit->document());
+    c.beginEditBlock();
+    c.setPosition(prefix);
+    c.setPosition(origEnd, QTextCursor::KeepAnchor);
+    c.insertText(updated.mid(prefix, updEnd - prefix));
+    c.endEditBlock();
+    m_textEdit->setTextCursor(c);
+    rehighlightSpelling();
+    if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("Texto corregido ✓ (Ctrl+Z para deshacer)."));
+}
+
+void TextBuilderBar::showSpellContextMenu(const QPoint& pos) {
+    if (!m_textEdit) return;
+    QMenu* menu = m_textEdit->createStandardContextMenu();
+    if (m_hwRec) {
+        const SpellCorrector& sc = m_hwRec->spellCorrector();
+        if (sc.isReady() && sc.isEnabled()) {
+            QTextCursor wordCur = m_textEdit->cursorForPosition(pos);
+            const QString blockText = wordCur.block().text();
+            const int rel = wordCur.positionInBlock();
+            auto isWordCh = [](QChar ch) { return ch.isLetter() || ch == QLatin1Char('-') || ch == QChar(0x2013); };
+            int s = rel;
+            while (s > 0 && isWordCh(blockText[s - 1])) --s;
+            int e = rel;
+            while (e < blockText.size() && isWordCh(blockText[e])) ++e;
+            while (s < e && !blockText[s].isLetter()) ++s;
+            while (e > s && !blockText[e - 1].isLetter()) --e;
+            if (e > s) {
+                const QString rawWord = blockText.mid(s, e - s);
+                const QString queryWord = rawWord.contains(QLatin1Char('-')) || rawWord.contains(QChar(0x2013))
+                                              ? QString(rawWord).remove(QLatin1Char('-')).remove(QChar(0x2013))
+                                              : rawWord;
+                const bool bad = (rawWord != queryWord) ? !sc.isWordValid(queryWord) : !sc.isWordValid(rawWord);
+                const QStringList suggs = bad ? sc.suggestionsForWord(queryWord, 6)
+                                              : (rawWord != queryWord ? QStringList{queryWord} : QStringList{});
+                if (!suggs.isEmpty() || bad || rawWord != queryWord) {
+                    QAction* firstAct = menu->actions().isEmpty() ? nullptr : menu->actions().first();
+                    if (rawWord != queryWord && sc.isWordValid(queryWord)) {
+                        QAction* actJoin = new QAction(QStringLiteral("Corregir → «%1»").arg(queryWord), menu);
+                        menu->insertAction(firstAct, actJoin);
+                        const int absS = wordCur.block().position() + s;
+                        const int absE = wordCur.block().position() + e;
+                        connect(actJoin, &QAction::triggered, this, [this, absS, absE, queryWord]() {
+                            QTextCursor c(m_textEdit->document());
+                            c.setPosition(absS);
+                            c.setPosition(absE, QTextCursor::KeepAnchor);
+                            c.insertText(queryWord);
+                        });
+                    }
+                    for (const QString& sug : suggs) {
+                        QAction* actSug = new QAction(QStringLiteral("Corregir → «%1»").arg(sug), menu);
+                        QFont bf = actSug->font();
+                        bf.setBold(true);
+                        actSug->setFont(bf);
+                        menu->insertAction(firstAct, actSug);
+                        const int absS = wordCur.block().position() + s;
+                        const int absE = wordCur.block().position() + e;
+                        connect(actSug, &QAction::triggered, this, [this, absS, absE, sug]() {
+                            QTextCursor c(m_textEdit->document());
+                            c.setPosition(absS);
+                            c.setPosition(absE, QTextCursor::KeepAnchor);
+                            c.insertText(sug);
+                        });
+                    }
+                    if (!suggs.isEmpty() || rawWord != queryWord) {
+                        menu->insertSeparator(firstAct);
+                    }
+                }
+            }
+            QAction* actAll = new QAction(QStringLiteral("✓ Revisar y corregir todo"), menu);
+            connect(actAll, &QAction::triggered, this, &TextBuilderBar::onCorrectTextClicked);
+            menu->addSeparator();
+            menu->addAction(actAll);
+        }
+    }
+    menu->exec(m_textEdit->mapToGlobal(pos));
+    menu->deleteLater();
 }
 
 void TextBuilderBar::setFromTextItem(const TextItem& item) {
@@ -1480,22 +1696,60 @@ void TextBuilderBar::onRecognizeInkClicked() {
         const QTextCursor cur = m_textEdit->textCursor();
         const int selStart = std::clamp(cur.selectionStart(), 0, static_cast<int>(full.size()));
         const int selEnd = std::clamp(cur.selectionEnd(), selStart, static_cast<int>(full.size()));
-        if (!m_btnAutoLower || m_btnAutoLower->isChecked()) {
-            rec = m_hwRec->normalizeMidSentenceCase(rec, full.left(selStart));
-            toInsert = rec;
+        const bool autoLower = (!m_btnAutoLower || m_btnAutoLower->isChecked());
+        const bool prevIsLetter = (selStart > 0 && full.at(selStart - 1).isLetter());
+        const bool nextIsLetter = (selEnd < full.size() && full.at(selEnd).isLetter());
+
+        // Extract word immediately before cursor to detect in-word letter edits and ALL-CAPS words.
+        int ws = selStart;
+        while (ws > 0 && full.at(ws - 1).isLetter()) --ws;
+        const QString prevWord = full.mid(ws, selStart - ws);
+        bool prevWordAllUpper = (prevWord.size() >= 2);
+        for (QChar ch : prevWord) {
+            if (!ch.isUpper()) { prevWordAllUpper = false; break; }
         }
-        if (selStart > 0) {
-            const QChar prev = full.at(selStart - 1);
-            const bool isOpening = QStringLiteral("([{«\"'¿¡-/\n").contains(prev);
-            if (!prev.isSpace() && !isOpening && !toInsert.startsWith(QLatin1Char(' ')) &&
-                !QStringLiteral(".,;:!?)]}»").contains(toInsert.at(0))) {
-                toInsert.prepend(QLatin1Char(' '));
+        bool recAllLetters = !rec.isEmpty();
+        for (QChar ch : rec) {
+            if (!ch.isLetter()) { recAllLetters = false; break; }
+        }
+
+        if (prevIsLetter && nextIsLetter) {
+            // Cursor is directly inside a word (e.g. "Estable|e" + "C" -> "Establece"):
+            // attach cleanly with NO spaces and lowercase unless editing an ALL-CAPS word.
+            if (autoLower && !prevWordAllUpper && recAllLetters) {
+                rec = rec.toLower();
             }
-        }
-        if (selEnd < full.size()) {
-            const QChar next = full.at(selEnd);
-            if (next.isLetterOrNumber() && !toInsert.endsWith(QLatin1Char(' '))) {
-                toInsert.append(QLatin1Char(' '));
+            toInsert = rec;
+        } else if (prevIsLetter && !nextIsLetter && recAllLetters && !prevWordAllUpper &&
+                   m_hwRec->spellCorrector().isReady() &&
+                   !m_hwRec->spellCorrector().isWordValid(prevWord) &&
+                   m_hwRec->spellCorrector().isWordValid(prevWord + rec.toLower())) {
+            // Cursor completes an unfinished/misspelled word (e.g. "establ|" + "ece" -> "establece").
+            if (autoLower) {
+                rec = rec.toLower();
+            }
+            toInsert = rec;
+        } else {
+            if (autoLower) {
+                rec = m_hwRec->normalizeMidSentenceCase(rec, full.left(selStart));
+                toInsert = rec;
+            }
+            if (selStart > 0) {
+                const QChar prev = full.at(selStart - 1);
+                const bool isOpening = QStringLiteral("([{«\"'¿¡-/\n").contains(prev);
+                const bool punctNeedsSpace = (prev == QLatin1Char(',') || prev == QLatin1Char(';') || prev == QLatin1Char(':')) &&
+                                             toInsert.at(0).isLetter();
+                if ((!prev.isSpace() && !isOpening && !toInsert.startsWith(QLatin1Char(' ')) &&
+                     !QStringLiteral(".,;:!?)]}»").contains(toInsert.at(0))) ||
+                    punctNeedsSpace) {
+                    toInsert.prepend(QLatin1Char(' '));
+                }
+            }
+            if (selEnd < full.size()) {
+                const QChar next = full.at(selEnd);
+                if (next.isLetterOrNumber() && !toInsert.endsWith(QLatin1Char(' '))) {
+                    toInsert.append(QLatin1Char(' '));
+                }
             }
         }
     } else if (!m_btnAutoLower || m_btnAutoLower->isChecked()) {

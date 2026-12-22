@@ -5482,6 +5482,31 @@ static void testHunspellSpellCorrectorEsAndEn() {
     REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("La Energia"), QStringLiteral("calcula ")) ==
             QStringLiteral("la Energia"));  // unknown unaccented form untouched until spellcheck restores accent
 
+    // Bogus archaic verb collisions & OCR stray-hyphen repairs:
+    REQUIRE(!sc.isWordValid(QStringLiteral("establee")));
+    REQUIRE(sc.suggestionsForWord(QStringLiteral("establee")) == QStringList{QStringLiteral("establece")});
+    REQUIRE(sc.correctLine(QStringLiteral("establee")) == QStringLiteral("establece"));
+    REQUIRE(sc.correctLine(QStringLiteral("Establee")) == QStringLiteral("Establece"));
+    REQUIRE(sc.correctLine(QStringLiteral("estableen")) == QStringLiteral("establecen"));
+    REQUIRE(sc.correctLine(QStringLiteral("adminitea")) == QStringLiteral("administra"));
+    REQUIRE(sc.correctLine(QStringLiteral("admini-tea")) == QStringLiteral("administra"));
+    REQUIRE(sc.correctLine(QStringLiteral("admi-nistra")) == QStringLiteral("administra"));
+    REQUIRE(sc.correctLine(QStringLiteral("con-ecta")) == QStringLiteral("conecta"));
+    REQUIRE(sc.correctLine(QStringLiteral("Estable C e")) == QStringLiteral("Establece"));
+    // Valid compounds, acronyms, and digit-adjacent tokens must remain intact:
+    REQUIRE(sc.correctLine(QStringLiteral("teórico-práctico")) == QStringLiteral("teórico-práctico"));
+    REQUIRE(sc.correctLine(QStringLiteral("TCP-IP UTF-8 3,14 12:30 http://a.b")) ==
+            QStringLiteral("TCP-IP UTF-8 3,14 12:30 http://a.b"));
+    REQUIRE(SpellCorrector::normalizePunctuationSpacing(QStringLiteral("Sesión:Estable,admini 3,14 12:30 http://a.b")) ==
+            QStringLiteral("Sesión: Estable, admini 3,14 12:30 http://a.b"));
+    // Exact real-world sentence reported by user:
+    {
+        const QString raw = QStringLiteral("• 5. Sesión:Estable C e,admini-tea y cierra Sesiones.");
+        const QString fixed = sc.normalizeMidSentenceCase(
+            sc.correctLine(SpellCorrector::normalizePunctuationSpacing(raw)));
+        REQUIRE(fixed == QStringLiteral("• 5. Sesión: establece, administra y cierra sesiones."));
+    }
+
     // Performance benchmark: 100 lines must finish very fast (cached lookups)
     QElapsedTimer timer;
     timer.start();
@@ -6241,6 +6266,17 @@ int main(int argc, char* argv[]) {
         assertFitsLaptop("TEXT");
         auto* btnAutoLower = tb->findChild<QToolButton*>(QStringLiteral("btnTbAutoLower"));
         REQUIRE(btnAutoLower && btnAutoLower->isVisible() && btnAutoLower->isCheckable() && btnAutoLower->isChecked());
+        REQUIRE(btnAutoLower->text() == QStringLiteral("aa auto"));
+        auto* btnCorrect = tb->findChild<QPushButton*>(QStringLiteral("btnTbCorrectSpelling"));
+        REQUIRE(btnCorrect && btnCorrect->isVisible() && btnCorrect->isEnabled());
+        tb->textEdit()->setPlainText(QStringLiteral("• 5. Sesión:Estable C e,admini-tea y cierra Sesiones."));
+        btnCorrect->click();
+        QApplication::processEvents();
+        REQUIRE(tb->textEdit()->toPlainText() == QStringLiteral("• 5. Sesión: establece, administra y cierra sesiones."));
+        tb->textEdit()->undo();
+        QApplication::processEvents();
+        REQUIRE(tb->textEdit()->toPlainText() == QStringLiteral("• 5. Sesión:Estable C e,admini-tea y cierra Sesiones."));
+        tb->textEdit()->clear();
         tb->findChild<QToolButton*>(QStringLiteral("btnTbSymbolsDrawer"))->click();
         QApplication::processEvents();
         assertFitsLaptop("TEXT+SYMBOLS");

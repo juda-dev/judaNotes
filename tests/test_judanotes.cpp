@@ -5452,6 +5452,36 @@ static void testHunspellSpellCorrectorEsAndEn() {
     REQUIRE(sc.correctLine(QStringLiteral("en el mundo")) == QStringLiteral("en el mundo"));
     REQUIRE(sc.correctLine(QStringLiteral("TCP DNS OSI IPv4")) == QStringLiteral("TCP DNS OSI IPv4"));
 
+    // Mid-sentence spurious initial-capital normalization (Spanish):
+    // lowers regular dictionary words mid-sentence while keeping sentence starts,
+    // proper nouns, unknown names/brands, acronyms, ALL-CAPS words, SI units, and technical tokens.
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("La Fuerza Normal Sobre El Objeto"), QStringLiteral("En este caso ")) ==
+            QStringLiteral("la fuerza normal sobre el objeto"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Cuando llega la onda. Entonces Cambia La Fase")) ==
+            QStringLiteral("Cuando llega la onda. Entonces cambia la fase"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Luego seguimos"), QStringLiteral("Primera parte. ")) ==
+            QStringLiteral("Luego seguimos"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("De Andrés en Colombia con Gauss y Sofía"), QStringLiteral("El experimento ")) ==
+            QStringLiteral("de Andrés en Colombia con Gauss y Sofía"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("En Un Campo De Corriente"), QStringLiteral("Analizamos ")) ==
+            QStringLiteral("en un campo de corriente"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("TCP y La regla IMPORTANTE en LVK con 60 Hz y IPv4"), QStringLiteral("Usamos ")) ==
+            QStringLiteral("TCP y la regla IMPORTANTE en LVK con 60 Hz y IPv4"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Como funciona"), QStringLiteral("pero ¿")) ==
+            QStringLiteral("como funciona"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Cómo funciona"), QStringLiteral("Hola. ¿")) ==
+            QStringLiteral("Cómo funciona"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Una Lista"), QStringLiteral("• ")) ==
+            QStringLiteral("Una lista"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("En Este Caso"), QStringLiteral("sistema (")) ==
+            QStringLiteral("en este caso"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Pero También"), QStringLiteral("es decir, ")) ==
+            QStringLiteral("pero también"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("En Bogotá y Medellín"), QStringLiteral("Vive ")) ==
+            QStringLiteral("en Bogotá y Medellín"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("La Energia"), QStringLiteral("calcula ")) ==
+            QStringLiteral("la Energia"));  // unknown unaccented form untouched until spellcheck restores accent
+
     // Performance benchmark: 100 lines must finish very fast (cached lookups)
     QElapsedTimer timer;
     timer.start();
@@ -5469,6 +5499,14 @@ static void testHunspellSpellCorrectorEsAndEn() {
     REQUIRE(sc.correctLine(QStringLiteral("in the house")) == QStringLiteral("in the house"));
     REQUIRE(sc.correctLine(QStringLiteral("net work")) == QStringLiteral("network"));
     REQUIRE(sc.correctLine(QStringLiteral("in de pen dent")) == QStringLiteral("independent"));
+
+    // Mid-sentence spurious initial-capital normalization (English):
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("The Force On Monday in Paris and I know"), QStringLiteral("We measure ")) ==
+            QStringLiteral("the force on Monday in Paris and I know"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Then It Changes"), QStringLiteral("First step. ")) ==
+            QStringLiteral("Then it changes"));
+    REQUIRE(sc.normalizeMidSentenceCase(QStringLiteral("Important Note on TCP"), QStringLiteral("This is an ")) ==
+            QStringLiteral("important note on TCP"));
 
     std::cout << "[PASS] testHunspellSpellCorrectorEsAndEn (100 lines=" << ms << "ms)\n";
 }
@@ -6201,6 +6239,8 @@ int main(int argc, char* argv[]) {
         auto* tb = win.textBuilderBar();
         REQUIRE(tb && tb->isVisible());
         assertFitsLaptop("TEXT");
+        auto* btnAutoLower = tb->findChild<QToolButton*>(QStringLiteral("btnTbAutoLower"));
+        REQUIRE(btnAutoLower && btnAutoLower->isVisible() && btnAutoLower->isCheckable() && btnAutoLower->isChecked());
         tb->findChild<QToolButton*>(QStringLiteral("btnTbSymbolsDrawer"))->click();
         QApplication::processEvents();
         assertFitsLaptop("TEXT+SYMBOLS");
@@ -6209,6 +6249,7 @@ int main(int argc, char* argv[]) {
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Ley de Newton"));
 
         // 3) Plane Builder Mode (auto-opens right drawer & updates live plane, compact 38px bar!)
         auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));

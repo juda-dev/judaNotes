@@ -1179,6 +1179,16 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     lblInk->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 10.5px; color: #dbe4f3; border: none;"));
     m_lblInkHint = new QLabel(QStringLiteral("Escribe a lo ancho y pulsa 'Pasar al texto'."), m_inkCard);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10px; border: none; margin-left: 6px;"));
+    m_btnAutoLower = new QToolButton(m_inkCard);
+    m_btnAutoLower->setObjectName(QStringLiteral("btnTbAutoLower"));
+    m_btnAutoLower->setText(QStringLiteral("Aa"));
+    m_btnAutoLower->setCheckable(true);
+    m_btnAutoLower->setChecked(true);
+    m_btnAutoLower->setFocusPolicy(Qt::NoFocus);
+    m_btnAutoLower->setToolTip(QStringLiteral(
+        "Evitar mayúsculas iniciales accidentales en medio de frase al pasar a texto.\n"
+        "Conserva inicios de oración, nombres propios, siglas y palabras en TODO MAYÚSCULAS.\n"
+        "Desactívalo si deseas conservar mayúsculas en títulos o nombres comunes."));
     auto* btnRec = new QPushButton(QStringLiteral("Pasar al texto"), m_inkCard);
     btnRec->setObjectName(QStringLiteral("btnTbRecognizeInk"));
     btnRec->setFocusPolicy(Qt::NoFocus);
@@ -1188,6 +1198,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     btnClrInk->setFocusPolicy(Qt::NoFocus);
     inkHdr->addWidget(lblInk);
     inkHdr->addWidget(m_lblInkHint, 1);
+    inkHdr->addWidget(m_btnAutoLower);
     inkHdr->addWidget(btnRec);
     inkHdr->addWidget(btnClrInk);
     inkLay->addLayout(inkHdr);
@@ -1458,7 +1469,7 @@ void TextBuilderBar::onRecognizeInkClicked() {
         if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("No se pudo reconocer el trazo. Intenta escribirlo más claro."));
         return;
     }
-    const QString rec = outLines.join(QLatin1Char(' ')).trimmed();
+    QString rec = outLines.join(QLatin1Char(' ')).trimmed();
     if (rec.isEmpty()) {
         if (m_lblInkHint) m_lblInkHint->setText(QStringLiteral("No se pudo reconocer el trazo. Intenta escribirlo más claro."));
         return;
@@ -1469,6 +1480,10 @@ void TextBuilderBar::onRecognizeInkClicked() {
         const QTextCursor cur = m_textEdit->textCursor();
         const int selStart = std::clamp(cur.selectionStart(), 0, static_cast<int>(full.size()));
         const int selEnd = std::clamp(cur.selectionEnd(), selStart, static_cast<int>(full.size()));
+        if (!m_btnAutoLower || m_btnAutoLower->isChecked()) {
+            rec = m_hwRec->normalizeMidSentenceCase(rec, full.left(selStart));
+            toInsert = rec;
+        }
         if (selStart > 0) {
             const QChar prev = full.at(selStart - 1);
             const bool isOpening = QStringLiteral("([{«\"'¿¡-/\n").contains(prev);
@@ -1483,6 +1498,9 @@ void TextBuilderBar::onRecognizeInkClicked() {
                 toInsert.append(QLatin1Char(' '));
             }
         }
+    } else if (!m_btnAutoLower || m_btnAutoLower->isChecked()) {
+        rec = m_hwRec->normalizeMidSentenceCase(rec);
+        toInsert = rec;
     }
     insertTextToken(toInsert);
     m_inkPad->clear();

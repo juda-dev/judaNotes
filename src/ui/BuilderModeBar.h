@@ -196,6 +196,7 @@ private:
 
     QWidget* m_inkCard = nullptr;
     MiniInkPadWidget* m_inkPad = nullptr;
+    QToolButton* m_btnAutoLower = nullptr;
     QLabel* m_lblInkHint = nullptr;
     QWidget* m_symbolsPanel = nullptr;
     QPointer<QDialog> m_activeColorDlg;

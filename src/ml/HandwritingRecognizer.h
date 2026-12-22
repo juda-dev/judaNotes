@@ -40,6 +40,10 @@ public:
     bool isSpellCheckEnabled() const;
     const SpellCorrector& spellCorrector() const;
 
+    /// Lowercases spurious initial capitals on mid-sentence dictionary words while preserving
+    /// sentence starts, proper nouns, unknown names, acronyms, and all-caps words.
+    QString normalizeMidSentenceCase(const QString& text, const QString& precedingContext = QString()) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

@@ -811,7 +811,7 @@ void TextBuilderDialog::onRecognizeInkClicked() {
             parts << t;
         }
     }
-    const QString rec = parts.join(QLatin1Char(' ')).trimmed();
+    QString rec = parts.join(QLatin1Char(' ')).trimmed();
     if (rec.isEmpty()) {
         if (m_lblInkHint) {
             m_lblInkHint->setText(QStringLiteral("No se pudo reconocer el trazo; escribe más claro."));
@@ -819,9 +819,10 @@ void TextBuilderDialog::onRecognizeInkClicked() {
         return;
     }
     const QString existing = m_textEdit ? m_textEdit->toPlainText() : QString();
-    const bool needSpace = !existing.isEmpty() && m_textEdit &&
-                           m_textEdit->textCursor().position() > 0 &&
-                           !existing.at(m_textEdit->textCursor().position() - 1).isSpace();
+    const int curPos = m_textEdit ? std::clamp(m_textEdit->textCursor().selectionStart(), 0, static_cast<int>(existing.size())) : 0;
+    rec = m_hwRecognizer->normalizeMidSentenceCase(rec, existing.left(curPos));
+    const bool needSpace = !existing.isEmpty() && m_textEdit && curPos > 0 &&
+                           !existing.at(curPos - 1).isSpace();
     insertTextToken((needSpace ? QStringLiteral(" ") : QString()) + rec);
     m_inkPad->clear();
     if (m_lblInkHint) {

@@ -569,4 +569,124 @@ QString SpellCorrector::correctLine(const QString& rawText) const {
     return out;
 }
 
+namespace {
+
+bool isStrictTitleCaseWord(const QString& w) {
+    if (w.size() < 2 || !w[0].isUpper()) {
+        return false;
+    }
+    bool hasLower = false;
+    for (int i = 1; i < w.size(); ++i) {
+        const QChar c = w[i];
+        if (!c.isLetter()) {
+            return false;
+        }
+        if (c.isUpper()) {
+            return false;
+        }
+        if (c.isLower()) {
+            hasLower = true;
+        }
+    }
+    return hasLower;
+}
+
+bool isSiUnitPair(const QString& w) {
+    if (w.size() != 2) {
+        return false;
+    }
+    static const QSet<QString> kUnits = {
+        QStringLiteral("Hz"), QStringLiteral("Pa"), QStringLiteral("Wb"),
+        QStringLiteral("Bq"), QStringLiteral("Gy"), QStringLiteral("Sv"),
+        QStringLiteral("Cd"), QStringLiteral("Lm"), QStringLiteral("Lx"),
+    };
+    return kUnits.contains(w);
+}
+
+bool isSentenceStartAfterContext(const QString& prevText) {
+    for (int i = prevText.size() - 1; i >= 0; --i) {
+        const QChar c = prevText[i];
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\r')) {
+            return true;
+        }
+        if (c.isSpace() || c == QChar(0x00BF) /*¿*/ || c == QChar(0x00A1) /*¡*/ ||
+            c == QLatin1Char('"') || c == QLatin1Char('\'') || c == QChar(0x00AB) /*«*/ ||
+            c == QChar(0x201C) || c == QChar(0x201D)) {
+            continue;
+        }
+        return c == QLatin1Char('.') || c == QLatin1Char('!') || c == QLatin1Char('?') ||
+               c == QChar(0x2022) /*•*/ || c == QChar(0x2023) /*‣*/ ||
+               c == QChar(0x25AA) /*▪*/ || c == QChar(0x25E6) /*◦*/;
+    }
+    return true;
+}
+
+}  // namespace
+
+QString SpellCorrector::normalizeMidSentenceCase(const QString& rawText,
+                                                 const QString& precedingContext) const {
+    if (rawText.isEmpty()) {
+        return rawText;
+    }
+    QString text = rawText.normalized(QString::NormalizationForm_C);
+    QVector<Token> toks = tokenize(text);
+    bool atSentenceStart = isSentenceStartAfterContext(precedingContext);
+
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    const bool useDict = m_impl->enabled && (m_impl->hunspell != nullptr);
+
+    for (int i = 0; i < toks.size(); ++i) {
+        Token& tok = toks[i];
+        if (tok.isSpace) {
+            if (tok.text.contains(QLatin1Char('\n')) || tok.text.contains(QLatin1Char('\r'))) {
+                atSentenceStart = true;
+            }
+            continue;
+        }
+        if (!tok.isWord) {
+            // Update sentence boundary across punctuation runs while leaving opening quotes/¿¡ transparent.
+            for (QChar c : tok.text) {
+                if (c == QLatin1Char('.') || c == QLatin1Char('!') || c == QLatin1Char('?') ||
+                    c == QChar(0x2022) /*•*/ || c == QChar(0x2023) /*‣*/ ||
+                    c == QChar(0x25AA) /*▪*/ || c == QChar(0x25E6) /*◦*/) {
+                    atSentenceStart = true;
+                } else if (c == QChar(0x00BF) || c == QChar(0x00A1) || c == QLatin1Char('"') ||
+                           c == QLatin1Char('\'') || c == QChar(0x00AB) ||
+                           c == QChar(0x201C) || c == QChar(0x201D)) {
+                    // Preserve existing sentence-start state.
+                } else {
+                    atSentenceStart = false;
+                }
+            }
+            continue;
+        }
+
+        const bool touchesDigit =
+            (i > 0 && !toks[i - 1].isSpace && !toks[i - 1].isWord && !toks[i - 1].text.isEmpty() &&
+             toks[i - 1].text.back().isDigit()) ||
+            (i + 1 < toks.size() && !toks[i + 1].isSpace && !toks[i + 1].isWord &&
+             !toks[i + 1].text.isEmpty() && toks[i + 1].text.front().isDigit());
+
+        QString& w = tok.text;
+        if (!atSentenceStart && !touchesDigit && isStrictTitleCaseWord(w) && !isSiUnitPair(w)) {
+            const QString lower = w.toLower();
+            const bool isCommonDictWord = useDict
+                                              ? m_impl->spellLocked(lower)
+                                              : (isCommonShortStandalone(lower, m_impl->lang) ||
+                                                 isStrongFunctionWord(lower, m_impl->lang));
+            if (isCommonDictWord) {
+                w[0] = w[0].toLower();
+            }
+        }
+        atSentenceStart = false;
+    }
+
+    QString out;
+    out.reserve(text.size());
+    for (const auto& t : toks) {
+        out += t.text;
+    }
+    return out;
+}
+
 }  // namespace judanotes

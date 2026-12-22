@@ -39,6 +39,15 @@ public:
     /// conservative spell correction to a recognized line of text.
     QString correctLine(const QString& text) const;
 
+    /// Lowers spurious initial uppercase letters on mid-sentence regular dictionary words
+    /// (e.g. OCR outputting "una Fuerza Normal" -> "una fuerza normal") while preserving:
+    ///   - Sentence starts (empty `precedingContext` or after `.`, `!`, `?`, newline, bullet)
+    ///   - All-caps words and acronyms (`TCP`, `LVK`, `IMPORTANTE`)
+    ///   - Proper nouns accepted only capitalized or absent from the dictionary
+    ///     (`Carlos`, `Colombia`, `María`, `Gauss`, `Fourier`, `Monday`, ...)
+    ///   - Single-letter variables/pronouns (`I`, `A`, `F`, ...) and alphanumeric tokens (`IPv4`).
+    QString normalizeMidSentenceCase(const QString& text, const QString& precedingContext = QString()) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

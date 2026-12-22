@@ -441,4 +441,8 @@ const SpellCorrector& HandwritingRecognizer::spellCorrector() const {
     return m_impl->spell;
 }
 
+QString HandwritingRecognizer::normalizeMidSentenceCase(const QString& text, const QString& precedingContext) const {
+    return m_impl->spell.normalizeMidSentenceCase(text, precedingContext);
+}
+
 }  // namespace judanotes

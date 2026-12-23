@@ -140,6 +140,9 @@ public:
                                       QSizeF* pageSizePtOut = nullptr,
                                       QPointF* initialAnchorPtOut = nullptr,
                                       const QSet<uint64_t>& excludeItemIds = {});
+    /// Captures an exact rectangular region of a page at high resolution (zero UI chrome/selection).
+    QPixmap capturePageRegion(int pageIdx, const QRectF& pageRect, double scale = 3.0);
+    void cancelPinRegion();
 
     /// Inserts an image onto the visible center of the current page and selects it.
     void insertImage(const QImage& img);
@@ -224,6 +227,7 @@ signals:
     void editMathRequested(int pageIdx, uint64_t mathId);
     void builderAnchorMoved(int pageIdx, QPointF pagePos);
     void builderStagedPieceClicked(int index);
+    void regionPinned(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -389,6 +393,8 @@ private:
     QVector<QPointF> m_lassoPoly;
     QPointF m_selRectStart;
     QPointF m_selRectEnd;
+    QPointF m_pinRectStart;
+    QPointF m_pinRectEnd;
     bool m_draggingSelection = false;
     bool m_dragSnappedToCenter = false;
     int m_dragTargetPage = -1;

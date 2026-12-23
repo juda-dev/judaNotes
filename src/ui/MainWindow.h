@@ -39,6 +39,7 @@ class QUndoStack;
 
 namespace judanotes {
 
+class FloatingPinWidget;
 class FormulaBuilderBar;
 class PlaneBuilderBar;
 class TextBuilderBar;
@@ -66,9 +67,14 @@ public:
     TextBuilderBar* textBuilderBar() const { return m_textBuilderBar; }
     PlaneBuilderBar* planeBuilderBar() const { return m_planeBuilderBar; }
     QWidget* builderDrawerWidget() const { return m_builderDrawer; }
+    const QVector<FloatingPinWidget*>& floatingPins() const { return m_floatingPins; }
+    void startPinRegionCapture();
+    void toggleFloatingPinsVisible();
+    void clearAllFloatingPins();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
@@ -255,6 +261,14 @@ private:
     QAction* m_actSpellEn = nullptr;
 
     QPointer<QDialog> m_activeColorDlg;
+    ToolKind m_toolBeforePin = ToolKind::WritingPen;
+    QToolButton* m_btnPinSnippet = nullptr;
+    QAction* m_actTogglePinsVis = nullptr;
+    QAction* m_actClearPins = nullptr;
+    QVector<FloatingPinWidget*> m_floatingPins;
+    bool m_pinsHidden = false;
+    void updatePinMenuState();
+    void addFloatingPin(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx);
 
     QTimer m_autosaveTimer;
     QTimer m_autosaveDebounceTimer;

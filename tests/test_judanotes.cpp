@@ -8,6 +8,7 @@
 #include "model/PlaneRenderer.h"
 #include "ui/BuilderModeBar.h"
 #include "ui/CanvasWidget.h"
+#include "ui/FloatingPinWidget.h"
 #include "ui/FreeformFormulaDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/MathEditorWidgets.h"
@@ -6510,6 +6511,152 @@ int main(int argc, char* argv[]) {
 
         std::cout << "[PASS] testInWindowBuilderWorkspace (formulaVp=" << vpWithInk
                   << "px, liveOverlay+drawer+drag+commit OK)\n";
+    }
+
+    // Floating Reference Pin snippet test (capture, crisp 3x crop, drag, zoom, opacity, collapse,
+    // persists across pages, notebook tabs & Builder Mode, hide/show & close cleanly, fits 1366x768)
+    {
+        QTemporaryDir td;
+        REQUIRE(td.isValid());
+        Notebook nb1;
+        nb1.title = QStringLiteral("Electromag");
+        Page p1;
+        p1.maths.push_back({nextItemId(), QPointF(80.0, 90.0), QStringLiteral("\\Phi_{E} = E \\cdot A"), QColor(18, 22, 32), 20.0, QStringLiteral("Coming Soon")});
+        Page p2;
+        p2.texts.push_back({nextItemId(), QPointF(80.0, 120.0), QStringLiteral("Segunda hoja"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        nb1.pages = {p1, p2};
+        const QString f1 = td.filePath(QStringLiteral("em.jdnote"));
+        REQUIRE(NotebookIO::saveNotebook(f1, nb1));
+
+        Notebook nb2;
+        nb2.title = QStringLiteral("Calculo");
+        Page q1;
+        q1.texts.push_back({nextItemId(), QPointF(80.0, 120.0), QStringLiteral("Otro cuaderno"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+        nb2.pages = {q1};
+        const QString f2 = td.filePath(QStringLiteral("calc.jdnote"));
+        REQUIRE(NotebookIO::saveNotebook(f2, nb2));
+
+        MainWindow win(f1);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+
+        auto* tbTools = win.findChild<QToolBar*>(QStringLiteral("tbTools"));
+        auto* btnPin = win.findChild<QToolButton*>(QStringLiteral("btnPinSnippet"));
+        REQUIRE(tbTools && btnPin && btnPin->isVisible());
+        REQUIRE(btnPin->geometry().right() <= tbTools->rect().right());
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas);
+        canvas->setTool(ToolKind::FreePen);
+
+        // 1) Start capture and cancel cleanly -> restores FreePen!
+        btnPin->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::PinRegion);
+        REQUIRE(btnPin->isChecked());
+        btnPin->click();  // toggle off cancels
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::FreePen);
+        REQUIRE(!btnPin->isChecked());
+
+        // 2) Capture formula region directly on page 0 via pointer drag!
+        btnPin->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::PinRegion);
+        const QPointF pA = canvas->pageToWidget(0, QPointF(60.0, 70.0));
+        const QPointF pB = canvas->pageToWidget(0, QPointF(260.0, 155.0));
+        QMouseEvent mp(QEvent::MouseButtonPress, pA, canvas->mapToGlobal(pA),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mm(QEvent::MouseMove, pB, canvas->mapToGlobal(pB),
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mr(QEvent::MouseButtonRelease, pB, canvas->mapToGlobal(pB),
+                       Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &mp);
+        QApplication::sendEvent(canvas, &mm);
+        QApplication::sendEvent(canvas, &mr);
+        QApplication::processEvents();
+
+        // Automatically restored FreePen and created visible floating pin!
+        REQUIRE(canvas->tool() == ToolKind::FreePen);
+        REQUIRE(!btnPin->isChecked());
+        REQUIRE(win.floatingPins().size() == 1);
+        FloatingPinWidget* pin = win.floatingPins().first();
+        REQUIRE(pin && pin->isVisible());
+
+        // Captured image must contain real rendered dark ink (not blank white!)
+        const QImage pinSnap = pin->grab().toImage();
+        int inkPx = 0;
+        for (int y = 32; y < pinSnap.height() - 4; ++y) {
+            for (int x = 4; x < pinSnap.width() - 4; ++x) {
+                if (pinSnap.pixelColor(x, y).lightness() < 150) ++inkPx;
+            }
+        }
+        REQUIRE(inkPx >= 40);
+
+        // 3) Drag pin, zoom, cycle opacity, collapse/expand!
+        const QPoint origPinPos = pin->pos();
+        const QPointF g0 = pin->mapToGlobal(QPointF(40.0, 12.0));
+        const QPointF g1 = g0 + QPointF(-120.0, 60.0);
+        QMouseEvent dp(QEvent::MouseButtonPress, QPointF(40.0, 12.0), g0,
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent dm(QEvent::MouseMove, QPointF(40.0, 12.0) + QPointF(-120.0, 60.0), g1,
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent dr(QEvent::MouseButtonRelease, QPointF(40.0, 12.0), g1,
+                       Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(pin, &dp);
+        QApplication::sendEvent(pin, &dm);
+        QApplication::sendEvent(pin, &dr);
+        QApplication::processEvents();
+        REQUIRE(pin->pos() != origPinPos);
+        REQUIRE(pin->x() >= 4 && pin->y() >= 58);
+
+        const int wBefore = pin->width();
+        pin->setZoomFactor(1.25);
+        REQUIRE(pin->width() > wBefore);
+        pin->cycleOpacity();
+        REQUIRE(pin->opacityLevel() < 0.85);
+        pin->cycleOpacity();
+        REQUIRE(pin->opacityLevel() < 0.6);
+        pin->cycleOpacity();
+        REQUIRE(pin->opacityLevel() > 0.95);
+
+        const int hExpanded = pin->height();
+        pin->setCollapsed(true);
+        QApplication::processEvents();
+        REQUIRE(pin->isCollapsed() && pin->height() < hExpanded / 2);
+        pin->setCollapsed(false);
+        QApplication::processEvents();
+        REQUIRE(!pin->isCollapsed() && pin->height() == hExpanded);
+
+        // 4) Pin MUST remain visible across page jump, switching to a SECOND notebook tab, and Builder Mode!
+        canvas->jumpToPage(1);
+        QApplication::processEvents();
+        REQUIRE(pin->isVisible());
+
+        REQUIRE(win.openNotebookFile(f2));
+        QApplication::processEvents();
+        REQUIRE(win.floatingPins().size() == 1);
+        REQUIRE(pin->isVisible());
+
+        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        REQUIRE(actFormula);
+        actFormula->trigger();
+        QApplication::processEvents();
+        REQUIRE(pin->isVisible());
+
+        // 5) Hide/show all pins & close pin cleanly!
+        win.toggleFloatingPinsVisible();
+        QApplication::processEvents();
+        REQUIRE(!pin->isVisible());
+        win.toggleFloatingPinsVisible();
+        QApplication::processEvents();
+        REQUIRE(pin->isVisible());
+
+        win.clearAllFloatingPins();
+        QApplication::processEvents();
+        REQUIRE(win.floatingPins().isEmpty());
+
+        std::cout << "[PASS] testFloatingPinRegionAcrossPagesAndTabs (inkPx=" << inkPx << ")\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

@@ -37,7 +37,8 @@ enum class ToolKind {
     Rect,
     Ellipse,
     IsoPatch,
-    GridPatch
+    GridPatch,
+    PinRegion         // Drag rectangle on any page to pin a floating reference snippet across pages/tabs
 };
 
 enum class BackgroundKind {

@@ -6,6 +6,7 @@
 #include "ui/BuilderModeBar.h"
 #include "ui/CanvasWidget.h"
 #include "ui/ColorPaletteDialog.h"
+#include "ui/FloatingPinWidget.h"
 #include "ui/FreeformFormulaDialog.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
@@ -228,6 +229,7 @@ void MainWindow::setupUi() {
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
 
     connect(m_canvas, &CanvasWidget::documentModified, this, &MainWindow::markActiveTabModified);
+    connect(m_canvas, &CanvasWidget::regionPinned, this, &MainWindow::addFloatingPin);
     connect(m_canvas, &CanvasWidget::currentPageChanged, this, [this](int) { syncPageInspector(); });
     connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
         if (auto* tab = activeTab()) {
@@ -878,7 +880,10 @@ void MainWindow::setupMenuAndToolbars() {
         }
         m_toolGroup->addAction(act);
         m_toolActions.insert(static_cast<int>(kind), act);
-        connect(act, &QAction::triggered, this, [this, kind]() { m_canvas->setTool(kind); });
+        connect(act, &QAction::triggered, this, [this, kind]() {
+            if (m_btnPinSnippet) m_btnPinSnippet->setChecked(false);
+            m_canvas->setTool(kind);
+        });
         if (addToBar) {
             tbTools->addAction(act);
         }
@@ -1249,6 +1254,157 @@ void MainWindow::setupMenuAndToolbars() {
 
     applySelectedColor(QColor(18, 22, 32));
     tbTools->addWidget(m_cmbWidth);
+
+    tbTools->addSeparator();
+    auto* mPin = new QMenu(this);
+    auto* actPinStart = mPin->addAction(QStringLiteral("📌 Capturar y fijar fragmento…"), this, &MainWindow::startPinRegionCapture);
+    actPinStart->setObjectName(QStringLiteral("actPinRegion"));
+    actPinStart->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+    m_actTogglePinsVis = mPin->addAction(QStringLiteral("👁 Ocultar flotantes"), this, &MainWindow::toggleFloatingPinsVisible);
+    m_actTogglePinsVis->setObjectName(QStringLiteral("actTogglePinsVisible"));
+    m_actClearPins = mPin->addAction(QStringLiteral("✕ Cerrar todos los flotantes"), this, &MainWindow::clearAllFloatingPins);
+    m_actClearPins->setObjectName(QStringLiteral("actClearAllPins"));
+
+    m_btnPinSnippet = new QToolButton(this);
+    m_btnPinSnippet->setObjectName(QStringLiteral("btnPinSnippet"));
+    m_btnPinSnippet->setText(QStringLiteral("📌 Fijar"));
+    m_btnPinSnippet->setCheckable(true);
+    m_btnPinSnippet->setPopupMode(QToolButton::MenuButtonPopup);
+    m_btnPinSnippet->setMenu(mPin);
+    m_btnPinSnippet->setToolTip(QStringLiteral("Seleccionar un fragmento de la hoja para dejarlo flotando en pantalla (Ctrl+Shift+P)"));
+    connect(m_btnPinSnippet, &QToolButton::clicked, this, [this]() {
+        if (m_canvas && m_canvas->tool() == ToolKind::PinRegion) {
+            m_canvas->cancelPinRegion();
+            m_canvas->setTool(m_toolBeforePin);
+            syncToolButton(m_toolBeforePin);
+            m_btnPinSnippet->setChecked(false);
+            showFooterMessage(QStringLiteral("Captura de recorte cancelada."), 1800);
+        } else {
+            startPinRegionCapture();
+        }
+    });
+    tbTools->addWidget(m_btnPinSnippet);
+    updatePinMenuState();
+}
+
+void MainWindow::startPinRegionCapture() {
+    if (!m_canvas) {
+        return;
+    }
+    if (m_canvas->tool() != ToolKind::PinRegion) {
+        m_toolBeforePin = m_canvas->tool();
+    }
+    m_canvas->setTool(ToolKind::PinRegion);
+    if (m_btnPinSnippet) {
+        m_btnPinSnippet->setChecked(true);
+    }
+    showFooterMessage(
+        QStringLiteral("📌 Arrastra un recuadro sobre la fórmula o apunte para fijarlo flotando (Esc para cancelar)."),
+        5000);
+}
+
+void MainWindow::addFloatingPin(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx) {
+    if (m_canvas) {
+        m_canvas->setTool(m_toolBeforePin);
+    }
+    syncToolButton(m_toolBeforePin);
+    if (m_btnPinSnippet) {
+        m_btnPinSnippet->setChecked(false);
+    }
+    if (pixmap.isNull()) {
+        return;
+    }
+    QString nbName = QStringLiteral("Hoja");
+    if (const auto* tab = activeTab()) {
+        if (tab->notebook && !tab->notebook->title.trimmed().isEmpty()) {
+            nbName = tab->notebook->title.trimmed();
+        } else if (!tab->filePath.isEmpty()) {
+            nbName = QFileInfo(tab->filePath).completeBaseName();
+        }
+    }
+    if (nbName.size() > 14) {
+        nbName = nbName.left(13) + QStringLiteral("…");
+    }
+    const QString label = QStringLiteral("%1 · P.%2").arg(nbName).arg(pageIdx + 1);
+    auto* pin = new FloatingPinWidget(pixmap, pageRect.size(), label, this);
+    const int offset = (m_floatingPins.size() % 5) * 24;
+    const int startX = std::max(12, width() - pin->width() - 28 - offset);
+    const int startY = 82 + offset;
+    pin->move(startX, startY);
+    pin->clampToParent();
+    pin->show();
+    pin->raise();
+
+    connect(pin, &FloatingPinWidget::closeRequested, this, [this](FloatingPinWidget* self) {
+        m_floatingPins.removeAll(self);
+        self->deleteLater();
+        updatePinMenuState();
+    });
+    m_floatingPins.push_back(pin);
+    m_pinsHidden = false;
+    updatePinMenuState();
+    showFooterMessage(
+        QStringLiteral("Recorte fijado flotando (arrastra para mover · rueda para zoom · ✕ para cerrar)."),
+        3500);
+}
+
+void MainWindow::toggleFloatingPinsVisible() {
+    if (m_floatingPins.isEmpty()) {
+        return;
+    }
+    m_pinsHidden = !m_pinsHidden;
+    for (auto* pin : m_floatingPins) {
+        if (!pin) continue;
+        pin->setVisible(!m_pinsHidden);
+        if (!m_pinsHidden) {
+            pin->clampToParent();
+            pin->raise();
+        }
+    }
+    updatePinMenuState();
+}
+
+void MainWindow::clearAllFloatingPins() {
+    for (auto* pin : m_floatingPins) {
+        if (pin) {
+            pin->deleteLater();
+        }
+    }
+    m_floatingPins.clear();
+    m_pinsHidden = false;
+    updatePinMenuState();
+    showFooterMessage(QStringLiteral("Recortes flotantes cerrados."), 1800);
+}
+
+void MainWindow::updatePinMenuState() {
+    const int count = m_floatingPins.size();
+    if (m_actTogglePinsVis) {
+        m_actTogglePinsVis->setEnabled(count > 0);
+        m_actTogglePinsVis->setText(m_pinsHidden
+                                        ? QStringLiteral("👁 Mostrar flotantes (%1)").arg(count)
+                                        : QStringLiteral("👁 Ocultar flotantes (%1)").arg(count));
+    }
+    if (m_actClearPins) {
+        m_actClearPins->setEnabled(count > 0);
+        m_actClearPins->setText(count > 0
+                                    ? QStringLiteral("✕ Cerrar todos (%1)").arg(count)
+                                    : QStringLiteral("✕ Cerrar todos los flotantes"));
+    }
+    if (m_btnPinSnippet) {
+        m_btnPinSnippet->setToolTip(
+            count > 0
+                ? QStringLiteral("Fijar otro fragmento flotando · %1 activo(s) (Ctrl+Shift+P)").arg(count)
+                : QStringLiteral("Seleccionar un fragmento de la hoja para dejarlo flotando en pantalla (Ctrl+Shift+P)"));
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    for (auto* pin : m_floatingPins) {
+        if (pin) {
+            pin->clampToParent();
+        }
+    }
 }
 
 void MainWindow::applySelectedColor(const QColor& c) {
@@ -3456,6 +3612,14 @@ void MainWindow::setupBuilderWorkspace() {
     auto* escBuilder = new QShortcut(QKeySequence(Qt::Key_Escape), m_workspaceContainer);
     escBuilder->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escBuilder, &QShortcut::activated, this, [this]() {
+        if (m_canvas && m_canvas->tool() == ToolKind::PinRegion) {
+            m_canvas->cancelPinRegion();
+            m_canvas->setTool(m_toolBeforePin);
+            syncToolButton(m_toolBeforePin);
+            if (m_btnPinSnippet) m_btnPinSnippet->setChecked(false);
+            showFooterMessage(QStringLiteral("Captura de recorte cancelada."), 1800);
+            return;
+        }
         if (m_builderMode != BuilderMode::None) {
             exitBuilderMode();
         }

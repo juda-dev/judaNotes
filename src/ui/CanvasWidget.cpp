@@ -2389,6 +2389,33 @@ void CanvasWidget::paintEvent(QPaintEvent* event) {
                     p.setBrush(QColor(255, 255, 255, 175));
                     p.drawRect(box);
                 }
+            } else if (m_activeEffectiveTool == ToolKind::PinRegion) {
+                const QRectF rBox = QRectF(m_pinRectStart, m_pinRectEnd).normalized();
+                p.setPen(QPen(QColor(37, 99, 235), 1.6 / m_zoom, Qt::DashLine));
+                p.setBrush(QColor(59, 130, 246, 36));
+                p.drawRect(rBox);
+                if (rBox.width() >= 12.0 && rBox.height() >= 12.0) {
+                    const double wCm = rBox.width() / kLeftBindingMarginPt;
+                    const double hCm = rBox.height() / kLeftBindingMarginPt;
+                    const QString badge = QStringLiteral("📌 %1 × %2 cm")
+                                              .arg(QString::number(wCm, 'f', 1), QString::number(hCm, 'f', 1));
+                    p.save();
+                    p.scale(1.0 / m_zoom, 1.0 / m_zoom);
+                    QFont bf = font();
+                    bf.setPixelSize(11);
+                    bf.setBold(true);
+                    p.setFont(bf);
+                    const QFontMetrics fm(bf);
+                    const QRect tr = fm.boundingRect(badge).adjusted(-6, -3, 6, 3);
+                    const QPointF anchor(rBox.left() * m_zoom, std::max(4.0, rBox.top() * m_zoom - tr.height() - 4.0));
+                    const QRectF br(anchor, tr.size());
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(QColor(30, 64, 175, 225));
+                    p.drawRoundedRect(br, 4.0, 4.0);
+                    p.setPen(Qt::white);
+                    p.drawText(br, Qt::AlignCenter, badge);
+                    p.restore();
+                }
             } else if (m_activeEffectiveTool == ToolKind::Lasso) {
                 if (m_selectionMode == SelectionMode::Rect) {
                     const QRectF rBox = QRectF(m_selRectStart, m_selRectEnd).normalized();
@@ -2480,7 +2507,7 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
     updateHoverCursor(widgetPos, isEraserInput);
 
     if (event->type() == QEvent::TabletPress) {
-        if (m_builderOverlayActive) {
+        if (m_builderOverlayActive && effective != ToolKind::PinRegion) {
             const int pgIdx = hitTestPage(widgetPos);
             if (!(event->buttons() & Qt::MiddleButton)) {
                 if (beginBuilderOverlayPointer(pgIdx, widgetPos, event->globalPosition())) {
@@ -2571,7 +2598,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 180) {
         return;
     }
-    if (m_builderOverlayActive && event->button() == Qt::LeftButton) {
+    if (m_builderOverlayActive && m_tool != ToolKind::PinRegion && event->button() == Qt::LeftButton) {
         const int pgIdx = hitTestPage(event->position());
         if (beginBuilderOverlayPointer(pgIdx, event->position(), event->globalPosition())) {
             return;
@@ -2810,6 +2837,16 @@ void CanvasWidget::beginPointer(int pageIdx, const QPointF& pagePos, float press
         m_drawing = true;
         m_draggingSelection = false;
         m_scalingSelection = false;
+        update(pageRectWidget(pageIdx).toAlignedRect());
+        return;
+    }
+
+    if (effectiveTool == ToolKind::PinRegion) {
+        m_activePage = pageIdx;
+        m_activeEffectiveTool = ToolKind::PinRegion;
+        m_pinRectStart = pagePos;
+        m_pinRectEnd = pagePos;
+        m_drawing = true;
         update(pageRectWidget(pageIdx).toAlignedRect());
         return;
     }
@@ -3098,6 +3135,15 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
         return;
     }
 
+    if (m_activeEffectiveTool == ToolKind::PinRegion) {
+        const QRectF oldR = QRectF(m_pinRectStart, m_pinRectEnd).normalized();
+        m_pinRectEnd = pagePos;
+        const QRectF newR = QRectF(m_pinRectStart, m_pinRectEnd).normalized();
+        const QRectF dirtyPage = oldR.united(newR).adjusted(-24.0, -32.0, 24.0, 24.0);
+        update(pageRectToWidgetRect(m_activePage, dirtyPage).toAlignedRect());
+        return;
+    }
+
     if (m_activeEffectiveTool == ToolKind::WritingPen ||
         m_activeEffectiveTool == ToolKind::FreePen ||
         m_activeEffectiveTool == ToolKind::MathPen ||
@@ -3263,6 +3309,25 @@ void CanvasWidget::endPointer() {
         m_drawing = false;
         m_activePage = -1;
         update(pageRectWidget(pgIdx).toAlignedRect());
+        return;
+    }
+
+    if (m_activeEffectiveTool == ToolKind::PinRegion) {
+        const QRectF rawBox = QRectF(m_pinRectStart, m_pinRectEnd).normalized()
+                                  .intersected(QRectF(0.0, 0.0, pg.width, pg.height));
+        m_drawing = false;
+        m_activePage = -1;
+        m_pinRectStart = QPointF();
+        m_pinRectEnd = QPointF();
+        update(pageRectWidget(pgIdx).toAlignedRect());
+        if (rawBox.width() >= 12.0 && rawBox.height() >= 12.0) {
+            const QPixmap snap = capturePageRegion(pgIdx, rawBox, 3.0);
+            if (!snap.isNull()) {
+                emit regionPinned(snap, rawBox, pgIdx);
+            }
+        } else {
+            emit statusMessage(QStringLiteral("Arrastra un recuadro más grande para fijar el recorte."));
+        }
         return;
     }
 
@@ -4835,6 +4900,45 @@ bool CanvasWidget::wrapSelectedMathInDelimiters(const QString& openDelim, const 
     emit selectionChanged(true);
     emit statusMessage(QStringLiteral("Fórmulas unidas y envueltas en un solo paréntesis adaptable."));
     return true;
+}
+
+QPixmap CanvasWidget::capturePageRegion(int pageIdx, const QRectF& pageRect, double scale) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return {};
+    }
+    const Page& pg = m_notebook->pages[pageIdx];
+    const QRectF clamped = pageRect.normalized().intersected(QRectF(0.0, 0.0, pg.width, pg.height));
+    if (clamped.width() < 4.0 || clamped.height() < 4.0) {
+        return {};
+    }
+    const double effScale = std::clamp(scale, 1.0, 4.0);
+    const int outW = std::max(8, static_cast<int>(std::ceil(clamped.width() * effScale)));
+    const int outH = std::max(8, static_cast<int>(std::ceil(clamped.height() * effScale)));
+    QPixmap pix(outW, outH);
+    pix.fill(Qt::white);
+
+    QPainter p(&pix);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.translate(-clamped.left() * effScale, -clamped.top() * effScale);
+    renderBackground(p, pg, QRectF(0.0, 0.0, pg.width * effScale, pg.height * effScale));
+    p.scale(effScale, effScale);
+    renderPageItems(p, pg, /*onlySelected=*/false, /*excludeSelected=*/false, &clamped);
+    return pix;
+}
+
+void CanvasWidget::cancelPinRegion() {
+    if (m_activeEffectiveTool == ToolKind::PinRegion && m_drawing) {
+        const int pgIdx = m_activePage;
+        m_drawing = false;
+        m_activePage = -1;
+        m_pinRectStart = QPointF();
+        m_pinRectEnd = QPointF();
+        if (pgIdx >= 0 && pgIdx < m_layouts.size()) {
+            update(pageRectWidget(pgIdx).toAlignedRect());
+        }
+    }
 }
 
 QPixmap CanvasWidget::renderPageComposeSnapshot(int targetWidthPx,

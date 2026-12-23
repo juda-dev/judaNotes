@@ -96,14 +96,19 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
         return QStringLiteral("1");
     }
 
-    // Smooth monotonic bilateral C-arc -> '(' or ')'
+    // Smooth monotonic unimodal C-arc -> '(' or ')'.
+    // Strictly rejects digits/letters with loops, double lobes, or middle indents (notably '3' and '9')
+    // via path-length/chord ratio, relative vertical monotonicity, and horizontal unimodality checks
+    // so they fall through cleanly to PP-OCRv5 ONNX.
     if (g.box.height() >= 10.0 && g.box.width() >= std::max(2.0, g.box.height() * 0.11) &&
-        g.box.height() >= g.box.width() * 1.40 && pts.size() >= 3 &&
-        g.endDist >= g.box.height() * 0.65 && std::abs(firstPt.y() - lastPt.y()) >= g.box.height() * 0.70) {
+        g.box.height() >= g.box.width() * 1.85 && pts.size() >= 3 &&
+        g.endDist >= g.box.height() * 0.65 && g.pathLen <= g.endDist * 1.38 &&
+        std::abs(firstPt.y() - lastPt.y()) >= g.box.height() * 0.70) {
         const bool goingDown = (lastPt.y() >= firstPt.y());
+        const double dyTol = std::max(0.8, g.box.height() * 0.035);
         for (int i = 1; i < pts.size(); ++i) {
             const double dyStep = pts[i].y - pts[i - 1].y;
-            if (goingDown ? (dyStep < -2.2) : (dyStep > 2.2)) {
+            if (goingDown ? (dyStep < -dyTol) : (dyStep > dyTol)) {
                 return {};
             }
         }
@@ -114,28 +119,70 @@ QString tryRecognizeSingleSimpleStroke(const Stroke& stroke) {
         double minMidDev = 0.0, maxMidDev = 0.0;
         double minAnyDev = 0.0, maxAnyDev = 0.0;
         double minMidX = 1e18, maxMidX = -1e18;
-        for (const auto& pt : pts) {
+        int minMidIdx = -1, maxMidIdx = -1;
+        for (int i = 0; i < pts.size(); ++i) {
+            const auto& pt = pts[i];
             const double t = (pt.y - topPt.y()) / dySpan;
             const double chordX = topPt.x() + t * (botPt.x() - topPt.x());
             const double dev = pt.x - chordX;
             minAnyDev = std::min(minAnyDev, dev);
             maxAnyDev = std::max(maxAnyDev, dev);
             if (t >= 0.22 && t <= 0.78) {
-                minMidDev = std::min(minMidDev, dev);
-                maxMidDev = std::max(maxMidDev, dev);
+                if (dev < minMidDev) {
+                    minMidDev = dev;
+                    minMidIdx = i;
+                }
+                if (dev > maxMidDev) {
+                    maxMidDev = dev;
+                    maxMidIdx = i;
+                }
                 minMidX = std::min(minMidX, pt.x);
                 maxMidX = std::max(maxMidX, pt.x);
             }
         }
+
+        // Verify horizontal unimodality (a real '(' or ')' has one bulge and NEVER indents back then bulges again).
+        const double revTol = std::max(0.9, g.box.width() * 0.14);
+        auto isUnimodalLeft = [&]() {
+            if (minMidIdx < 0) return false;
+            double runMin = pts[0].x;
+            for (int i = 1; i <= minMidIdx; ++i) {
+                if (pts[i].x > runMin + revTol) return false;
+                runMin = std::min(runMin, pts[i].x);
+            }
+            double runMax = pts[minMidIdx].x;
+            for (int i = minMidIdx + 1; i < pts.size(); ++i) {
+                if (pts[i].x < runMax - revTol) return false;
+                runMax = std::max(runMax, pts[i].x);
+            }
+            return true;
+        };
+        auto isUnimodalRight = [&]() {
+            if (maxMidIdx < 0) return false;
+            double runMax = pts[0].x;
+            for (int i = 1; i <= maxMidIdx; ++i) {
+                if (pts[i].x < runMax - revTol) return false;
+                runMax = std::max(runMax, pts[i].x);
+            }
+            double runMin = pts[maxMidIdx].x;
+            for (int i = maxMidIdx + 1; i < pts.size(); ++i) {
+                if (pts[i].x > runMin + revTol) return false;
+                runMin = std::min(runMin, pts[i].x);
+            }
+            return true;
+        };
+
         const double bowThresh = std::max(1.5, g.box.width() * 0.28);
         const double oppositeTol = std::max(1.3, g.box.width() * 0.22);
         const double endBendMin = std::max(1.4, g.box.width() * 0.28);
         if (-minMidDev >= bowThresh && maxAnyDev <= oppositeTol &&
-            (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin) {
+            (topPt.x() - minMidX) >= endBendMin && (botPt.x() - minMidX) >= endBendMin &&
+            isUnimodalLeft()) {
             return QStringLiteral("(");
         }
         if (maxMidDev >= bowThresh && -minAnyDev <= oppositeTol &&
-            (maxMidX - topPt.x()) >= endBendMin && (maxMidX - botPt.x()) >= endBendMin) {
+            (maxMidX - topPt.x()) >= endBendMin && (maxMidX - botPt.x()) >= endBendMin &&
+            isUnimodalRight()) {
             return QStringLiteral(")");
         }
     }

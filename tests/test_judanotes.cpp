@@ -6714,6 +6714,56 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testFloatingPinRegionAcrossPagesAndTabs (inkPx=" << inkPx << ")\n";
     }
 
+    // Regression test: handwritten '3' and '9' drawn in the Formula Builder ink pad
+    // (including narrow, tall, shallow-notch '3' and narrow-loop / curved-tail '9')
+    // must NEVER be hijacked as ')' by parenthesis geometry, while real '(' and ')' keep working.
+    {
+        HandwritingRecognizer htr;
+        MathRecognizer mr;
+        REQUIRE(htr.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/latin_ppocrv5_rec.onnx"),
+                               QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/latin_ppocrv5_dict.txt")));
+        REQUIRE(mr.initialize(QStringLiteral(JUDANOTES_SOURCE_RESDIR "/models/math")));
+
+        auto mk = [](std::initializer_list<QPointF> pts) {
+            Stroke s;
+            s.id = nextItemId();
+            s.baseWidth = 2.0;
+            for (const QPointF& p : pts) s.points.push_back({p.x(), p.y(), 0.6f});
+            return s;
+        };
+
+        // 1) Normal & narrow & shallow-indent handwritten '3'
+        const Stroke s3Norm = mk({{100, 100}, {122, 99}, {128, 112}, {108, 125}, {129, 138}, {122, 154}, {100, 153}});
+        const Stroke s3Slim = mk({{100, 100}, {118, 100}, {122, 114}, {109, 128}, {123, 142}, {118, 158}, {100, 157}});
+        const Stroke s3Shallow = mk({{100, 100}, {116, 102}, {124, 114}, {111, 126}, {124, 139}, {116, 154}, {100, 156}});
+        for (const Stroke& st : {s3Norm, s3Slim, s3Shallow}) {
+            const auto r = mr.recognizeStrokes({st}, &htr);
+            REQUIRE(r.size() == 1);
+            REQUIRE(r[0].latex != QStringLiteral(")"));
+            REQUIRE(r[0].latex == QStringLiteral("3"));
+        }
+
+        // 2) Handwritten '9' variants (round top loop CCW, narrow loop, curved bottom hook)
+        const Stroke s9Round = mk({{124, 114}, {118, 102}, {104, 103}, {100, 116}, {106, 128}, {120, 126}, {125, 114}, {125, 156}});
+        const Stroke s9Narrow = mk({{120, 114}, {114, 102}, {103, 104}, {102, 116}, {108, 125}, {119, 122}, {121, 114}, {120, 158}});
+        const Stroke s9Curved = mk({{122, 114}, {115, 102}, {103, 104}, {102, 117}, {109, 126}, {121, 121}, {123, 113}, {122, 144}, {116, 156}, {104, 155}});
+        for (const Stroke& st : {s9Round, s9Narrow, s9Curved}) {
+            const auto r = mr.recognizeStrokes({st}, &htr);
+            REQUIRE(r.size() == 1);
+            REQUIRE(r[0].latex != QStringLiteral(")"));
+            REQUIRE(r[0].latex == QStringLiteral("9"));
+        }
+
+        // 3) Real '(' and ')' and paired '()' must still recognize cleanly!
+        const Stroke lp = mk({{108, 100}, {100, 116}, {98, 130}, {100, 144}, {108, 160}});
+        const Stroke rp = mk({{140, 100}, {148, 116}, {150, 130}, {148, 144}, {140, 160}});
+        REQUIRE(mr.recognizeStrokes({lp}, &htr).first().latex == QStringLiteral("("));
+        REQUIRE(mr.recognizeStrokes({rp}, &htr).first().latex == QStringLiteral(")"));
+        REQUIRE(mr.recognizeStrokes({lp, rp}, &htr).first().latex == QStringLiteral("()"));
+
+        std::cout << "[PASS] testFormulaDigits3And9NeverHijackedAsRightParen\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

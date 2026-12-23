@@ -1593,6 +1593,24 @@ static void testSpanishNtildeFontAndHandwriting() {
         REQUIRE(zMaxX - zMinX >= bz.width() * 0.45);
     }
 
+    // 1d) Verify customized uppercase 'J' glyph includes the left-extending top horizontal bar.
+    {
+        const QVector<quint32> gj = rf.glyphIndexesForString(QStringLiteral("J"));
+        REQUIRE(gj.size() == 1 && gj[0] != 0);
+        const QPainterPath pj = rf.pathForGlyph(gj[0]);
+        const QRectF bj = pj.boundingRect();
+        const double jTopBarY = bj.top() + bj.height() * 0.04;
+        int topHits = 0;
+        for (int sx = 0; sx <= 60; ++sx) {
+            const double px = bj.left() + (bj.width() * sx) / 60.0;
+            if (pj.contains(QPointF(px, jTopBarY))) {
+                ++topHits;
+            }
+        }
+        REQUIRE(topHits >= 40);
+        REQUIRE(pj.contains(QPointF(bj.left() + bj.width() * 0.15, jTopBarY)));
+    }
+
     // 2) HandwritingRecognizer: "tamaño" with high floating tilde groups into 1 word, and isolated ñ recognizes as "ñ".
     HandwritingRecognizer rec;
     initTestRecognizer(rec);

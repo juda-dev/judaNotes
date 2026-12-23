@@ -6670,11 +6670,39 @@ int main(int argc, char* argv[]) {
         captureRect(QPointF(60.0, 90.0), QPointF(220.0, 160.0));
         REQUIRE(win.floatingPins().size() == 3);
         REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (3)"));
-        // Close just the middle fragment via its own ✕ button!
-        auto* midClose = win.floatingPins()[1]->findChild<QToolButton*>(QStringLiteral("btnPinClose"));
-        REQUIRE(midClose);
-        midClose->click();
-        QApplication::processEvents();
+        // Close just the middle fragment via a real Huion-style QTabletEvent tap on its ✕ button!
+        // Also verify +, −, ◐, – buttons all respond directly to QTabletEvent without starting a drag!
+        {
+            FloatingPinWidget* target = win.floatingPins()[1];
+            target->move(200, 120);
+            QApplication::processEvents();
+            auto sendStylusTap = [&](QToolButton* btn) {
+                REQUIRE(btn && btn->isVisible());
+                const QPointF ptInPin = btn->mapTo(target, btn->rect().center());
+                const QPointF gPt = target->mapToGlobal(ptInPin);
+                const auto* dev = QPointingDevice::primaryPointingDevice();
+                QTabletEvent tp(QEvent::TabletPress, dev, ptInPin, gPt, 0.7f, 0, 0, 0.0f, 0.0f, 0, Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+                QTabletEvent tr(QEvent::TabletRelease, dev, ptInPin, gPt, 0.0f, 0, 0, 0.0f, 0.0f, 0, Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+                QApplication::sendEvent(target, &tp);
+                QApplication::sendEvent(target, &tr);
+                QApplication::processEvents();
+            };
+            const QPoint posBefore = target->pos();
+            const double z0 = target->zoomFactor();
+            sendStylusTap(target->findChild<QToolButton*>(QStringLiteral("btnPinZoomIn")));
+            REQUIRE(target->zoomFactor() > z0);
+            REQUIRE(target->pos() == posBefore);
+            sendStylusTap(target->findChild<QToolButton*>(QStringLiteral("btnPinZoomOut")));
+            REQUIRE(std::abs(target->zoomFactor() - z0) < 0.05);
+            sendStylusTap(target->findChild<QToolButton*>(QStringLiteral("btnPinOpacity")));
+            REQUIRE(target->opacityLevel() < 0.85);
+            sendStylusTap(target->findChild<QToolButton*>(QStringLiteral("btnPinCollapse")));
+            REQUIRE(target->isCollapsed());
+            sendStylusTap(target->findChild<QToolButton*>(QStringLiteral("btnPinCollapse")));
+            REQUIRE(!target->isCollapsed());
+            auto* midClose = target->findChild<QToolButton*>(QStringLiteral("btnPinClose"));
+            sendStylusTap(midClose);
+        }
         REQUIRE(win.floatingPins().size() == 2);
         REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (2)"));
         // Clear all remaining fragments cleanly!

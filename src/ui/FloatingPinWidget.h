@@ -47,6 +47,7 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     static constexpr int kHeaderHeight = 26;
@@ -73,6 +74,7 @@ private:
     double m_resizeStartZoom = 1.0;
     double m_resizeStartWidth = 100.0;
     qint64 m_lastTabletMs = 0;
+    QToolButton* m_tabletBtn = nullptr;
 
     QWidget* m_header = nullptr;
     QLabel* m_lblTitle = nullptr;

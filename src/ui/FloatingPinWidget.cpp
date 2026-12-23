@@ -47,7 +47,7 @@ FloatingPinWidget::FloatingPinWidget(const QPixmap& sourcePixmap,
         "QWidget#floatingPinHeader { background: #1e293b; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
         "QLabel { color: #e2e8f0; background: transparent; font-size: 10.5px; font-weight: 600; }"
         "QToolButton { background: transparent; color: #cbd5e1; border: none; border-radius: 3px; "
-        "font-size: 11px; padding: 0px 3px; min-width: 18px; min-height: 18px; }"
+        "font-size: 11px; padding: 0px 3px; min-width: 22px; min-height: 20px; }"
         "QToolButton:hover { background: #334155; color: #ffffff; }"
         "QToolButton#btnPinClose:hover { background: #dc2626; color: #ffffff; }"));
 
@@ -101,6 +101,11 @@ FloatingPinWidget::FloatingPinWidget(const QPixmap& sourcePixmap,
     connect(m_btnOpacity, &QToolButton::clicked, this, &FloatingPinWidget::cycleOpacity);
     connect(m_btnCollapse, &QToolButton::clicked, this, [this]() { setCollapsed(!m_collapsed); });
     connect(m_btnClose, &QToolButton::clicked, this, [this]() { emit closeRequested(this); });
+
+    // Guard header buttons against duplicate synthesized mouse clicks after a handled Huion tablet tap.
+    for (QToolButton* btn : {m_btnZoomOut, m_btnZoomIn, m_btnOpacity, m_btnCollapse, m_btnClose}) {
+        btn->installEventFilter(this);
+    }
 
     applyCardSize();
 }
@@ -295,12 +300,44 @@ void FloatingPinWidget::mouseReleaseEvent(QMouseEvent* event) {
 
 void FloatingPinWidget::tabletEvent(QTabletEvent* event) {
     m_lastTabletMs = QDateTime::currentMSecsSinceEpoch();
+    const QPoint localPt = event->position().toPoint();
+    auto buttonAt = [this](const QPoint& p) -> QToolButton* {
+        QWidget* w = childAt(p);
+        while (w && w != this) {
+            if (auto* btn = qobject_cast<QToolButton*>(w)) {
+                return btn->isVisible() && btn->isEnabled() ? btn : nullptr;
+            }
+            w = w->parentWidget();
+        }
+        return nullptr;
+    };
+    auto isNearBtn = [this](QToolButton* btn, const QPoint& pInSelf) -> bool {
+        if (!btn || !btn->isVisible()) return false;
+        const QPoint pInBtn = btn->mapFrom(this, pInSelf);
+        return btn->rect().adjusted(-4, -4, 4, 4).contains(pInBtn);
+    };
+
     if (event->type() == QEvent::TabletPress) {
-        beginDragOrResize(event->position().toPoint(), event->globalPosition());
+        if (QToolButton* btn = buttonAt(localPt)) {
+            raise();
+            emit activated(this);
+            m_tabletBtn = btn;
+            m_tabletBtn->setDown(true);
+            m_dragging = false;
+            m_resizing = false;
+            event->accept();
+            return;
+        }
+        beginDragOrResize(localPt, event->globalPosition());
         event->accept();
         return;
     }
     if (event->type() == QEvent::TabletMove) {
+        if (m_tabletBtn) {
+            m_tabletBtn->setDown(isNearBtn(m_tabletBtn, localPt));
+            event->accept();
+            return;
+        }
         if (m_dragging || m_resizing) {
             updateDragOrResize(event->globalPosition());
         }
@@ -308,6 +345,17 @@ void FloatingPinWidget::tabletEvent(QTabletEvent* event) {
         return;
     }
     if (event->type() == QEvent::TabletRelease) {
+        if (m_tabletBtn) {
+            QToolButton* btn = m_tabletBtn;
+            m_tabletBtn = nullptr;
+            const bool inside = isNearBtn(btn, localPt);
+            btn->setDown(false);
+            event->accept();
+            if (inside) {
+                btn->click();
+            }
+            return;
+        }
         if (m_dragging || m_resizing) {
             endDragOrResize();
         }
@@ -315,6 +363,21 @@ void FloatingPinWidget::tabletEvent(QTabletEvent* event) {
         return;
     }
     QWidget::tabletEvent(event);
+}
+
+bool FloatingPinWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::MouseButtonRelease ||
+        event->type() == QEvent::MouseButtonDblClick) {
+        if (watched == m_btnZoomOut || watched == m_btnZoomIn || watched == m_btnOpacity ||
+            watched == m_btnCollapse || watched == m_btnClose) {
+            if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 220) {
+                event->accept();
+                return true;
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void FloatingPinWidget::wheelEvent(QWheelEvent* event) {

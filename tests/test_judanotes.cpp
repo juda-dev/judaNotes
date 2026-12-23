@@ -6652,9 +6652,36 @@ int main(int argc, char* argv[]) {
         QApplication::processEvents();
         REQUIRE(pin->isVisible());
 
+        // 6) Multiple simultaneous fragments: add 2 more (3 total), close 1 individually -> 2 left, close all -> 0!
+        auto captureRect = [&](const QPointF& aPt, const QPointF& bPt) {
+            btnPin->click();
+            QApplication::processEvents();
+            const QPointF wa = canvas->pageToWidget(0, aPt);
+            const QPointF wb = canvas->pageToWidget(0, bPt);
+            QMouseEvent e1(QEvent::MouseButtonPress, wa, canvas->mapToGlobal(wa), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent e2(QEvent::MouseMove, wb, canvas->mapToGlobal(wb), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent e3(QEvent::MouseButtonRelease, wb, canvas->mapToGlobal(wb), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &e1);
+            QApplication::sendEvent(canvas, &e2);
+            QApplication::sendEvent(canvas, &e3);
+            QApplication::processEvents();
+        };
+        captureRect(QPointF(60.0, 90.0), QPointF(240.0, 170.0));
+        captureRect(QPointF(60.0, 90.0), QPointF(220.0, 160.0));
+        REQUIRE(win.floatingPins().size() == 3);
+        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (3)"));
+        // Close just the middle fragment via its own ✕ button!
+        auto* midClose = win.floatingPins()[1]->findChild<QToolButton*>(QStringLiteral("btnPinClose"));
+        REQUIRE(midClose);
+        midClose->click();
+        QApplication::processEvents();
+        REQUIRE(win.floatingPins().size() == 2);
+        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (2)"));
+        // Clear all remaining fragments cleanly!
         win.clearAllFloatingPins();
         QApplication::processEvents();
         REQUIRE(win.floatingPins().isEmpty());
+        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar"));
 
         std::cout << "[PASS] testFloatingPinRegionAcrossPagesAndTabs (inkPx=" << inkPx << ")\n";
     }

@@ -263,8 +263,11 @@ private:
     QPointer<QDialog> m_activeColorDlg;
     ToolKind m_toolBeforePin = ToolKind::WritingPen;
     QToolButton* m_btnPinSnippet = nullptr;
+    QMenu* m_pinMenu = nullptr;
     QAction* m_actTogglePinsVis = nullptr;
     QAction* m_actClearPins = nullptr;
+    QVector<QAction*> m_pinItemActions;
+    QAction* m_actPinListSep = nullptr;
     QVector<FloatingPinWidget*> m_floatingPins;
     bool m_pinsHidden = false;
     void updatePinMenuState();

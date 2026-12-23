@@ -1257,6 +1257,7 @@ void MainWindow::setupMenuAndToolbars() {
 
     tbTools->addSeparator();
     auto* mPin = new QMenu(this);
+    m_pinMenu = mPin;
     auto* actPinStart = mPin->addAction(QStringLiteral("📌 Capturar y fijar fragmento…"), this, &MainWindow::startPinRegionCapture);
     actPinStart->setObjectName(QStringLiteral("actPinRegion"));
     actPinStart->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
@@ -1264,6 +1265,8 @@ void MainWindow::setupMenuAndToolbars() {
     m_actTogglePinsVis->setObjectName(QStringLiteral("actTogglePinsVisible"));
     m_actClearPins = mPin->addAction(QStringLiteral("✕ Cerrar todos los flotantes"), this, &MainWindow::clearAllFloatingPins);
     m_actClearPins->setObjectName(QStringLiteral("actClearAllPins"));
+    m_actPinListSep = mPin->addSeparator();
+    m_actPinListSep->setVisible(false);
 
     m_btnPinSnippet = new QToolButton(this);
     m_btnPinSnippet->setObjectName(QStringLiteral("btnPinSnippet"));
@@ -1391,10 +1394,45 @@ void MainWindow::updatePinMenuState() {
                                     : QStringLiteral("✕ Cerrar todos los flotantes"));
     }
     if (m_btnPinSnippet) {
+        m_btnPinSnippet->setText(
+            count > 0 ? QStringLiteral("📌 Fijar (%1)").arg(count) : QStringLiteral("📌 Fijar"));
         m_btnPinSnippet->setToolTip(
             count > 0
                 ? QStringLiteral("Fijar otro fragmento flotando · %1 activo(s) (Ctrl+Shift+P)").arg(count)
                 : QStringLiteral("Seleccionar un fragmento de la hoja para dejarlo flotando en pantalla (Ctrl+Shift+P)"));
+    }
+    if (m_pinMenu) {
+        for (QAction* act : m_pinItemActions) {
+            m_pinMenu->removeAction(act);
+            act->deleteLater();
+        }
+        m_pinItemActions.clear();
+        if (m_actPinListSep) {
+            m_actPinListSep->setVisible(count > 0);
+        }
+        for (int i = 0; i < m_floatingPins.size(); ++i) {
+            FloatingPinWidget* pin = m_floatingPins[i];
+            if (!pin) continue;
+            auto* sub = new QMenu(QStringLiteral("%1. %2").arg(i + 1).arg(pin->sourceLabel()), m_pinMenu);
+            auto* actShow = sub->addAction(QStringLiteral("Traer al frente"), this, [this, pin]() {
+                if (!m_floatingPins.contains(pin)) return;
+                m_pinsHidden = false;
+                pin->setCollapsed(false);
+                pin->setVisible(true);
+                pin->clampToParent();
+                pin->raise();
+                updatePinMenuState();
+            });
+            Q_UNUSED(actShow);
+            sub->addAction(QStringLiteral("✕ Cerrar este fragmento"), this, [this, pin]() {
+                if (!m_floatingPins.contains(pin)) return;
+                m_floatingPins.removeAll(pin);
+                pin->deleteLater();
+                updatePinMenuState();
+            });
+            QAction* menuAct = m_pinMenu->addMenu(sub);
+            m_pinItemActions.push_back(menuAct);
+        }
     }
 }
 

@@ -139,12 +139,6 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent) : QMainWindo
 
     loadOrCreateInitialNotebook(initialFile);
 
-    QTimer::singleShot(40, this, [this]() {
-        if (m_scrollArea && m_canvas) {
-            m_canvas->applyFitToViewport(m_scrollArea->viewport()->size());
-        }
-    });
-
     m_autosaveDebounceTimer.setSingleShot(true);
     m_autosaveDebounceTimer.setInterval(1800);
     connect(&m_autosaveDebounceTimer, &QTimer::timeout, this, [this]() {
@@ -1436,6 +1430,23 @@ void MainWindow::updatePinMenuState() {
     }
 }
 
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (m_startupScrollToEndPending) {
+        m_startupScrollToEndPending = false;
+        const int expectedTab = m_activeTab;
+        Notebook* expectedNb = m_canvas ? m_canvas->notebook() : nullptr;
+        QPointer<MainWindow> self(this);
+        QTimer::singleShot(40, this, [self, expectedTab, expectedNb]() {
+            if (!self || !self->m_canvas || !self->m_scrollArea) return;
+            self->m_canvas->applyFitToViewport(self->m_scrollArea->viewport()->size());
+            if (self->m_activeTab != expectedTab || self->m_canvas->notebook() != expectedNb) return;
+            if (expectedTab < 0 || expectedTab >= self->m_tabs.size() || self->m_tabs[expectedTab].isLauncher) return;
+            self->m_canvas->scrollToNotebookEnd();
+        });
+    }
+}
+
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
     for (auto* pin : m_floatingPins) {
@@ -2344,6 +2355,7 @@ int MainWindow::addOrFocusTab(const QString& path, std::shared_ptr<Notebook> not
     tab.viewState.zoom = m_canvas ? m_canvas->zoom() : 1.05;
     tab.dirty = false;
     tab.isLauncher = false;
+    tab.openAtEndPending = true;
 
     if (m_undoGroup && tab.undoStack) {
         m_undoGroup->addStack(tab.undoStack.get());
@@ -2427,6 +2439,10 @@ void MainWindow::switchToTab(int index) {
             m_centralStack->setCurrentWidget(m_scrollArea);
         }
         m_canvas->setNotebookSession(nextTab.notebook.get(), nextTab.undoStack.get(), nextTab.viewState);
+        if (nextTab.openAtEndPending) {
+            nextTab.openAtEndPending = false;
+            m_canvas->scrollToNotebookEnd();
+        }
         if (m_fsModel && m_treeView && !nextTab.filePath.isEmpty()) {
             const QModelIndex fileIdx = m_fsModel->index(nextTab.filePath);
             if (fileIdx.isValid()) {
@@ -2600,6 +2616,7 @@ void MainWindow::loadOrCreateInitialNotebook(const QString& initialFile) {
         }
         if (!m_tabs.isEmpty()) {
             const int targetIdx = std::clamp(savedActiveIdx, 0, static_cast<int>(m_tabs.size()) - 1);
+            m_startupScrollToEndPending = true;
             switchToTab(targetIdx);
             return;
         }

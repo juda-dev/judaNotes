@@ -74,6 +74,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -110,6 +111,7 @@ private:
         bool thumbsValid = false;
         bool dirty = false;
         bool isLauncher = false;
+        bool openAtEndPending = false;
     };
 
     void initRecognizer();
@@ -270,6 +272,7 @@ private:
     QAction* m_actPinListSep = nullptr;
     QVector<FloatingPinWidget*> m_floatingPins;
     bool m_pinsHidden = false;
+    bool m_startupScrollToEndPending = true;
     void updatePinMenuState();
     void addFloatingPin(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx);
 

@@ -6764,6 +6764,68 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testFormulaDigits3And9NeverHijackedAsRightParen\n";
     }
 
+    // Regression test: cold-reopening saved session tabs must land at the END of each notebook
+    // (both the active restored tab after show() AND inactive restored tabs on first switch),
+    // then preserve user scroll position on subsequent tab switches.
+    {
+        QTemporaryDir td;
+        REQUIRE(td.isValid());
+        auto makeMultiPageNb = [](const QString& title, int pages) {
+            Notebook nb;
+            nb.title = title;
+            for (int i = 0; i < pages; ++i) {
+                Page pg;
+                pg.texts.push_back({nextItemId(), QPointF(80.0, 620.0),
+                                    QStringLiteral("%1 pág %2 final").arg(title).arg(i + 1),
+                                    QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")});
+                nb.pages.push_back(pg);
+            }
+            return nb;
+        };
+        const QString fA = td.filePath(QStringLiteral("tabA.jdnote"));
+        const QString fB = td.filePath(QStringLiteral("tabB.jdnote"));
+        REQUIRE(NotebookIO::saveNotebook(fA, makeMultiPageNb(QStringLiteral("TabA"), 3)));
+        REQUIRE(NotebookIO::saveNotebook(fB, makeMultiPageNb(QStringLiteral("TabB"), 4)));
+
+        QSettings s(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
+        s.setValue(QStringLiteral("openTabs"), QStringList{fA, fB});
+        s.setValue(QStringLiteral("activeTabIndex"), 1);
+
+        MainWindow win;
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+        QEventLoop loop;
+        QTimer::singleShot(80, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
+        REQUIRE(canvas && sa);
+        // Active restored tab (TabB, 4 pages) MUST open at its last page (index 3), scrolled down!
+        REQUIRE(canvas->currentPageIndex() == 3);
+        REQUIRE(sa->verticalScrollBar()->value() > 0);
+
+        // Switching to inactive restored tab (TabA, 3 pages) for the FIRST time MUST open at its last page (index 2)!
+        win.switchToTab(0);
+        QApplication::processEvents();
+        REQUIRE(canvas->currentPageIndex() == 2);
+        REQUIRE(sa->verticalScrollBar()->value() > 0);
+
+        // Now scroll TabA back up to page 0 top, switch away to TabB and back -> MUST preserve page 0!
+        sa->verticalScrollBar()->setValue(0);
+        QApplication::processEvents();
+        REQUIRE(canvas->currentPageIndex() == 0);
+        win.switchToTab(1);
+        QApplication::processEvents();
+        win.switchToTab(0);
+        QApplication::processEvents();
+        REQUIRE(canvas->currentPageIndex() == 0);
+
+        std::cout << "[PASS] testColdSessionRestoreOpensTabsAtEnd\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

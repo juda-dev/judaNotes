@@ -6229,6 +6229,36 @@ int main(int argc, char* argv[]) {
         REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
         REQUIRE(win.builderDrawerWidget()->width() <= 275);
         assertFitsLaptop("FORMULA+TEMPLATES");
+        // Verify Básico/Vectores | Cálculo/Matrices tab bar stays pinned at top when scrolling down!
+        {
+            auto* tplTabs = win.builderDrawerWidget()->findChild<QTabWidget*>(QStringLiteral("fbTemplatesTabWidget"));
+            auto* basicSc = win.builderDrawerWidget()->findChild<QScrollArea*>(QStringLiteral("fbBasicTemplatesScroll"));
+            auto* calcSc = win.builderDrawerWidget()->findChild<QScrollArea*>(QStringLiteral("fbCalcTemplatesScroll"));
+            REQUIRE(tplTabs && basicSc && calcSc);
+            QTabBar* tb = tplTabs->tabBar();
+            REQUIRE(tb && tb->isVisible());
+            const int tabTopBefore = tb->mapTo(win.builderDrawerWidget(), QPoint(0, 0)).y();
+            if (auto* sb = basicSc->verticalScrollBar()) {
+                sb->setValue(sb->maximum());
+                QApplication::processEvents();
+                REQUIRE(tb->isVisible());
+                REQUIRE(tb->mapTo(win.builderDrawerWidget(), QPoint(0, 0)).y() == tabTopBefore);
+                const int savedBasicScroll = sb->value();
+                tplTabs->setCurrentIndex(1);
+                QApplication::processEvents();
+                if (auto* csb = calcSc->verticalScrollBar()) {
+                    csb->setValue(csb->maximum());
+                    QApplication::processEvents();
+                    REQUIRE(tb->isVisible());
+                    REQUIRE(tb->mapTo(win.builderDrawerWidget(), QPoint(0, 0)).y() == tabTopBefore);
+                    csb->setValue(0);
+                }
+                tplTabs->setCurrentIndex(0);
+                QApplication::processEvents();
+                REQUIRE(sb->value() == savedBasicScroll);
+                sb->setValue(0);
+            }
+        }
         btnSym->click();
         QApplication::processEvents();
         REQUIRE(win.builderDrawerWidget()->isVisible());

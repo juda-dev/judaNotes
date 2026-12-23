@@ -632,19 +632,6 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     outer->setContentsMargins(4, 4, 4, 4);
     outer->setSpacing(4);
 
-    auto* tplScroll = new QScrollArea(m_templatesPanel);
-    tplScroll->setWidgetResizable(true);
-    tplScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    tplScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    tplScroll->setFrameShape(QFrame::NoFrame);
-    tplScroll->setMinimumHeight(80);
-    tplScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
-
-    auto* tplBody = new QWidget();
-    auto* tplBodyLay = new QVBoxLayout(tplBody);
-    tplBodyLay->setContentsMargins(0, 0, 2, 0);
-    tplBodyLay->setSpacing(4);
-
     auto makeBtn = [this](QWidget* p, const QString& label, const QString& latex, const QString& tip = QString()) {
         auto* b = new QToolButton(p);
         b->setText(label);
@@ -660,13 +647,30 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         return b;
     };
 
-    auto* tabs = new QTabWidget(tplBody);
+    auto makeTabScroll = [](QWidget* parent, QWidget* content, const QString& objName) {
+        auto* sc = new QScrollArea(parent);
+        sc->setObjectName(objName);
+        sc->setWidgetResizable(true);
+        sc->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        sc->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        sc->setFrameShape(QFrame::NoFrame);
+        sc->setMinimumHeight(40);
+        sc->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        sc->setWidget(content);
+        return sc;
+    };
+
+    // Keep the tab bar permanently pinned at the top while each tab scrolls independently.
+    auto* tabs = new QTabWidget(m_templatesPanel);
+    tabs->setObjectName(QStringLiteral("fbTemplatesTabWidget"));
+    tabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    tabs->setMinimumHeight(80);
     tabs->tabBar()->setExpanding(false);
 
     // Tab 1: Basic / Vectors
-    auto* tabBasic = new QWidget(tabs);
+    auto* tabBasic = new QWidget();
     auto* bLay = new QVBoxLayout(tabBasic);
-    bLay->setContentsMargins(6, 6, 6, 6);
+    bLay->setContentsMargins(4, 6, 4, 6);
     bLay->setSpacing(5);
 
     auto* gStruct = new QGridLayout();
@@ -755,12 +759,12 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     connect(btnVB, &QPushButton::clicked, this, [this]() { insertVectorOfSlots(m_spinVecCount->value(), QStringLiteral("\\left["), QStringLiteral("\\right]")); });
     connect(btnVA, &QPushButton::clicked, this, [this]() { insertVectorOfSlots(m_spinVecCount->value(), QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle")); });
     connect(btnVAF, &QPushButton::clicked, this, [this]() { insertVectorOfFractions(m_spinVecCount->value(), QStringLiteral("\\left\\langle"), QStringLiteral("\\right\\rangle")); });
-    tabs->addTab(tabBasic, QStringLiteral("Básico / Vectores"));
+    tabs->addTab(makeTabScroll(tabs, tabBasic, QStringLiteral("fbBasicTemplatesScroll")), QStringLiteral("Básico / Vectores"));
 
     // Tab 2: Calculus / Matrices
-    auto* tabCalc = new QWidget(tabs);
+    auto* tabCalc = new QWidget();
     auto* cLay = new QVBoxLayout(tabCalc);
-    cLay->setContentsMargins(6, 6, 6, 6);
+    cLay->setContentsMargins(4, 6, 4, 6);
     cLay->setSpacing(5);
 
     auto* gCalc = new QGridLayout();
@@ -826,11 +830,9 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     connect(btnBMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("bmatrix")); });
     connect(btnVMat, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(false, QStringLiteral("vmatrix")); });
     connect(btnCases, &QPushButton::clicked, this, [this]() { insertMatrixOrCases(true, QStringLiteral("cases")); });
-    tabs->addTab(tabCalc, QStringLiteral("Cálculo / Matrices"));
+    tabs->addTab(makeTabScroll(tabs, tabCalc, QStringLiteral("fbCalcTemplatesScroll")), QStringLiteral("Cálculo / Matrices"));
 
-    tplBodyLay->addWidget(tabs, 1);
-    tplScroll->setWidget(tplBody);
-    outer->addWidget(tplScroll, 1);
+    outer->addWidget(tabs, 1);
 }
 
 void FormulaBuilderBar::buildSymbolsPanel() {

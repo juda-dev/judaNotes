@@ -91,20 +91,20 @@ QString barStyleSheet() {
 QString drawerStyleSheet() {
     return QStringLiteral(
         "QWidget { background: #171c26; color: #f1f5f9; }"
-        "QLabel { color: #e2e8f0; background: transparent; border: none; font-size: 11px; }"
-        "QCheckBox { color: #f1f5f9; background: transparent; font-size: 11px; spacing: 4px; }"
-        "QCheckBox::indicator { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #64748b; background: #0f141c; }"
+        "QLabel { color: #e2e8f0; background: transparent; border: none; font-size: 10px; }"
+        "QCheckBox { color: #f1f5f9; background: transparent; font-size: 10px; spacing: 3px; }"
+        "QCheckBox::indicator { width: 12px; height: 12px; border-radius: 3px; border: 1px solid #64748b; background: #0f141c; }"
         "QCheckBox::indicator:checked { background: #3b82f6; border-color: #93c5fd; }"
         "QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTableWidget {"
-        "  background: #0f141c; color: #f8fafc; border: 1px solid #323c4e; border-radius: 4px; padding: 2px 5px; font-size: 11px;"
+        "  background: #0f141c; color: #f8fafc; border: 1px solid #323c4e; border-radius: 3px; padding: 1px 4px; font-size: 10px;"
         "}"
-        "QHeaderView::section { background: #1c222e; color: #94a3b8; border: none; padding: 3px; font-size: 10.5px; }"
+        "QHeaderView::section { background: #1c222e; color: #94a3b8; border: none; padding: 2px; font-size: 9.5px; }"
         "QPushButton, QToolButton {"
-        "  background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; border-radius: 4px; padding: 3px 7px; font-size: 11px; min-height: 22px;"
+        "  background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; border-radius: 3px; padding: 1px 4px; font-size: 10px; min-height: 18px;"
         "}"
         "QPushButton:hover, QToolButton:hover { background: #2e3b52; border-color: #60a5fa; }"
-        "QTabWidget::pane { border: 1px solid #2e3748; border-radius: 5px; background: #1a202b; }"
-        "QTabBar::tab { background: #141922; color: #94a3b8; padding: 4px 8px; border-radius: 4px; margin-right: 2px; font-size: 11px; }"
+        "QTabWidget::pane { border: 1px solid #2e3748; border-radius: 4px; background: #1a202b; }"
+        "QTabBar::tab { background: #141922; color: #94a3b8; padding: 2px 6px; border-radius: 3px; margin-right: 2px; font-size: 10px; }"
         "QTabBar::tab:selected { background: #23334d; color: #ffffff; font-weight: bold; }");
 }
 
@@ -177,8 +177,8 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
     panel->setObjectName(objNamePrefix + QStringLiteral("SymbolsPanel"));
     panel->setStyleSheet(drawerStyleSheet());
     auto* lay = new QVBoxLayout(panel);
-    lay->setContentsMargins(4, 4, 4, 4);
-    lay->setSpacing(4);
+    lay->setContentsMargins(3, 3, 3, 3);
+    lay->setSpacing(2);
 
     auto* filterEdit = new QLineEdit(panel);
     filterEdit->setObjectName(objNamePrefix + QStringLiteral("SymbolFilter"));
@@ -197,7 +197,7 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
     auto* container = new QWidget();
     auto* cLay = new QVBoxLayout(container);
     cLay->setContentsMargins(0, 0, 2, 0);
-    cLay->setSpacing(4);
+    cLay->setSpacing(2);
 
     auto compactSymLabel = [](const QString& rawLabel) -> QString {
         QString s = rawLabel.simplified();
@@ -268,11 +268,11 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
 
     for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
         auto* hdr = new QLabel(cat.title, container);
-        hdr->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 10.5px; margin-top: 2px;"));
+        hdr->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 9.5px; margin-top: 2px;"));
         cLay->addWidget(hdr);
 
         auto* grid = new QGridLayout();
-        grid->setSpacing(3);
+        grid->setSpacing(2);
         Cat cu;
         cu.header = hdr;
         int col = 0;
@@ -281,11 +281,12 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
         for (const auto& item : cat.items) {
             auto* b = new QToolButton(container);
             b->setFocusPolicy(Qt::NoFocus);
-            b->setMinimumSize(0, 24);
+            b->setMinimumSize(0, 19);
+            b->setFixedHeight(20);
             b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             b->setStyleSheet(QStringLiteral(
                 "QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
-                "border-radius: 4px; padding: 2px 3px; font-size: 10.5px; }"
+                "border-radius: 3px; padding: 0px 3px; font-size: 10px; }"
                 "QToolButton:hover { background: #2e3b52; border-color: #60a5fa; }"));
             const QString glyphTxt = item.glyph.isEmpty() ? item.latex : item.glyph;
             const QString shortDesc = compactSymLabel(item.label);
@@ -303,13 +304,13 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
                 gp.setRenderHint(QPainter::Antialiasing, true);
                 gp.setRenderHint(QPainter::TextAntialiasing, true);
                 QFont pf(QStringLiteral("Coming Soon"));
-                pf.setPixelSize(14);
+                pf.setPixelSize(13);
                 gp.setFont(pf);
                 gp.setPen(QColor(226, 232, 240));
                 gp.drawText(QRect(0, 0, 16, 16), Qt::AlignCenter, QStringLiteral("Φ"));
                 gp.end();
                 b->setIcon(QIcon(pm));
-                b->setIconSize(QSize(14, 14));
+                b->setIconSize(QSize(12, 12));
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
                 QString labelOnly = shortDesc;
                 if (labelOnly.startsWith(glyphTxt)) labelOnly = labelOnly.mid(glyphTxt.size()).trimmed();
@@ -629,19 +630,20 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     m_templatesPanel->setStyleSheet(drawerStyleSheet());
     m_templatesPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto* outer = new QVBoxLayout(m_templatesPanel);
-    outer->setContentsMargins(4, 4, 4, 4);
-    outer->setSpacing(4);
+    outer->setContentsMargins(3, 3, 3, 3);
+    outer->setSpacing(2);
 
     auto makeBtn = [this](QWidget* p, const QString& label, const QString& latex, const QString& tip = QString()) {
         auto* b = new QToolButton(p);
         b->setText(label);
         if (!tip.isEmpty()) b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
-        b->setMinimumSize(0, 24);
+        b->setMinimumSize(0, 19);
+        b->setFixedHeight(20);
         b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         b->setStyleSheet(QStringLiteral(
             "QToolButton { background: #232c3d; color: #e2e8f0; border: 1px solid #3a475f; "
-            "border-radius: 4px; padding: 2px 3px; font-size: 10.5px; }"
+            "border-radius: 3px; padding: 0px 3px; font-size: 10px; }"
             "QToolButton:hover { background: #2e3b52; border-color: #60a5fa; }"));
         connect(b, &QToolButton::clicked, this, [this, latex]() { insertSnippet(latex); });
         return b;
@@ -670,11 +672,11 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     // Tab 1: Basic / Vectors
     auto* tabBasic = new QWidget();
     auto* bLay = new QVBoxLayout(tabBasic);
-    bLay->setContentsMargins(4, 6, 4, 6);
-    bLay->setSpacing(5);
+    bLay->setContentsMargins(3, 3, 3, 3);
+    bLay->setSpacing(2);
 
     auto* gStruct = new QGridLayout();
-    gStruct->setSpacing(4);
+    gStruct->setSpacing(2);
     const QList<QPair<QString, QString>> basicPieces = {
         {QStringLiteral("a/b Fracc."), QStringLiteral("\\frac{\\slot}{\\slot}")},
         {QStringLiteral("√x Raíz"), QStringLiteral("\\sqrt{\\slot}")},
@@ -699,11 +701,11 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     bLay->addLayout(gStruct);
 
     auto* lblOps = new QLabel(QStringLiteral("Operadores y coma:"), tabBasic);
-    lblOps->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; margin-top: 2px;"));
+    lblOps->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 9.5px; margin-top: 2px;"));
     bLay->addWidget(lblOps);
 
     auto* gOps = new QGridLayout();
-    gOps->setSpacing(3);
+    gOps->setSpacing(2);
     const QList<QPair<QString, QString>> quickOps = {
         {QStringLiteral(","), QStringLiteral(", ")},
         {QStringLiteral("="), QStringLiteral(" = ")},
@@ -728,15 +730,16 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     bLay->addLayout(gOps);
 
     auto* lblVec = new QLabel(QStringLiteral("Vector de N componentes:"), tabBasic);
-    lblVec->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; margin-top: 2px;"));
+    lblVec->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 9.5px; margin-top: 2px;"));
     bLay->addWidget(lblVec);
 
     auto* vRow1 = new QHBoxLayout();
+    vRow1->setSpacing(2);
     m_spinVecCount = new QSpinBox(tabBasic);
     m_spinVecCount->setRange(2, 12);
     m_spinVecCount->setValue(3);
     m_spinVecCount->setSuffix(QStringLiteral(" p."));
-    m_spinVecCount->setFixedWidth(64);
+    m_spinVecCount->setFixedWidth(56);
     auto* btnVS = new QPushButton(QStringLiteral("(□, …)"), tabBasic);
     auto* btnVF = new QPushButton(QStringLiteral("(□/□, …)"), tabBasic);
     vRow1->addWidget(m_spinVecCount);
@@ -745,6 +748,7 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     bLay->addLayout(vRow1);
 
     auto* vRow2 = new QHBoxLayout();
+    vRow2->setSpacing(2);
     auto* btnVB = new QPushButton(QStringLiteral("[□, …]"), tabBasic);
     auto* btnVA = new QPushButton(QStringLiteral("⟨□, …⟩"), tabBasic);
     auto* btnVAF = new QPushButton(QStringLiteral("⟨□/□, …⟩"), tabBasic);
@@ -764,11 +768,11 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     // Tab 2: Calculus / Matrices
     auto* tabCalc = new QWidget();
     auto* cLay = new QVBoxLayout(tabCalc);
-    cLay->setContentsMargins(4, 6, 4, 6);
-    cLay->setSpacing(5);
+    cLay->setContentsMargins(3, 3, 3, 3);
+    cLay->setSpacing(2);
 
     auto* gCalc = new QGridLayout();
-    gCalc->setSpacing(4);
+    gCalc->setSpacing(2);
     const QList<QPair<QString, QString>> calcPieces = {
         {QStringLiteral("∫ f(x) dx"), QStringLiteral("\\int \\slot\\, d\\slot")},
         {QStringLiteral("∫ₐᵇ f(x) dx"), QStringLiteral("\\int_{\\slot}^{\\slot} \\slot\\, d\\slot")},
@@ -797,10 +801,11 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     cLay->addLayout(gCalc);
 
     auto* lblMat = new QLabel(QStringLiteral("Matriz / Sistema:"), tabCalc);
-    lblMat->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; margin-top: 2px;"));
+    lblMat->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; font-size: 9.5px; margin-top: 2px;"));
     cLay->addWidget(lblMat);
 
     auto* mRow1 = new QHBoxLayout();
+    mRow1->setSpacing(2);
     m_spinMatRows = new QSpinBox(tabCalc);
     m_spinMatRows->setRange(2, 8);
     m_spinMatRows->setValue(2);
@@ -814,7 +819,7 @@ void FormulaBuilderBar::buildTemplatesPanel() {
     cLay->addLayout(mRow1);
 
     auto* mGrid = new QGridLayout();
-    mGrid->setSpacing(4);
+    mGrid->setSpacing(2);
     auto* btnPMat = new QPushButton(QStringLiteral("( ) Matriz"), tabCalc);
     auto* btnBMat = new QPushButton(QStringLiteral("[ ] Matriz"), tabCalc);
     auto* btnVMat = new QPushButton(QStringLiteral("| | Det."), tabCalc);

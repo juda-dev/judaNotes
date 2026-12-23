@@ -783,7 +783,7 @@ const QVector<MathSymbolCategory>& MathFormulaCatalog::symbolCategories() {
                 {QStringLiteral("Δ"), QStringLiteral("Δ   Delta mayúscula (incremento)"), QStringLiteral("\\Delta")},
                 {QStringLiteral("Σ"), QStringLiteral("Σ   Sigma mayúscula (sumatoria)"), QStringLiteral("\\Sigma")},
                 {QStringLiteral("Ω"), QStringLiteral("Ω   Omega mayúscula (ohmios / región)"), QStringLiteral("\\Omega")},
-                {QStringLiteral("Φ"), QStringLiteral("Φ   Phi mayúscula (flujo eléctrico/mag.)"), QStringLiteral("\\Phi")},
+                {QStringLiteral("Φ"), QStringLiteral("Φ   Flujo eléctrico (Phi mayúscula / magnético)"), QStringLiteral("\\Phi")},
                 {QStringLiteral("Θ"), QStringLiteral("Θ   Theta mayúscula"), QStringLiteral("\\Theta")},
                 {QStringLiteral("∂"), QStringLiteral("∂   Derivada parcial"), QStringLiteral("\\partial")},
                 {QStringLiteral("∇"), QStringLiteral("∇   Nabla (gradiente / rotacional)"), QStringLiteral("\\nabla")},

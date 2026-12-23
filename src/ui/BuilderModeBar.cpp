@@ -19,10 +19,13 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -223,6 +226,7 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
         s.replace(QStringLiteral("Omega mayúscula"), QStringLiteral("Omega may."), Qt::CaseInsensitive);
         s.replace(QStringLiteral("Theta mayúscula"), QStringLiteral("Theta may."), Qt::CaseInsensitive);
         s.replace(QStringLiteral("Phi mayúscula"), QStringLiteral("Phi may."), Qt::CaseInsensitive);
+        s.replace(QStringLiteral("Flujo eléctrico"), QStringLiteral("Flujo eléctr."), Qt::CaseInsensitive);
         s.replace(QStringLiteral("Grado sexagesimal"), QStringLiteral("Grado"), Qt::CaseInsensitive);
         s.replace(QStringLiteral("Símbolo de ángulo"), QStringLiteral("Ángulo"), Qt::CaseInsensitive);
         s.replace(QStringLiteral("Perpendicular"), QStringLiteral("Perp."), Qt::CaseInsensitive);
@@ -289,7 +293,31 @@ QWidget* makeSearchableSymbolsWidget(QWidget* owner,
                               ? QStringLiteral("%1 %2").arg(glyphTxt, shortDesc)
                               : shortDesc;
             if (txt.size() > 16) txt = txt.left(15) + QStringLiteral("…");
-            b->setText(txt);
+            if (glyphTxt == QStringLiteral("Φ")) {
+                // Render the classic serifed capital Phi from Coming Soon inside the drawer button
+                // instead of the system sans-serif fallback glyph.
+                QPixmap pm(32, 32);
+                pm.setDevicePixelRatio(2.0);
+                pm.fill(Qt::transparent);
+                QPainter gp(&pm);
+                gp.setRenderHint(QPainter::Antialiasing, true);
+                gp.setRenderHint(QPainter::TextAntialiasing, true);
+                QFont pf(QStringLiteral("Coming Soon"));
+                pf.setPixelSize(14);
+                gp.setFont(pf);
+                gp.setPen(QColor(226, 232, 240));
+                gp.drawText(QRect(0, 0, 16, 16), Qt::AlignCenter, QStringLiteral("Φ"));
+                gp.end();
+                b->setIcon(QIcon(pm));
+                b->setIconSize(QSize(14, 14));
+                b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+                QString labelOnly = shortDesc;
+                if (labelOnly.startsWith(glyphTxt)) labelOnly = labelOnly.mid(glyphTxt.size()).trimmed();
+                if (labelOnly.size() > 14) labelOnly = labelOnly.left(13) + QStringLiteral("…");
+                b->setText(labelOnly);
+            } else {
+                b->setText(txt);
+            }
             b->setToolTip(insertAsLatex
                               ? QStringLiteral("%1\nLaTeX: %2").arg(item.label, item.latex)
                               : item.label);

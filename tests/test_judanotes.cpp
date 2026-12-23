@@ -1611,6 +1611,22 @@ static void testSpanishNtildeFontAndHandwriting() {
         REQUIRE(pj.contains(QPointF(bj.left() + bj.width() * 0.15, jTopBarY)));
     }
 
+    // 1e) Verify classic serifed uppercase 'Φ' (U+03A6, electric flux) exists natively in ComingSoon-Regular.ttf.
+    {
+        const QVector<quint32> gPhi = rf.glyphIndexesForString(QStringLiteral("Φ"));
+        REQUIRE(gPhi.size() == 1 && gPhi[0] != 0);
+        const QPainterPath pPhi = rf.pathForGlyph(gPhi[0]);
+        const QRectF bPhi = pPhi.boundingRect();
+        // Top & bottom serif bars + vertical stem + hollow left/right ring cavities.
+        REQUIRE(pPhi.contains(QPointF(bPhi.center().x(), bPhi.top() + bPhi.height() * 0.03)));
+        REQUIRE(pPhi.contains(QPointF(bPhi.center().x(), bPhi.bottom() - bPhi.height() * 0.03)));
+        REQUIRE(pPhi.contains(QPointF(bPhi.center().x(), bPhi.center().y())));
+        REQUIRE(!pPhi.contains(QPointF(bPhi.left() + bPhi.width() * 0.28, bPhi.center().y())));
+        REQUIRE(!pPhi.contains(QPointF(bPhi.right() - bPhi.width() * 0.28, bPhi.center().y())));
+        REQUIRE(pPhi.contains(QPointF(bPhi.left() + bPhi.width() * 0.04, bPhi.center().y())));
+        REQUIRE(pPhi.contains(QPointF(bPhi.right() - bPhi.width() * 0.04, bPhi.center().y())));
+    }
+
     // 2) HandwritingRecognizer: "tamaño" with high floating tilde groups into 1 word, and isolated ñ recognizes as "ñ".
     HandwritingRecognizer rec;
     initTestRecognizer(rec);

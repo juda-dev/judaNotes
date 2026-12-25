@@ -5,13 +5,14 @@
 <h1 align="center">JuDa Notes</h1>
 
 <p align="center">
-  <strong>High-performance native desktop note-taking for graphics tablets, combining offline handwriting-to-font conversion, offline LaTeX math recognition, surgical erasing, and 2D/3D engineering diagrams.</strong>
+  <strong>High-performance native desktop note-taking for graphics tablets — featuring in-window Formula, Text, and 2D/3D Plane builders, floating reference pins, offline handwriting &amp; math AI, live Hunspell spellchecking, multi-notebook tabs, and a compact ZIP+WebP <code>.jdnote</code> format.</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++20" />
   <img src="https://img.shields.io/badge/Qt-6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="Qt6" />
   <img src="https://img.shields.io/badge/ONNX%20Runtime-Offline%20AI-005CED?style=flat-square&logo=onnx&logoColor=white" alt="ONNX Runtime" />
+  <img src="https://img.shields.io/badge/Hunspell-ES__CO%20%2F%20EN__US-7B61FF?style=flat-square" alt="Hunspell ES/EN" />
   <img src="https://img.shields.io/badge/Platform-Linux%20(Wayland%20%2F%20X11)-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux Wayland/X11" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
@@ -19,49 +20,84 @@
 ---
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="JuDa Notes Interface Showcase" width="95%" />
+  <img src="docs/screenshot.png" alt="JuDa Notes Main Workspace Showcase" width="96%" />
 </p>
 
 <p align="center">
-  <em>JuDa Notes rendering natural handwriting typography (<b>Coming Soon</b>), contour word highlighting, 2D LaTeX math AST formulas with editable <code>\slot</code> placeholders, an embedded isometric patch, and a 2D Cartesian plot on a US Letter sheet.</em>
+  <em>In-window <b>Formula Builder Mode</b> with the pinned compact <b>Plantillas y Vectores</b> drawer (zero scrolling at 1366×768), a floating 3× HiDPI reference pin (<b>Electromag · P.1</b>) carried over from another notebook tab, contour word highlighting, custom <b>Coming Soon</b> glyphs (<code>4</code>, <code>7</code>, <code>Z</code>, <code>q</code>, <code>I</code>, <code>J</code>, <code>ñ</code>, <code>Φ</code>), 1 cm left binding margin, midpoint ruler, and multi-notebook tabs.</em>
 </p>
+
+---
+
+## Interface Gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshot-text-builder.png" alt="Text Builder with Live Spellcheck" width="100%" /><br/>
+      <em><b>Text Builder Mode</b> — Live red wavy Hunspell underlines (<code>admini-tea</code>, <code>establee</code>), 1-click <b>✓ Corregir</b> with atomic undo, <b>aa auto</b> mid-sentence case normalization, and full-width handwriting ink pad.</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshot-plane-builder.png" alt="Unified 2D/3D Plane Builder" width="100%" /><br/>
+      <em><b>Unified 2D/3D Plane Builder</b> — Live-scaled Cartesian plots with custom ticks, units, labeled coordinate points, vector arrows, and the compact <b>Ejes, Líneas y Puntos</b> side inspector.</em>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshot-symbols.png" alt="Searchable Math Symbols Drawer with classic serifed Phi" width="82%" /><br/>
+      <em><b>Searchable Symbols Drawer</b> — Compact 2-column grid with instant filtering and the custom classic serifed electric-flux symbol <b><code>Φ</code> (<code>U+03A6</code>)</b> rendered natively from <b>Coming Soon</b>.</em>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Overview
 
-**JuDa Notes** is a lightweight, hardware-friendly **C++20 + Qt6** desktop application built for university STEM coursework and technical note-taking with pen tablets (such as the Huion Inspiroy H640P) on Linux (**Wayland** & **X11**).
+**JuDa Notes** is a lightweight, responsive **C++20 + Qt6** desktop note-taking studio tailored for university STEM courses and daily use with pen tablets (such as the **Huion Inspiroy H640P**) on Linux (**Wayland** & **X11**).
 
-Unlike heavy Electron apps or cloud-locked tablet software, JuDa Notes runs **100% offline** using local ONNX neural models and a custom vector/cache engine so writing, selecting, zooming, and erasing remain fluid even on dense pages packed with ink, formulas, images, and imported PDFs.
+Everything runs **100% offline** using local ONNX Runtime models, Hunspell dictionaries (`es_CO` / `en_US`), and a custom HiDPI caching canvas — keeping drawing, dragging, zooming, erasing, and tab switching fluid even on image-heavy notebooks.
 
 ---
 
 ## Key Features
 
-### Intelligent Triple Pen System
-- **Writing Pen (`1`):** Converts freehand notes offline into crisp, human-like fonts (full Spanish & Latin diacritic support: `á é í ó ú ü ñ ¿ ¡`). Automatically matches the visual scale of your handwriting using `tightBoundingRect` calibration, keeps paragraph font sizes consistent across consecutive lines with `±30%` hysteresis and stepped size tiers (`7.0`–`33.0 pt`), stitches incomplete words when you write tightly adjacent corrections, and isolates middle lines cleanly.
-- **Free Pen (`2`):** Smooth, pressure-sensitive calligraphic ink with quadratic Bézier curve batching and configurable real-time smoothing — untouched by OCR for sketches and freehand graphs.
-- **Math Pen (`9`):** Asynchronous offline formula recognition powered by **Pix2Text-MFR-1.5** (ONNX Runtime) paired with a custom 2D Math AST renderer (`MathLayout`). Supports integrals with bounds (`\int`, `\iint`, `\oint`), fractions, nth roots, summations/products, limits, matrices (`pmatrix`, `bmatrix`, `cases`), accents (`\vec`, `\hat`, `\bar`), subscripts/superscripts, Greek letters, and set notation — rendered directly in your chosen handwriting font with automatic `DejaVu Sans` glyph fallback for specialized Unicode symbols.
+### In-Window Builder Modes (No Cramped Pop-Up Dialogs)
+Instead of covering your notes with modal windows, builders dock cleanly below the full live US Letter sheet with draggable **live overlays** (`Aquí` placeholder scaled to your selected font preset):
+- **Formula Builder (`Σ Fórmulas`):**
+  - Full-width collapsible handwriting ink pad (`✎ Lápiz`) with improved parenthesis/digit geometry (preventing `3` and `9` from being misread as `)`).
+  - Live LaTeX AST preview, per-term color selection, block deletion (`Bloquear`), undo, smart slot navigation (`Sig. [ ]` exits sub-blocks like subscripts/exponents/roots/fractions to the central baseline before advancing matrix cells), and scalable delimiters (`(…)`, `[…]`, `⟨…⟩`, `{…}`).
+  - **Sticky Compact Templates Drawer (`⊞ Plantillas y Vectores`):** **`Básico / Vectores`** and **`Cálculo / Matrices`** tabs stay permanently pinned at the top with independent per-tab scroll areas and tight `20 px` button rows — fitting every template, operator, N-component vector generator, and matrix builder on a `1366×768` laptop screen without scrolling.
+  - **Searchable Symbols Drawer (`θ Símbolos`):** Compact 2-column layout with full-name tooltips, live filtering, and the native classic serifed **`Φ`** (`Flujo eléctr.`) electric flux icon.
+- **Text Builder (`Escritura`):**
+  - Wide WYSIWYG rich-color editor (select words to recolor inline) paired with a full-width handwriting ink pad and preset font sizes (`Mini 10 pt` to `Grande 30 pt`).
+  - **Live Hunspell Spellchecker (`es_CO` / `en_US`):** real-time red wavy underlines (editor-only, never exported), right-click suggestions menu, and 1-click **`✓ Corregir`** (minimal prefix/suffix diff preserves inline colors and supports atomic `Ctrl+Z`).
+  - **Smart OCR Cleanup:** rejoins multi-split words (`con fi gu ra cion` → `configuración`), repairs stray OCR hyphens (`admini-tea` → `administra`), overrides archaic `es_CO` verb collisions (`establee` → `establece`), normalizes punctuation spacing (`Sesión:Estable,admini` → `Sesión: Estable, admini`), and splices single missing letters directly inside words without adding spaces (`Estable|e` + `C` → `Establece`).
+  - **`aa auto` Mid-Sentence Case Guard:** automatically lowercases spurious OCR initial capitals mid-sentence while keeping sentence starts, proper nouns (`Andrés`, `Sofía`, `Colombia`, `Bogotá`, `Monday`, `Paris`), unknown surnames (`Gauss`, `Fourier`, `Euler`), acronyms (`TCP`, `LVK`), ALL-CAPS words, SI units (`Hz`, `Pa`), and all manual keyboard typing untouched.
+- **Unified 2D / 3D Plane Builder (`Planos`):**
+  - Single docked bar switching seamlessly between **2D** and **3D** modes with a compact **`Ejes, Líneas y Puntos`** side inspector.
+  - Custom axis ranges, step or comma-separated tick lists, per-tick custom labels, units, tight origin `0` placement, optional quadrants (`±X, ±Y, ±Z`), auto-scaled labeled points & origin vectors, and clean ghost-free editing.
 
-### Surgical Eraser & In-Place Slot Editing
-- **Per-Character Text Eraser (`5`):** Erases individual letters inside converted words without wiping the whole line; re-writing next to the gap reconnects words naturally.
-- **Per-Part Math Eraser & `\slot` Placeholders:** Erasing a single digit, limit, exponent, numerator, or denominator inside a formula replaces just that symbol with an editable `\slot` (`⬚`) placeholder (hidden automatically in PDF exports).
-  - **Write directly over `\slot`** with **Math Pen (`9`)** or **Writing Pen (`1`)**, or **double-click** it to fill just that part in place.
-  - **Drag protection:** Moving across a newly created `\slot` during the same eraser stroke preserves it; tapping it again cleanly removes the placeholder and any empty `_{}` / `^{}` script wrapper.
-- **Segmented Stroke Eraser:** Splits hand-drawn strokes cleanly at the exact circle intersection points (`Diminuto 1.5 pt`, `Fino 4 pt`, `Medio 10 pt`, `Grande 18 pt`, `Extra 28 pt`, or `[` / `]`), backed by a visible dashed radius ring and single-glyph targeting in fine/tiny modes.
+### Floating Reference Pins (`📌 Fijar`)
+Keep formulas, derivations, or diagrams floating above your workspace without jumping back and forth:
+- Press **`📌 Fijar`** (or **`Ctrl+Shift+P`**) and drag a rectangle over any part of any page with mouse or Huion stylus.
+- Captures a **3× HiDPI** snapshot (no selection boxes, rulers, or margin tint) and immediately restores your previous tool.
+- **Multiple Simultaneous Pins:** keep as many snippets as you want from different pages or notebooks; the toolbar updates live (`📌 Fijar (N)`) and its dropdown lets you **bring any pin to front**, **close an individual pin**, **hide/show all**, or **close all at once**.
+- **Full Card Controls (Mouse & Huion Stylus):** drag anywhere to reposition smoothly on Wayland, zoom via **`−` / `+`**, mouse wheel, or bottom-right resize grip, cycle opacity (**`100%` / `72%` / `46%`**), collapse into a compact pill (**`–` / `□`**), or dismiss (**`✕`**).
+- **Always Visible:** stays pinned across page scrolls, notebook tab switches, and Builder Modes.
 
-### Highlighters, Geometry & Mixed-Grid Paper
-- **Dual Highlighters:**
-  - **Word Highlighter (`3`):** Wraps recognized words and titles in an organic **per-glyph contour glow** matching each character's outline rather than rigid rectangular blocks.
-  - **Free Highlighter (`4`):** Translucent freehand marker rendered beneath ink and converted text.
-- **US Letter Paper + Mixed Patches:** Blank US Letter pages by default (with per-page switching to **Grid**, **Ruled**, or **Isometric**), plus draggable **Isometric Patches** and **Grid Patches** you can drop onto any corner of a blank sheet.
-- **1-Click Shapes & Coordinate Planes:** Straight lines (`Shift` 15° snap), single/double arrows, rectangles, ellipses/circles, **full 4-quadrant 2D Cartesian planes (`±X, ±Y`)**, and **3D coordinate axes (`X, Y, Z`)**.
+### Multi-Notebook Tabs, Session Restore & Optimized Storage
+- **Multi-Notebook Tabs:** open multiple `.jdnote` notebooks simultaneously in the bottom tab bar with a `+` launcher tab, isolated per-tab `QUndoStack`, zoom, scroll, and fast switching (~10 ms for 30 switches).
+- **Smart Session Restore:** reopening JuDa Notes restores all previously open tabs and lands **directly at the end of your written content** — both for the active tab (after Wayland window maximization settles) and for any other restored tab on first visit — while preserving your scroll position on subsequent switches.
+- **Autosave & ZIP+WebP `.jdnote` Container:** saves automatically in the background (and on close/unfocus) using a deduplicated **ZIP + WebP** container (~5× smaller than raw PNGs), with full backward compatibility for legacy JSON `.jdnote` files and fast image caching.
+- **Organizer Dock (`F9`):** nested subject folders, selectable root folder, inline rename/delete, live page thumbnails, bookmarks, `#tags`, and accent-folded full-text + LaTeX search-and-jump (`Ctrl+F`).
 
-### Notebooks, Images, PDF & Performance
-- **Portable `.jdnote` Format:** Open, structured JSON notebook container storing ink strokes, converted text, LaTeX math items, word contour highlights, embedded images, PDF page backgrounds, grid patches, bookmarks, and `#tags`.
-- **Image & Selective PDF Workflows:** Insert images from disk or clipboard (`Ctrl+V`), resize/drag them seamlessly; import specific pages or ranges (e.g. `1, 3-5`) from any PDF via Poppler Qt6; export the entire notebook cleanly to **PDF**.
-- **Organizer Dock (`F9`):** Subject folders, live numbered page thumbnails, bookmarked page titles, `#tags`, and instant full-text search across notes and formulas.
-- **Zero-Lag Canvas Engine:** Offscreen HiDPI `QPixmap` page cache with **in-place clipped dirty-rect patching** during eraser drags, cached drag-overlay `QPixmap` blitting for zero-latency lasso moves, bounded AST/contour caches, and Fit-to-Page / Fit-to-Width zoom (`40%`–`400%`).
+### Writing, Highlighting, Erasing & Page Layout
+- **Free Pen (`2`) & Free Highlighter (`4`):** pressure-sensitive Bézier ink with real-time smoothing and under-text highlighter marker.
+- **Word Contour Highlighter (`3`) & Highlight Remover:** organic per-glyph outline glow rather than rigid rectangles, with instant recolor replacement and dedicated highlight removal.
+- **Surgical Eraser (`5`):** default ultra-fine **`Diminuto (1.5 pt)`** mode for erasing single letters or formula parts (`\slot` placeholders), plus `Fino` / `Medio` / `Grande` / `Extra` (`[` / `]`).
+- **Selection (`6`), Drag & Cross-Page Moves:** rectangular & lasso selection including underlying highlights and drawn tables, viewport-aware cross-tab paste, and cross-page drag-and-drop.
+- **1 cm Left Binding Margin, Rulers & Guides (`Ctrl+R`):** print-safe left binding margin enforced across canvas and builders, Photoshop-style draggable rulers/guides, and printable midpoint snap for centering images and headings.
 
 ---
 
@@ -69,10 +105,26 @@ Unlike heavy Electron apps or cloud-locked tablet software, JuDa Notes runs **10
 
 | Component | Details | License |
 | --- | --- | --- |
-| **Coming Soon (Default)** | Upright monoline print matching natural student handwriting (customized with closed triangular `4` glyph) | Apache-2.0 |
+| **Coming Soon (Default)** | Upright monoline print tailored to natural student handwriting — customized with closed triangular **`4`**, European barred **`7`**, barred **`Z`/`z`**, crossed descender **`q`**, serifed **`I`**, left-bar **`J`**, native **`ñ`/`Ñ`**, and classic serifed capital **`Φ`** (`U+03A6`, electric flux) | Apache-2.0 |
 | **Handwriting Alternates** | *Caveat*, *Kalam Light*, *Annie Use Your Telescope*, *Shadows Into Light Two* | SIL OFL 1.1 |
 | **Latin HTR Model** | `latin_ppocrv5_rec.onnx` (PaddlePaddle PP-OCRv5 Mobile Latin) | Apache-2.0 |
 | **Math OCR Model** | `Pix2Text-MFR-1.5` (`encoder_model.onnx` + `decoder_model.onnx`) | MIT |
+| **Spellcheck Dictionaries** | System **Hunspell** (`es_CO` Latin American Spanish & `en_US` English, toggled via `ES` / `EN`) | MPL-2.0 / GPL / LGPL |
+
+---
+
+## Huion Inspiroy H640P Express Keys
+
+JuDa Notes includes built-in ergonomics for pen tablets (including tuned **`2.25×`** stylus panning speed and Wayland stylus-safe dropdowns/pickers):
+
+| Express Key | Action |
+| --- | --- |
+| **Key 1** | Cycle heading presets: `Título (24 pt)` → `Subtítulo (19 pt)` → `Grande (30 pt)` (works inside builders too) |
+| **Key 2** | Select `Normal (15 pt)` preset |
+| **Key 3** | Cycle compact presets: `Mini (10 pt)` ↔ `Pequeño (12 pt)` |
+| **Key 4** | Paste (`Ctrl+V`) at current viewport / cursor |
+| **Key 5** | Open guided Note Color Palette dialog (descriptions per color, auto-close on click) |
+| **Key 6** | Reset active color to Black ink |
 
 ---
 
@@ -80,23 +132,24 @@ Unlike heavy Electron apps or cloud-locked tablet software, JuDa Notes runs **10
 
 | Shortcut | Action |
 | --- | --- |
-| `1` | Writing Pen (auto-converts handwriting to selected font) |
 | `2` | Free Pen (pressure-sensitive calligraphic ink) |
-| `9` | Math Pen (auto-converts equations, integrals, limits, fractions) |
 | `3` | Word / Title Contour Highlighter |
 | `4` | Free Highlighter |
 | `5` | Surgical Eraser (`[` / `]` to adjust radius) |
-| `6` | Lasso Selection (select, drag, resize, recolor, `Del` to remove) |
+| `6` | Selection (Rectangular / Lasso; `Del` to remove) |
 | `7` | Pan / Move Page |
 | `8` | Keyboard Text Tool |
-| `Ctrl+B` | Convert selected strokes / page to text |
-| `Ctrl+M` | Convert selected strokes / page to math formula |
+| `Ctrl+Shift+P` | Pin floating reference snippet (`📌 Fijar`) |
+| `Ctrl+F` | Search notes, formulas, bookmarks & tags |
+| `Ctrl+R` | Toggle Photoshop-style rulers & guides |
+| `Ctrl+B` / `Ctrl+M` | Convert selected ink to text / math formula |
 | `Ctrl+L` | Smooth & level handwritten strokes without OCR |
-| `Ctrl+O` / `Ctrl+S` | Open / Save `.jdnote` notebook |
+| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Open / Save / Save all `.jdnote` notebooks |
 | `Ctrl+C` / `Ctrl+V` | Copy / Paste selection or clipboard image |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (`QUndoStack` snapshots) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (isolated per notebook tab) |
 | `Ctrl + Scroll` | Smooth zoom (`40%` – `400%`) |
 | `F9` | Toggle Organizer sidebar |
+| `Esc` | Cancel active capture or close Builder Mode |
 
 ---
 
@@ -106,17 +159,17 @@ Unlike heavy Electron apps or cloud-locked tablet software, JuDa Notes runs **10
 
 **Arch Linux / Manjaro**
 ```bash
-sudo pacman -S cmake ninja gcc qt6-base qt6-svg poppler-qt6 onnxruntime-cpu
+sudo pacman -S cmake ninja gcc pkgconf qt6-base qt6-svg poppler-qt6 onnxruntime-cpu libzip zlib hunspell hunspell-es_co hunspell-en_us
 ```
 
 **Ubuntu / Debian (24.04+)**
 ```bash
-sudo apt install cmake ninja-build g++ pkg-config qt6-base-dev qt6-svg-dev libpoppler-qt6-dev libonnxruntime-dev
+sudo apt install cmake ninja-build g++ pkg-config qt6-base-dev qt6-svg-dev libpoppler-qt6-dev libonnxruntime-dev libzip-dev zlib1g-dev libhunspell-dev hunspell-es hunspell-en-us
 ```
 
 **Fedora**
 ```bash
-sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel poppler-qt6-devel onnxruntime-devel
+sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config qt6-qtbase-devel qt6-qtsvg-devel poppler-qt6-devel onnxruntime-devel libzip-devel zlib-devel hunspell-devel hunspell-es-CO hunspell-en-US
 ```
 
 ### 2. Build, Run Tests & Install
@@ -128,7 +181,7 @@ cd judaNotes
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 
-# Run the automated unit & integration suite (offscreen Qt6)
+# Run the automated unit, ONNX OCR, Hunspell, UI & integration suite (offscreen Qt6)
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -V
 
 # System-wide install (binary, desktop entry, icons, MIME type, fonts, ONNX models)
@@ -151,26 +204,44 @@ judanotes [optional_notebook.jdnote]
 judaNotes/
 ├── CMakeLists.txt
 ├── docs/
-│   └── screenshot.png              # Application showcase screenshot
+│   ├── screenshot.png                 # Hero workspace (Formula Builder + Floating Pin)
+│   ├── screenshot-text-builder.png    # Text Builder + live Hunspell spellcheck
+│   ├── screenshot-plane-builder.png   # Unified 2D/3D Plane Builder + Inspector
+│   └── screenshot-symbols.png         # Compact Math Symbols drawer (classic Φ)
 ├── resources/
-│   ├── fonts/                      # Coming Soon (default), Caveat, Kalam, Annie, Shadows
-│   ├── icons/                      # SVG + multi-resolution PNG app icons (48–512 px)
-│   ├── models/                     # Offline PaddleOCR Latin & Pix2Text-MFR-1.5 ONNX models
-│   ├── judanotes.desktop           # XDG desktop entry
-│   └── judanotes-mime.xml          # .jdnote MIME registration
+│   ├── fonts/                         # Customized Coming Soon (default) + 4 alternates
+│   ├── icons/                         # SVG + multi-resolution PNG icons (48–512 px)
+│   ├── models/                        # Offline PP-OCRv5 Latin & Pix2Text-MFR-1.5 ONNX models
+│   ├── judanotes.desktop              # XDG desktop entry
+│   └── judanotes-mime.xml             # .jdnote MIME registration
 ├── src/
-│   ├── main.cpp                    # App entry point, bundled font & icon loader
-│   ├── io/NotebookIO.{h,cpp}       # .jdnote JSON serialization, Poppler PDF import/export
-│   ├── ml/HandwritingRecognizer.*  # Line grouping, OCR rasterization, ONNX CTC decoding
-│   ├── ml/MathRecognizer.*         # 2D equation clustering, MFR ONNX inference, cleanup
-│   ├── model/NoteTypes.h           # Core Stroke, TextItem, MathItem, WordHighlight types
-│   ├── model/Beautifier.*          # Stroke smoothing, contour highlights, 2D/3D planes
-│   ├── model/MathLayout.*          # LaTeX parser, 2D AST layout, hit targets, \slot editing
+│   ├── main.cpp                       # Entry point, bundled font & icon loader
+│   ├── io/NotebookIO.{h,cpp}          # ZIP+WebP .jdnote container, legacy JSON, PDF import/export
+│   ├── ml/
+│   │   ├── HandwritingRecognizer.*    # Line grouping, OCR rasterization, ONNX CTC decoding
+│   │   ├── MathRecognizer.*           # Structural math clustering, arc/digit geometry, ONNX
+│   │   └── SpellCorrector.*           # Hunspell ES_CO/EN_US, hyphen repair, casing cleanup
+│   ├── model/
+│   │   ├── NoteTypes.h                # Core Stroke, TextItem, MathItem, PlaneItem, ToolKind
+│   │   ├── Beautifier.*               # Smoothing, contour highlights, rich text rendering
+│   │   ├── MathLayout.*               # LaTeX parser, 2D AST layout, hit targets, \slot editing
+│   │   └── PlaneRenderer.*            # Uniform-scale 2D/3D axes, custom ticks, units, vectors
 │   └── ui/
-│       ├── CanvasWidget.{h,cpp}    # HiDPI page cache, clipped patching, fast lasso/eraser
-│       └── MainWindow.{h,cpp}      # Compact toolbars, organizer dock, zoom bar, shortcuts
+│       ├── MainWindow.{h,cpp}         # Toolbars, multi-notebook tabs, session restore, pins
+│       ├── CanvasWidget.{h,cpp}       # HiDPI page cache, dirty-rect patching, PinRegion, overlay
+│       ├── BuilderModeBar.{h,cpp}     # Docked Formula/Text/Plane bars & compact side drawers
+│       ├── FloatingPinWidget.{h,cpp}  # Wayland- & stylus-safe draggable reference pin cards
+│       ├── MathBlockNav.{h,cpp}       # Smart LaTeX block/slot navigation helpers
+│       ├── MathEditorWidgets.{h,cpp}  # Handwriting ink pad & live formula preview widgets
+│       ├── MathTemplateDialog.{h,cpp} # Math catalog & categorized symbol definitions
+│       ├── ColorPaletteDialog.{h,cpp} # Curated note-taking color palette with descriptions
+│       ├── StylusPopupHelper.h        # Wayland graphics-tablet-safe dropdown/popup helper
+│       ├── SheetReferenceWidget.*     # Vertical-pan reference sheet preview
+│       ├── FreeformFormulaDialog.*    # Legacy modal formula builder
+│       ├── TextBuilderDialog.*        # Legacy modal text builder & item combiner
+│       └── PlaneEditorDialog.*        # Legacy modal plane editor
 └── tests/
-    └── test_judanotes.cpp          # 12 automated unit, ONNX OCR, AST & benchmark tests
+    └── test_judanotes.cpp             # 48 automated unit, ONNX OCR, Hunspell, UI & perf tests
 ```
 
 ---
@@ -180,4 +251,5 @@ judaNotes/
 - **JuDa Notes Source Code:** [MIT License](LICENSE) — Copyright © 2026 Juan David Arboleda Vallecilla.
 - **Latin Handwriting Model (`latin_ppocrv5_rec.onnx`):** [PaddlePaddle / latin_PP-OCRv5_mobile_rec_onnx](https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx) (**Apache-2.0**).
 - **Math Formula Recognition (`models/math/`):** [breezedeus / pix2text-mfr-1.5](https://huggingface.co/breezedeus/pix2text-mfr-1.5) (**MIT License**).
-- **Fonts:** *Coming Soon* (**Apache-2.0**, with closed `4` glyph modification for JuDa Notes); *Caveat*, *Kalam Light*, *Annie Use Your Telescope*, and *Shadows Into Light Two* via Google Fonts (**SIL Open Font License 1.1**).
+- **Fonts:** *Coming Soon* (**Apache-2.0**, customized glyphs `4`, `7`, `Z`/`z`, `q`, `I`, `J`, `ñ`/`Ñ`, and `Φ` for JuDa Notes); *Caveat*, *Kalam Light*, *Annie Use Your Telescope*, and *Shadows Into Light Two* via Google Fonts (**SIL Open Font License 1.1**).
+- **Spellchecking:** [Hunspell](https://github.com/hunspell/hunspell) with system `es_CO` and `en_US` dictionaries.

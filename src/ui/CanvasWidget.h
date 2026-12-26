@@ -344,8 +344,8 @@ private:
     QUndoStack m_undoStack;
     QUndoStack* m_activeUndoStack = nullptr;
 
-    ToolKind m_tool = ToolKind::WritingPen;
-    ToolKind m_activeEffectiveTool = ToolKind::WritingPen;
+    ToolKind m_tool = ToolKind::Lasso;
+    ToolKind m_activeEffectiveTool = ToolKind::Lasso;
     QColor m_color = QColor(18, 22, 32);
     double m_strokeWidth = 1.55;
     double m_eraserRadius = 1.5;

@@ -302,7 +302,7 @@ private:
     QAction* m_actSpellEn = nullptr;
 
     QPointer<QDialog> m_activeColorDlg;
-    ToolKind m_toolBeforePin = ToolKind::WritingPen;
+    ToolKind m_toolBeforePin = ToolKind::Lasso;
     QToolButton* m_btnPinSnippet = nullptr;
     QMenu* m_pinMenu = nullptr;
     QAction* m_actTogglePinsVis = nullptr;

@@ -524,6 +524,7 @@ CanvasWidget::CanvasWidget(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_OpaquePaintEvent, false);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::CrossCursor);
 
     m_writingConvertTimer.setSingleShot(true);
     m_writingConvertTimer.setInterval(950);

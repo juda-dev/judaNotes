@@ -7584,6 +7584,88 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testColorSignSelectionAndSmartEmptyErase\n";
     }
 
+    // Default Select tool (ToolKind::Lasso) on startup and after exiting any builder mode.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("default_select.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("DefaultSelect");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* fb = win.formulaBuilderBar();
+        auto* tb = win.textBuilderBar();
+        auto* pb = win.planeBuilderBar();
+        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
+        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
+        REQUIRE(canvas && fb && tb && pb && actFormula && actText && actPlane);
+
+        QAction* actSelect = nullptr;
+        QAction* actFreePen = nullptr;
+        QAction* actEraser = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            const QString t = a->text();
+            if (a->isCheckable() && t.contains(QStringLiteral("Selec."))) actSelect = a;
+            else if (a->isCheckable() && t.contains(QStringLiteral("Libre")) && a->shortcut() == QKeySequence(QStringLiteral("2"))) actFreePen = a;
+            else if (a->isCheckable() && t.contains(QStringLiteral("Borrar")) && a->shortcut() == QKeySequence(QStringLiteral("5"))) actEraser = a;
+        }
+        REQUIRE(actSelect && actFreePen && actEraser);
+
+        // 1) Startup default must be Select (ToolKind::Lasso) and checked in the toolbar.
+        REQUIRE(canvas->tool() == ToolKind::Lasso);
+        REQUIRE(actSelect->isChecked());
+        REQUIRE(!actFreePen->isChecked());
+
+        // 2) Switch to FreePen, open Formula Builder, cancel -> returns to Select.
+        actFreePen->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::FreePen);
+        actFormula->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        emit fb->cancelRequested();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(canvas->tool() == ToolKind::Lasso);
+        REQUIRE(actSelect->isChecked());
+
+        // 3) Switch to Eraser, open Text Builder, accept -> returns to Select.
+        actEraser->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::Eraser);
+        actText->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        emit tb->acceptRequested();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(canvas->tool() == ToolKind::Lasso);
+        REQUIRE(actSelect->isChecked());
+
+        // 4) Switch to FreePen, open Plane Builder, accept -> returns to Select.
+        actFreePen->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->tool() == ToolKind::FreePen);
+        actPlane->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        emit pb->acceptRequested();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(canvas->tool() == ToolKind::Lasso);
+        REQUIRE(actSelect->isChecked());
+
+        std::cout << "[PASS] testDefaultSelectToolOnStartAndBuilderExit\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

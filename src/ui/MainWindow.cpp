@@ -1282,6 +1282,10 @@ void MainWindow::setupMenuAndToolbars() {
     });
     tbTools->addWidget(m_btnPinSnippet);
     updatePinMenuState();
+    if (m_canvas) {
+        m_canvas->setTool(ToolKind::Lasso);
+    }
+    syncToolButton(ToolKind::Lasso);
 }
 
 void MainWindow::startPinRegionCapture() {
@@ -4287,7 +4291,12 @@ void MainWindow::exitBuilderMode() {
     }
     if (m_canvas) {
         m_canvas->clearBuilderOverlay();
+        m_canvas->setTool(ToolKind::Lasso);
     }
+    if (m_btnPinSnippet) {
+        m_btnPinSnippet->setChecked(false);
+    }
+    syncToolButton(ToolKind::Lasso);
     if (m_tabBar && m_activeTab >= 0 && m_activeTab < m_tabs.size()) {
         updateTabPresentation(m_activeTab);
     }

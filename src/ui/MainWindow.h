@@ -207,7 +207,7 @@ private:
 
     void setupBuilderWorkspace();
     void captureActiveTabBuilderState(OpenNotebookTab& tab);
-    void restoreActiveTabBuilderState(const OpenNotebookTab& tab);
+    void restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool hadBuilderUi);
     void showBuilderDrawer(QWidget* content, const QString& title);
     void enterFormulaBuilderMode(const QString& initialLatex = QString(),
                                  bool editMode = false,
@@ -312,6 +312,7 @@ private:
     QVector<FloatingPinWidget*> m_floatingPins;
     bool m_pinsHidden = false;
     bool m_startupScrollToEndPending = true;
+    uint64_t m_tabSwitchEpoch = 0;
     void updatePinMenuState();
     void addFloatingPin(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx);
 

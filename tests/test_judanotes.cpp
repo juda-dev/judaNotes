@@ -7229,6 +7229,95 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testBuilderSessionPersistsAcrossTabSwitches (13 switches=" << ms << "ms)\n";
     }
 
+    // Verify exact scroll position & page-space anchor survive tab switches between
+    // a 3-page tab WITH Formula Builder + Templates drawer open (~169% zoom, bottom of page 3)
+    // and a 3-page tab WITHOUT builder (~213% zoom, mid page 2).
+    {
+        QTemporaryDir td;
+        REQUIRE(td.isValid());
+        const QString pBorrador = td.filePath(QStringLiteral("borrador_scroll.jdnote"));
+        const QString pCuaderno = td.filePath(QStringLiteral("cuaderno_scroll.jdnote"));
+        for (const QPair<QString, QString>& pair : {QPair{pBorrador, QStringLiteral("borrador")},
+                                                     QPair{pCuaderno, QStringLiteral("cuaderno")}}) {
+            Notebook nb;
+            nb.title = pair.second;
+            for (int p = 0; p < 3; ++p) nb.pages.push_back(Page{});
+            QString err;
+            REQUIRE(NotebookIO::saveNotebook(pair.first, nb, &err));
+        }
+
+        MainWindow win;
+        win.resize(1366, 768);
+        win.openNotebookFile(pBorrador);
+        const int idxBorr = win.activeTabIndex();
+        win.openNotebookFile(pCuaderno);
+        const int idxCuad = win.activeTabIndex();
+        win.show();
+        QEventLoop loop;
+        QTimer::singleShot(120, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
+        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(canvas && sa && actFormula && fb);
+
+        // Tab borrador: open Formula Builder + Templates drawer and scroll to BOTTOM of page 3
+        win.switchToTab(idxBorr);
+        QApplication::processEvents();
+        actFormula->trigger();
+        QApplication::processEvents();
+        if (auto* btnTpl = fb->findChild<QToolButton*>(QStringLiteral("btnFbTemplatesDrawer"))) {
+            btnTpl->click();
+        }
+        QTimer::singleShot(100, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        sa->verticalScrollBar()->setValue(sa->verticalScrollBar()->maximum());
+        QApplication::processEvents();
+        const int savedBorrY = sa->verticalScrollBar()->value();
+        const double savedBorrZoom = canvas->zoom();
+        REQUIRE(canvas->currentPageIndex() == 2);
+        REQUIRE(savedBorrY > 500);
+
+        // Tab cuaderno: NO builder, scroll to middle of page 2
+        win.switchToTab(idxCuad);
+        QTimer::singleShot(100, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        const int midCuadY = static_cast<int>(sa->verticalScrollBar()->maximum() * 0.45);
+        sa->verticalScrollBar()->setValue(midCuadY);
+        QApplication::processEvents();
+        const int savedCuadY = sa->verticalScrollBar()->value();
+        const double savedCuadZoom = canvas->zoom();
+        REQUIRE(savedCuadZoom > savedBorrZoom + 0.10);
+
+        // Switch back to borrador -> MUST return to EXACT bottom of page 3 at ~169% (NOT top/middle!)
+        win.switchToTab(idxBorr);
+        QTimer::singleShot(120, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(canvas->currentPageIndex() == 2);
+        REQUIRE(std::abs(canvas->zoom() - savedBorrZoom) < 0.03);
+        REQUIRE(std::abs(sa->verticalScrollBar()->value() - savedBorrY) <= 12);
+
+        // Switch back to cuaderno -> MUST return to EXACT mid page 2 at ~213%!
+        win.switchToTab(idxCuad);
+        QTimer::singleShot(120, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(std::abs(canvas->zoom() - savedCuadZoom) < 0.03);
+        REQUIRE(std::abs(sa->verticalScrollBar()->value() - savedCuadY) <= 12);
+
+        std::cout << "[PASS] testExactScrollPreservedAcrossBuilderTabs (borrY=" << savedBorrY
+                  << "->" << "OK, cuadY=" << savedCuadY << "->OK)\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

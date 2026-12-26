@@ -1435,13 +1435,18 @@ void MainWindow::showEvent(QShowEvent* event) {
     if (m_startupScrollToEndPending) {
         m_startupScrollToEndPending = false;
         const int expectedTab = m_activeTab;
+        const uint64_t expectedEpoch = m_tabSwitchEpoch;
         Notebook* expectedNb = m_canvas ? m_canvas->notebook() : nullptr;
         QPointer<MainWindow> self(this);
-        QTimer::singleShot(40, this, [self, expectedTab, expectedNb]() {
+        QTimer::singleShot(40, this, [self, expectedTab, expectedEpoch, expectedNb]() {
             if (!self || !self->m_canvas || !self->m_scrollArea) return;
+            const bool stillInitialView = (self->m_tabSwitchEpoch == expectedEpoch &&
+                                           self->m_activeTab == expectedTab &&
+                                           self->m_canvas->notebook() == expectedNb &&
+                                           expectedTab >= 0 && expectedTab < self->m_tabs.size() &&
+                                           !self->m_tabs[expectedTab].isLauncher);
             self->m_canvas->applyFitToViewport(self->m_scrollArea->viewport()->size());
-            if (self->m_activeTab != expectedTab || self->m_canvas->notebook() != expectedNb) return;
-            if (expectedTab < 0 || expectedTab >= self->m_tabs.size() || self->m_tabs[expectedTab].isLauncher) return;
+            if (!stillInitialView) return;
             self->m_canvas->scrollToNotebookEnd();
         });
     }
@@ -2414,11 +2419,15 @@ void MainWindow::switchToTab(int index) {
     }
 
     m_switchingTabs = true;
+    ++m_tabSwitchEpoch;
     m_thumbRefreshTimer.stop();
+    const bool hadBuilderUi = (m_builderDockHost && m_builderDockHost->isVisible()) ||
+                              (m_builderDrawer && m_builderDrawer->isVisible());
     if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_activeTab != index && !m_tabs[m_activeTab].isLauncher) {
-        captureActiveTabBuilderState(m_tabs[m_activeTab]);
         m_canvas->flushPendingEdits();
+        // Capture exact scroll/viewport anchor BEFORE hiding builder dock/drawer so viewport size matches.
         captureActiveTabViewState();
+        captureActiveTabBuilderState(m_tabs[m_activeTab]);
         if (m_tabs[m_activeTab].dirty && !m_tabs[m_activeTab].filePath.isEmpty()) {
             saveTab(m_activeTab, false, false);
         }
@@ -2457,7 +2466,7 @@ void MainWindow::switchToTab(int index) {
             nextTab.openAtEndPending = false;
             m_canvas->scrollToNotebookEnd();
         }
-        restoreActiveTabBuilderState(nextTab);
+        restoreActiveTabBuilderState(nextTab, hadBuilderUi);
         if (m_fsModel && m_treeView && !nextTab.filePath.isEmpty()) {
             const QModelIndex fileIdx = m_fsModel->index(nextTab.filePath);
             if (fileIdx.isValid()) {
@@ -3808,7 +3817,7 @@ void MainWindow::captureActiveTabBuilderState(OpenNotebookTab& tab) {
     m_canvas->clearBuilderOverlay();
 }
 
-void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab) {
+void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool hadBuilderUi) {
     const BuilderSessionState& st = tab.builderState;
     if (st.mode == BuilderMode::None || !m_canvas || !tab.notebook || tab.notebook->pages.isEmpty()) {
         m_builderMode = BuilderMode::None;
@@ -3820,6 +3829,21 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab) {
         }
         if (m_canvas) {
             m_canvas->clearBuilderOverlay();
+        }
+        if (hadBuilderUi) {
+            if (m_workspaceContainer && m_workspaceContainer->layout()) {
+                m_workspaceContainer->layout()->activate();
+            }
+            if (m_canvas && !tab.openAtEndPending) {
+                m_canvas->reapplyViewStateAnchor(tab.viewState);
+                const uint64_t epoch = m_tabSwitchEpoch;
+                const CanvasWidget::NotebookViewState vs = tab.viewState;
+                QPointer<MainWindow> self(this);
+                QTimer::singleShot(0, this, [self, epoch, vs]() {
+                    if (!self || !self->m_canvas || self->m_tabSwitchEpoch != epoch) return;
+                    self->m_canvas->reapplyViewStateAnchor(vs);
+                });
+            }
         }
         return;
     }
@@ -3872,6 +3896,21 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab) {
         showBuilderDrawer(st.drawerContent, st.drawerTitle);
     } else {
         closeBuilderDrawer();
+    }
+
+    // Re-sync layout and re-apply exact page-space viewport anchor after dock/drawer resized the viewport.
+    if (m_workspaceContainer && m_workspaceContainer->layout()) {
+        m_workspaceContainer->layout()->activate();
+    }
+    if (m_canvas && !tab.openAtEndPending) {
+        m_canvas->reapplyViewStateAnchor(tab.viewState);
+        const uint64_t epoch = m_tabSwitchEpoch;
+        const CanvasWidget::NotebookViewState vs = tab.viewState;
+        QPointer<MainWindow> self(this);
+        QTimer::singleShot(0, this, [self, epoch, vs]() {
+            if (!self || !self->m_canvas || self->m_tabSwitchEpoch != epoch) return;
+            self->m_canvas->reapplyViewStateAnchor(vs);
+        });
     }
 }
 

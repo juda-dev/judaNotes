@@ -44,6 +44,10 @@ public:
         int scrollX = 0;
         int scrollY = 0;
         bool hasScrollPos = false;
+        bool hasAnchor = false;
+        int anchorPageIdx = 0;
+        double anchorPageX = 0.0;
+        double anchorPageY = 0.0;
         bool guidesVisible = true;
         QVector<VisualGuide> guides;
     };
@@ -54,6 +58,7 @@ public:
     void setNotebook(Notebook* nb);
     void setNotebookSession(Notebook* nb, QUndoStack* externalUndoStack, const NotebookViewState& viewState);
     NotebookViewState captureViewState() const;
+    void reapplyViewStateAnchor(const NotebookViewState& viewState);
     void flushPendingEdits();
     bool hasActiveInputInProgress() const {
         return m_drawing || m_inlineEditor != nullptr ||

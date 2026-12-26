@@ -7430,6 +7430,61 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testMathPreviewLiveSelectionAutoParensAndPrevNext (ranges=" << ranges.size() << ")\n";
     }
 
+    // Verify closing ')' (\right)) is individually selectable in MathLayout::hitTargets,
+    // snapSpanToBalancedLatex balances \left...\right without swallowing trailing 'i',
+    // and wrapping with (…) + chaining x^n keeps 'i' cleanly outside.
+    {
+        const QString src = QStringLiteral(
+            "\\color{#2b4c7e}{\\times -2\\sin\\left(2t\\right)}\\color{#c85a48}{i}");
+        MathItem mi;
+        mi.latex = src;
+        mi.fontFamily = QStringLiteral("Coming Soon");
+        mi.fontSize = 15.0;
+        const auto targets = MathLayout::hitTargets(mi);
+        bool hasLeftParenTarget = false;
+        bool hasRightParenTarget = false;
+        for (const auto& t : targets) {
+            const QString tok = src.mid(t.srcStart, t.srcEnd - t.srcStart);
+            if (tok == QStringLiteral("\\left(")) hasLeftParenTarget = true;
+            if (tok == QStringLiteral("\\right)")) hasRightParenTarget = true;
+        }
+        REQUIRE(hasLeftParenTarget && hasRightParenTarget);
+
+        // Unbalanced drag stopping right before \right) auto-includes \right) while leaving 'i' OUTSIDE!
+        const QString partial = QStringLiteral("\\times -2\\sin\\left(2t");
+        const int s0 = src.indexOf(QStringLiteral("-2\\sin"));
+        const int e0 = src.indexOf(QStringLiteral("\\right)"));
+        int bs = s0;
+        int be = e0;
+        mathnav::snapSpanToBalancedLatex(src, bs, be);
+        REQUIRE(src.mid(bs, be - bs) == QStringLiteral("-2\\sin\\left(2t\\right)"));
+        REQUIRE(!src.mid(bs, be - bs).contains(QStringLiteral("#c85a48")));
+        REQUIRE(!src.mid(bs, be - bs).endsWith(QStringLiteral("i")));
+
+        // Wrapping that selection with (…) keeps 'i' cleanly outside and stays balanced!
+        HandwritingRecognizer hw;
+        MathRecognizer mr;
+        FormulaBuilderBar fb(&hw, &mr);
+        auto* edit = fb.latexEdit();
+        edit->setPlainText(src);
+        QTextCursor c = edit->textCursor();
+        c.setPosition(s0);
+        c.setPosition(e0, QTextCursor::KeepAnchor);
+        edit->setTextCursor(c);
+        mathnav::wrapSelectionOrAllInDelimiters(edit, QStringLiteral("\\left("), QStringLiteral("\\right)"));
+        const QString afterWrap = edit->toPlainText();
+        REQUIRE(afterWrap.contains(QStringLiteral("\\left(-2\\sin\\left(2t\\right)\\right)")));
+        REQUIRE(afterWrap.endsWith(QStringLiteral("}\\color{#c85a48}{i}")));
+        REQUIRE(afterWrap.count(QStringLiteral("\\left")) == afterWrap.count(QStringLiteral("\\right")));
+
+        // Immediately chaining xⁿ attaches ^{\slot} directly outside the new closing paren!
+        fb.insertSnippet(QStringLiteral("{\\slot}^{\\slot}"));
+        REQUIRE(edit->toPlainText().contains(QStringLiteral("\\left(-2\\sin\\left(2t\\right)\\right)^{\\slot}")));
+        REQUIRE(edit->textCursor().selectedText() == QStringLiteral("\\slot"));
+
+        std::cout << "[PASS] testDelimitedParenSelectionAndBalancedWrap\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

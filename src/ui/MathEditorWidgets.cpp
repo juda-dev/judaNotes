@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRegularExpression>
 #include <QTabletEvent>
 #include <algorithm>
 #include <climits>
@@ -209,10 +210,24 @@ QRectF unionRectForCleanSpan(const QVector<MathSlotTarget>& leaves, int startCle
 }
 
 int findNearestLeafIndex(const QVector<MathSlotTarget>& leaves, const QPointF& pt) {
+    // 1) Prefer exact strict hit on the smallest-area atom (no bloated margin stealing adjacent ')' vs 'i'!).
     int bestIdx = -1;
     double bestArea = 1e18;
     for (int i = 0; i < leaves.size(); ++i) {
-        if (leaves[i].rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pt)) {
+        if (leaves[i].rect.contains(pt)) {
+            const double area = leaves[i].rect.width() * leaves[i].rect.height();
+            if (area < bestArea) {
+                bestArea = area;
+                bestIdx = i;
+            }
+        }
+    }
+    if (bestIdx >= 0) {
+        return bestIdx;
+    }
+    // 2) Tiny 1.5 pt tolerance for thin symbols like ')', '|', '-', ','.
+    for (int i = 0; i < leaves.size(); ++i) {
+        if (leaves[i].rect.adjusted(-1.5, -1.5, 1.5, 1.5).contains(pt)) {
             const double area = leaves[i].rect.width() * leaves[i].rect.height();
             if (area < bestArea) {
                 bestArea = area;
@@ -235,6 +250,32 @@ int findNearestLeafIndex(const QVector<MathSlotTarget>& leaves, const QPointF& p
         }
     }
     return bestIdx;
+}
+
+QString compactSelectionLabel(const QString& cleanLatex, int s, int e) {
+    QString raw = cleanLatex.mid(s, std::max(0, e - s)).trimmed();
+    raw.replace(QStringLiteral("\\left("), QStringLiteral("("));
+    raw.replace(QStringLiteral("\\right)"), QStringLiteral(")"));
+    raw.replace(QStringLiteral("\\left["), QStringLiteral("["));
+    raw.replace(QStringLiteral("\\right]"), QStringLiteral("]"));
+    raw.replace(QStringLiteral("\\left\\langle"), QStringLiteral("⟨"));
+    raw.replace(QStringLiteral("\\right\\rangle"), QStringLiteral("⟩"));
+    raw.replace(QStringLiteral("\\left\\{"), QStringLiteral("{"));
+    raw.replace(QStringLiteral("\\right\\}"), QStringLiteral("}"));
+    raw.replace(QStringLiteral("\\left|"), QStringLiteral("|"));
+    raw.replace(QStringLiteral("\\right|"), QStringLiteral("|"));
+    raw.replace(QStringLiteral("\\times"), QStringLiteral("×"));
+    raw.replace(QStringLiteral("\\cdot"), QStringLiteral("·"));
+    raw.replace(QStringLiteral("\\sin"), QStringLiteral("sin"));
+    raw.replace(QStringLiteral("\\cos"), QStringLiteral("cos"));
+    raw.replace(QStringLiteral("\\tan"), QStringLiteral("tan"));
+    static const QRegularExpression reCol(QStringLiteral("\\\\color\\{[^{}]+\\}\\{([^{}]*)\\}"));
+    raw.replace(reCol, QStringLiteral("\\1"));
+    raw = raw.simplified();
+    if (raw.size() > 30) {
+        raw = raw.left(29) + QStringLiteral("…");
+    }
+    return raw;
 }
 
 }  // namespace
@@ -285,11 +326,11 @@ bool MathPreviewWidget::computeMapping(QRectF& frameOut, double& scaleOut, QPoin
     MathItem local = m_item;
     local.pos = QPointF(0.0, 0.0);
     const QRectF b = MathLayout::bounds(local);
-    const double availW = std::max(40.0, frameOut.width() - 30.0);
-    const double availH = std::max(40.0, frameOut.height() - 24.0);
+    const double availW = std::max(40.0, frameOut.width() - 18.0);
+    const double availH = std::max(32.0, frameOut.height() - 12.0);
     const double fitScale = std::min(availW / std::max(8.0, b.width()),
                                      availH / std::max(8.0, b.height()));
-    scaleOut = std::clamp(fitScale * 0.86, 0.35, 4.6);
+    scaleOut = std::clamp(fitScale * 0.94, 0.45, 4.6);
     boundsCenterOut = b.center();
     return true;
 }
@@ -424,6 +465,34 @@ void MathPreviewWidget::paintEvent(QPaintEvent*) {
             p.setPen(QPen(QColor(37, 99, 235, 130), 1.0, Qt::DotLine));
             p.setBrush(QColor(59, 130, 246, 18));
             p.drawRoundedRect(r, 3.0, 3.0);
+        }
+    }
+
+    // Crisp subtle status badge showing the exact live dragged, selected, or hovered expression!
+    if (m_interactive && !m_cleanItem.latex.trimmed().isEmpty()) {
+        QString badgeText;
+        QColor badgeBg(30, 64, 175, 215);
+        if (m_draggingSel && m_liveDragEndClean > m_liveDragStartClean) {
+            badgeText = QStringLiteral("Sel: ") + compactSelectionLabel(m_cleanItem.latex, m_liveDragStartClean, m_liveDragEndClean);
+        } else if (m_selEndClean > m_selStartClean) {
+            badgeText = QStringLiteral("Sel: ") + compactSelectionLabel(m_cleanItem.latex, m_selStartClean, m_selEndClean);
+        } else if (!m_draggingSel && m_hoverEndClean > m_hoverStartClean) {
+            badgeText = compactSelectionLabel(m_cleanItem.latex, m_hoverStartClean, m_hoverEndClean);
+            badgeBg = QColor(51, 65, 85, 190);
+        }
+        if (!badgeText.isEmpty()) {
+            QFont bf = font();
+            bf.setPixelSize(10);
+            bf.setBold(true);
+            p.setFont(bf);
+            const QFontMetrics fm(bf);
+            const QRect tr = fm.boundingRect(badgeText).adjusted(-5, -2, 5, 2);
+            const QRectF pill(frame.left() + 6.0, frame.top() + 5.0, tr.width(), tr.height());
+            p.setPen(Qt::NoPen);
+            p.setBrush(badgeBg);
+            p.drawRoundedRect(pill, 4.0, 4.0);
+            p.setPen(Qt::white);
+            p.drawText(pill, Qt::AlignCenter, badgeText);
         }
     }
     p.restore();

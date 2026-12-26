@@ -243,6 +243,8 @@ struct Node {
     // Source span [srcStart, srcEnd) inside normalized LaTeX string.
     int srcStart = 0;
     int srcEnd = 0;
+    int leftDelimEnd = -1;
+    int rightDelimStart = -1;
     int subWrapStart = -1;
     int subWrapEnd = -1;
     int supWrapStart = -1;
@@ -504,9 +506,12 @@ private:
             }
             if (cmd == QStringLiteral("left")) {
                 const QString ld = readDelimToken();
+                const int ldEnd = m_pos;
                 NodePtr inner = parseUntil({QStringLiteral("\\right")});
                 QString rd = QStringLiteral(".");
+                int rdStart = m_pos;
                 if (m_src.mid(m_pos).startsWith(QStringLiteral("\\right"))) {
+                    rdStart = m_pos;
                     m_pos += 6;
                     rd = readDelimToken();
                 }
@@ -516,6 +521,8 @@ private:
                 del->rightDelim = rd;
                 del->a = inner;
                 del->srcStart = atomStart;
+                del->leftDelimEnd = ldEnd;
+                del->rightDelimStart = rdStart;
                 del->srcEnd = m_pos;
                 return del;
             }
@@ -1602,12 +1609,36 @@ void collectTargets(const NodePtr& node,
         }
 
         case Node::Kind::Delimited: {
-            const double leftW = (node->leftDelim == QStringLiteral("⟨") || node->leftDelim == QStringLiteral("⟩"))
-                                     ? std::max(5.5, ptSize * 0.42)
-                                     : ((node->leftDelim.isEmpty() || node->leftDelim == QStringLiteral("."))
-                                            ? 0.0
-                                            : std::max(4.5, ptSize * 0.32));
+            auto delimW = [&](const QString& d) {
+                if (d.isEmpty() || d == QStringLiteral(".")) return 0.0;
+                if (d == QStringLiteral("⟨") || d == QStringLiteral("⟩")) return std::max(5.5, ptSize * 0.42);
+                return std::max(4.5, ptSize * 0.32);
+            };
+            const double leftW = delimW(node->leftDelim);
+            const double rightW = delimW(node->rightDelim);
+            const double topY = baselineY - node->ascent + 1.0;
+            const double h = std::max(8.0, node->ascent + node->descent - 2.0);
+            if (leftW > 0.0 && node->leftDelimEnd > node->srcStart) {
+                MathSlotTarget lt;
+                lt.rect = QRectF(leftX, topY, leftW, h);
+                lt.srcStart = node->srcStart;
+                lt.srcEnd = node->leftDelimEnd;
+                lt.isSlot = false;
+                lt.removeWrapperStart = wrapStart;
+                lt.removeWrapperEnd = wrapEnd;
+                out.push_back(lt);
+            }
             collectTargets(node->a, leftX + leftW, baselineY, ptSize, out);
+            if (rightW > 0.0 && node->rightDelimStart >= 0 && node->srcEnd > node->rightDelimStart) {
+                MathSlotTarget rt;
+                rt.rect = QRectF(leftX + leftW + node->a->width, topY, rightW, h);
+                rt.srcStart = node->rightDelimStart;
+                rt.srcEnd = node->srcEnd;
+                rt.isSlot = false;
+                rt.removeWrapperStart = wrapStart;
+                rt.removeWrapperEnd = wrapEnd;
+                out.push_back(rt);
+            }
             return;
         }
 

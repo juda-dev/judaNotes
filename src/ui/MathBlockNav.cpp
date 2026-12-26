@@ -554,6 +554,71 @@ void snapSpanToBalancedLatex(const QString& s, int& startPos, int& endPos) {
                 }
             }
         }
+        // Balance \left ... \right pairs so selecting across an opening or closing paren never splits it!
+        {
+            int lrDepth = 0;
+            QVector<int> openLefts;
+            for (int i = startPos; i < endPos; ++i) {
+                if (s.at(i) != QLatin1Char('\\')) continue;
+                if (s.mid(i).startsWith(QStringLiteral("\\left"))) {
+                    openLefts.push_back(i);
+                    ++lrDepth;
+                    i += 4;
+                } else if (s.mid(i).startsWith(QStringLiteral("\\right"))) {
+                    int after = i + 6;
+                    if (after < s.size() && s.at(after) == QLatin1Char('\\')) {
+                        ++after;
+                        if (after < s.size() && s.at(after).isLetter()) {
+                            while (after < s.size() && s.at(after).isLetter()) ++after;
+                        } else if (after < s.size()) {
+                            ++after;
+                        }
+                    } else if (after < s.size()) {
+                        ++after;
+                    }
+                    if (lrDepth == 0) {
+                        // Unmatched \right inside [startPos, endPos): expand startPos back to its matching \left!
+                        int bal = 0;
+                        int matchedLeft = -1;
+                        for (int k = i - 1; k >= 0; --k) {
+                            if (s.at(k) != QLatin1Char('\\')) continue;
+                            if (s.mid(k).startsWith(QStringLiteral("\\right"))) {
+                                ++bal;
+                            } else if (s.mid(k).startsWith(QStringLiteral("\\left"))) {
+                                if (bal == 0) {
+                                    matchedLeft = k;
+                                    break;
+                                }
+                                --bal;
+                            }
+                        }
+                        if (matchedLeft >= 0 && matchedLeft < startPos) {
+                            startPos = matchedLeft;
+                            if (after > endPos) endPos = after;
+                            changed = true;
+                            break;
+                        }
+                    } else {
+                        --lrDepth;
+                        if (!openLefts.isEmpty()) openLefts.pop_back();
+                        // If the closing \right token itself was cut mid-delimiter, include it fully.
+                        if (after > endPos) {
+                            endPos = after;
+                            changed = true;
+                        }
+                    }
+                    i = after - 1;
+                }
+            }
+            if (!changed && !openLefts.isEmpty()) {
+                int afterRight = -1;
+                const int rPos = findMatchingRightDelim(s, openLefts.first(), afterRight);
+                if (rPos >= 0 && afterRight > endPos) {
+                    endPos = afterRight;
+                    changed = true;
+                }
+            }
+        }
         if (startPos > 0 && s.at(startPos - 1) == QLatin1Char('{') && endPos < s.size() && s.at(endPos) == QLatin1Char('}')) {
             const int pfx = expandPrefixBackwardPastCommand(s, startPos - 1);
             if (pfx < startPos - 1) {
@@ -1221,24 +1286,45 @@ void wrapSelectionOrAllInDelimiters(QPlainTextEdit* edit, const QString& openDel
     if (!edit) {
         return;
     }
+    const QString full = edit->toPlainText();
     QTextCursor cur = edit->textCursor();
     QString sel = cur.selectedText();
     if (!sel.isEmpty() && sel != QStringLiteral("\\slot")) {
+        int rs = cur.selectionStart();
+        int re = cur.selectionEnd();
+        snapSpanToBalancedLatex(full, rs, re);
+        // Never leave trailing spaces inside the new closing delimiter (keep 'i' / operators cleanly outside).
+        while (re > rs && full.at(re - 1).isSpace()) --re;
+        while (rs < re && full.at(rs).isSpace()) ++rs;
+        const QString balancedSel = full.mid(rs, re - rs);
+        const QString wrapped = openDelim + balancedSel + closeDelim;
         cur.beginEditBlock();
-        cur.insertText(openDelim + sel + closeDelim);
+        cur.setPosition(rs);
+        cur.setPosition(re, QTextCursor::KeepAnchor);
+        cur.insertText(wrapped);
         cur.endEditBlock();
+        // Keep the wrapped group selected so the user can immediately chain an exponent (xⁿ) or color!
+        QTextCursor nextCur = edit->textCursor();
+        nextCur.setPosition(rs);
+        nextCur.setPosition(rs + wrapped.size(), QTextCursor::KeepAnchor);
+        edit->setTextCursor(nextCur);
         edit->setFocus();
         return;
     }
-    const QString raw = edit->toPlainText().trimmed();
+    const QString raw = full.trimmed();
     if (raw.isEmpty()) {
         insertSnippet(edit, openDelim + QStringLiteral("\\slot") + closeDelim);
         return;
     }
+    const QString wrapped = openDelim + raw + closeDelim;
     cur.beginEditBlock();
     cur.select(QTextCursor::Document);
-    cur.insertText(openDelim + raw + closeDelim);
+    cur.insertText(wrapped);
     cur.endEditBlock();
+    QTextCursor nextCur = edit->textCursor();
+    nextCur.setPosition(0);
+    nextCur.setPosition(wrapped.size(), QTextCursor::KeepAnchor);
+    edit->setTextCursor(nextCur);
     edit->setFocus();
 }
 

@@ -526,7 +526,17 @@ void snapSpanToBalancedLatex(const QString& s, int& startPos, int& endPos) {
                 if (depth == 0) {
                     const int openIdx = findMatchingOpenBraceBackward(s, i);
                     if (openIdx >= 0 && openIdx < startPos) {
-                        startPos = expandPrefixBackwardPastCommand(s, openIdx);
+                        const int pfx = expandPrefixBackwardPastCommand(s, openIdx);
+                        const QString pfxSlice = (pfx >= 0 && pfx < openIdx) ? s.mid(pfx, openIdx - pfx) : QString();
+                        const bool isColorWrap = pfxSlice.startsWith(QStringLiteral("\\color{")) ||
+                                                 pfxSlice.startsWith(QStringLiteral("\\textcolor{"));
+                        // If user selected just the interior of \color{#hex}{...} plus its trailing '}', trim '}' instead of swallowing \color!
+                        if (isColorWrap && endPos == i + 1) {
+                            endPos = i;
+                            changed = true;
+                            break;
+                        }
+                        startPos = pfx;
                         changed = true;
                         break;
                     }
@@ -621,7 +631,11 @@ void snapSpanToBalancedLatex(const QString& s, int& startPos, int& endPos) {
         }
         if (startPos > 0 && s.at(startPos - 1) == QLatin1Char('{') && endPos < s.size() && s.at(endPos) == QLatin1Char('}')) {
             const int pfx = expandPrefixBackwardPastCommand(s, startPos - 1);
-            if (pfx < startPos - 1) {
+            const QString pfxSlice = (pfx >= 0 && pfx < startPos - 1) ? s.mid(pfx, (startPos - 1) - pfx) : QString();
+            const bool isColorWrap = pfxSlice.startsWith(QStringLiteral("\\color{")) ||
+                                     pfxSlice.startsWith(QStringLiteral("\\textcolor{"));
+            // Never swallow a \color{#hex}{...} wrapper when selecting its inner symbol/sign (e.g. '-' or 'i').
+            if (!isColorWrap && pfx < startPos - 1) {
                 startPos = pfx;
                 ++endPos;
                 changed = true;
@@ -1123,13 +1137,211 @@ bool eraseBlockOrSelection(QPlainTextEdit* edit) {
 
     const QString sel = cur.selectedText();
     if (cur.hasSelection() && sel != QStringLiteral("\\slot")) {
-        delStart = cur.selectionStart();
-        delEnd = cur.selectionEnd();
+        const int selS = cur.selectionStart();
+        const int selE = cur.selectionEnd();
+        const QString trimSel = sel.trimmed();
+
+        // Case A: User selected ONLY an opening \leftX or closing \rightX delimiter ->
+        // unwrap the matching pair cleanly while keeping its inner content intact!
+        if (trimSel.startsWith(QStringLiteral("\\left")) && !trimSel.contains(QStringLiteral("\\right"))) {
+            const int lPos = txt.indexOf(QStringLiteral("\\left"), selS);
+            int afterRight = -1;
+            const int rPos = (lPos >= 0 && lPos < selE) ? findMatchingRightDelim(txt, lPos, afterRight) : -1;
+            if (lPos >= 0 && rPos > lPos && afterRight > rPos) {
+                int afterLeft = lPos + 5;
+                if (afterLeft < txt.size() && txt.at(afterLeft) == QLatin1Char('\\')) {
+                    ++afterLeft;
+                    if (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) {
+                        while (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) ++afterLeft;
+                    } else if (afterLeft < txt.size()) {
+                        ++afterLeft;
+                    }
+                } else if (afterLeft < txt.size()) {
+                    ++afterLeft;
+                }
+                const QString inner = txt.mid(afterLeft, rPos - afterLeft);
+                cur.beginEditBlock();
+                cur.setPosition(lPos);
+                cur.setPosition(afterRight, QTextCursor::KeepAnchor);
+                cur.insertText(inner);
+                cur.endEditBlock();
+                cur.setPosition(lPos);
+                edit->setTextCursor(cur);
+                edit->setFocus();
+                return true;
+            }
+        }
+        if (trimSel.startsWith(QStringLiteral("\\right")) && !trimSel.contains(QStringLiteral("\\left"))) {
+            const int rPos = txt.indexOf(QStringLiteral("\\right"), selS);
+            if (rPos >= 0 && rPos < selE) {
+                int bal = 0;
+                int lPos = -1;
+                for (int k = rPos - 1; k >= 0; --k) {
+                    if (txt.at(k) != QLatin1Char('\\')) continue;
+                    if (txt.mid(k).startsWith(QStringLiteral("\\right"))) ++bal;
+                    else if (txt.mid(k).startsWith(QStringLiteral("\\left"))) {
+                        if (bal == 0) { lPos = k; break; }
+                        --bal;
+                    }
+                }
+                int afterRight = -1;
+                if (lPos >= 0 && findMatchingRightDelim(txt, lPos, afterRight) == rPos) {
+                    int afterLeft = lPos + 5;
+                    if (afterLeft < txt.size() && txt.at(afterLeft) == QLatin1Char('\\')) {
+                        ++afterLeft;
+                        if (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) {
+                            while (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) ++afterLeft;
+                        } else if (afterLeft < txt.size()) {
+                            ++afterLeft;
+                        }
+                    } else if (afterLeft < txt.size()) {
+                        ++afterLeft;
+                    }
+                    const QString inner = txt.mid(afterLeft, rPos - afterLeft);
+                    cur.beginEditBlock();
+                    cur.setPosition(lPos);
+                    cur.setPosition(afterRight, QTextCursor::KeepAnchor);
+                    cur.insertText(inner);
+                    cur.endEditBlock();
+                    cur.setPosition(lPos + inner.size());
+                    edit->setTextCursor(cur);
+                    edit->setFocus();
+                    return true;
+                }
+            }
+        }
+
+        delStart = selS;
+        delEnd = selE;
         if (delStart > 0 && delEnd < txt.size() &&
             txt.at(delStart - 1) == QLatin1Char('{') && txt.at(delEnd) == QLatin1Char('}')) {
-            replaceWithSlot = true;
+            const int openBrace = delStart - 1;
+            const int pfx = expandPrefixBackwardPastCommand(txt, openBrace);
+            const QString pfxSlice = (pfx >= 0 && pfx < openBrace) ? txt.mid(pfx, openBrace - pfx) : QString();
+            const bool isColorWrap = pfxSlice.startsWith(QStringLiteral("\\color{")) ||
+                                     pfxSlice.startsWith(QStringLiteral("\\textcolor{"));
+            if (isColorWrap) {
+                // Deleting the entire content of \color{#hex}{...} removes the wrapper cleanly (zero orphaned braces!).
+                delStart = pfx;
+                delEnd = delEnd + 1;
+                replaceWithSlot = false;
+            } else {
+                replaceWithSlot = true;
+            }
         }
     } else {
+        // Case B: Cursor is inside an empty block or selecting \slot inside a wrapper ->
+        // delete the entire enclosing empty wrapper cleanly (zero leftover {}, ^{}, \color{}{}, \left(\right))!
+        const int probePos = cur.hasSelection() ? cur.selectionStart() : cur.position();
+        // B1: Direct check for enclosing {...} including \color{#hex}{...} (which findInnerSubBlock skips).
+        {
+            int depth = 0;
+            int openBrace = -1;
+            for (int k = probePos - 1; k >= 0; --k) {
+                if (txt.at(k) == QLatin1Char('}') && (k == 0 || txt.at(k - 1) != QLatin1Char('\\'))) {
+                    ++depth;
+                } else if (txt.at(k) == QLatin1Char('{') && (k == 0 || txt.at(k - 1) != QLatin1Char('\\'))) {
+                    if (depth == 0) {
+                        openBrace = k;
+                        break;
+                    }
+                    --depth;
+                }
+            }
+            if (openBrace >= 0) {
+                const int closeBrace = findMatchingBraceClose(txt, openBrace);
+                if (closeBrace >= probePos) {
+                    const QString body = txt.mid(openBrace + 1, closeBrace - openBrace - 1).trimmed();
+                    if (body.isEmpty() || body == QStringLiteral("\\slot")) {
+                        int wrapStart = expandPrefixBackwardPastCommand(txt, openBrace);
+                        int wrapEnd = closeBrace + 1;
+                        bool canRemove = true;
+                        // For \frac{\slot}{\slot}, only delete the whole \frac when BOTH args are empty.
+                        if (wrapEnd < txt.size() && txt.at(wrapEnd) == QLatin1Char('{')) {
+                            const int sibClose = findMatchingBraceClose(txt, wrapEnd);
+                            if (sibClose > wrapEnd) {
+                                const QString sibBody = txt.mid(wrapEnd + 1, sibClose - wrapEnd - 1).trimmed();
+                                if (sibBody.isEmpty() || sibBody == QStringLiteral("\\slot")) {
+                                    wrapEnd = sibClose + 1;
+                                } else {
+                                    canRemove = false;
+                                }
+                            }
+                        }
+                        if (canRemove && wrapStart >= 0 && wrapEnd > wrapStart) {
+                            cur.beginEditBlock();
+                            cur.setPosition(wrapStart);
+                            cur.setPosition(wrapEnd, QTextCursor::KeepAnchor);
+                            cur.removeSelectedText();
+                            cur.endEditBlock();
+                            cur.setPosition(wrapStart);
+                            edit->setTextCursor(cur);
+                            edit->setFocus();
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        OpenMathBlock inner;
+        int closePos = -1;
+        int afterPos = -1;
+        if (findInnerSubBlock(txt, probePos, inner, closePos, afterPos) ||
+            (cur.hasSelection() && findInnerSubBlock(txt, cur.selectionEnd(), inner, closePos, afterPos))) {
+            bool isEffectivelyEmpty = false;
+            int wrapStart = -1;
+            int wrapEnd = -1;
+            if (inner.kind == OpenMathBlock::Kind::Brace) {
+                const QString body = txt.mid(inner.openPos + 1, closePos - inner.openPos - 1).trimmed();
+                if (body.isEmpty() || body == QStringLiteral("\\slot")) {
+                    isEffectivelyEmpty = true;
+                    wrapStart = expandPrefixBackwardPastCommand(txt, inner.openPos);
+                    wrapEnd = closePos + 1;
+                    // For \frac{\slot}{\slot} or \frac{}{\slot}, only delete the whole \frac when BOTH args are empty.
+                    if (wrapEnd < txt.size() && txt.at(wrapEnd) == QLatin1Char('{')) {
+                        const int sibClose = findMatchingBraceClose(txt, wrapEnd);
+                        if (sibClose > wrapEnd) {
+                            const QString sibBody = txt.mid(wrapEnd + 1, sibClose - wrapEnd - 1).trimmed();
+                            if (sibBody.isEmpty() || sibBody == QStringLiteral("\\slot")) {
+                                wrapEnd = sibClose + 1;
+                            } else {
+                                isEffectivelyEmpty = false;
+                            }
+                        }
+                    }
+                }
+            } else if (inner.kind == OpenMathBlock::Kind::LeftRight) {
+                int afterLeft = inner.openPos + 5;
+                if (afterLeft < txt.size() && txt.at(afterLeft) == QLatin1Char('\\')) {
+                    ++afterLeft;
+                    if (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) {
+                        while (afterLeft < txt.size() && txt.at(afterLeft).isLetter()) ++afterLeft;
+                    } else if (afterLeft < txt.size()) {
+                        ++afterLeft;
+                    }
+                } else if (afterLeft < txt.size()) {
+                    ++afterLeft;
+                }
+                const QString body = txt.mid(afterLeft, closePos - afterLeft).trimmed();
+                if (body.isEmpty() || body == QStringLiteral("\\slot")) {
+                    isEffectivelyEmpty = true;
+                    wrapStart = inner.openPos;
+                    wrapEnd = afterPos;
+                }
+            }
+            if (isEffectivelyEmpty && wrapStart >= 0 && wrapEnd > wrapStart) {
+                cur.beginEditBlock();
+                cur.setPosition(wrapStart);
+                cur.setPosition(wrapEnd, QTextCursor::KeepAnchor);
+                cur.removeSelectedText();
+                cur.endEditBlock();
+                cur.setPosition(wrapStart);
+                edit->setTextCursor(cur);
+                edit->setFocus();
+                return true;
+            }
+        }
+
         int endPos = cur.hasSelection() ? cur.selectionEnd() : cur.position();
         while (endPos > 0 && txt.at(endPos - 1).isSpace()) {
             --endPos;

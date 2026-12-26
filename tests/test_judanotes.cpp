@@ -7485,6 +7485,105 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testDelimitedParenSelectionAndBalancedWrap\n";
     }
 
+    // Verify selecting '-' inside \color{#2b4c7e}{-} preserves the color wrapper (so replacing '-' with '+'
+    // keeps its color!), erasing inside an empty block or \color wrapper deletes cleanly with ZERO open braces,
+    // and erasing a single \left( or \right) delimiter unwraps the pair cleanly while preserving inner content!
+    {
+        // 1) snapSpanToBalancedLatex NEVER swallows \color{#hex}{...} when selecting inner '-'
+        const QString src = QStringLiteral("\\color{#c85a48}{i}\\color{#2b4c7e}{-}\\left(1 + t^{2}\\right)");
+        const int minusPos = src.indexOf(QLatin1Char('-'));
+        REQUIRE(minusPos > 0);
+        int s1 = minusPos;
+        int e1 = minusPos + 1;
+        mathnav::snapSpanToBalancedLatex(src, s1, e1);
+        REQUIRE(src.mid(s1, e1 - s1) == QStringLiteral("-"));
+
+        // Even if drag slightly included the closing '}' of \color{#2b4c7e}{-}, trim '}' instead of swallowing \color!
+        int s2 = minusPos;
+        int e2 = minusPos + 2;
+        mathnav::snapSpanToBalancedLatex(src, s2, e2);
+        REQUIRE(src.mid(s2, e2 - s2) == QStringLiteral("-"));
+
+        // Replacing '-' with '+' preserves \color{#2b4c7e}{+}!
+        HandwritingRecognizer hw;
+        MathRecognizer mr;
+        FormulaBuilderBar fb(&hw, &mr);
+        auto* edit = fb.latexEdit();
+        edit->setPlainText(src);
+        {
+            QTextCursor c = edit->textCursor();
+            c.setPosition(s1);
+            c.setPosition(e1, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        edit->insertPlainText(QStringLiteral("+"));
+        REQUIRE(edit->toPlainText().contains(QStringLiteral("\\color{#2b4c7e}{+}")));
+
+        // 2) Erasing the entire interior of \color{#2b4c7e}{-} deletes the whole \color wrapper (no empty braces!)
+        edit->setPlainText(src);
+        {
+            QTextCursor c = edit->textCursor();
+            c.setPosition(minusPos);
+            c.setPosition(minusPos + 1, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        REQUIRE(mathnav::eraseBlockOrSelection(edit));
+        REQUIRE(!edit->toPlainText().contains(QStringLiteral("\\color{#2b4c7e}")));
+        REQUIRE(!edit->toPlainText().contains(QStringLiteral("{}")));
+        REQUIRE(edit->toPlainText() == QStringLiteral("\\color{#c85a48}{i}\\left(1 + t^{2}\\right)"));
+
+        // 3) Erasing inside an empty \color{#2b4c7e}{\slot} or empty ^{\slot} removes the whole wrapper cleanly!
+        edit->setPlainText(QStringLiteral("a\\color{#2b4c7e}{\\slot}b"));
+        {
+            const int sp = edit->toPlainText().indexOf(QStringLiteral("\\slot"));
+            QTextCursor c = edit->textCursor();
+            c.setPosition(sp);
+            c.setPosition(sp + 5, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        REQUIRE(mathnav::eraseBlockOrSelection(edit));
+        REQUIRE(edit->toPlainText() == QStringLiteral("ab"));
+
+        edit->setPlainText(QStringLiteral("x^{\\slot}+1"));
+        {
+            const int sp = edit->toPlainText().indexOf(QStringLiteral("\\slot"));
+            QTextCursor c = edit->textCursor();
+            c.setPosition(sp);
+            c.setPosition(sp + 5, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        REQUIRE(mathnav::eraseBlockOrSelection(edit));
+        REQUIRE(edit->toPlainText() == QStringLiteral("x+1"));
+
+        // 4) Erasing a selected opening \left( or closing \right) unwraps the pair cleanly keeping inner content!
+        const QString wrapped = QStringLiteral("2\\left(1 + t^{2}\\right)j");
+        edit->setPlainText(wrapped);
+        {
+            const int rp = wrapped.indexOf(QStringLiteral("\\right)"));
+            QTextCursor c = edit->textCursor();
+            c.setPosition(rp);
+            c.setPosition(rp + 7, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        REQUIRE(mathnav::eraseBlockOrSelection(edit));
+        REQUIRE(edit->toPlainText() == QStringLiteral("21 + t^{2}j"));
+        REQUIRE(!edit->toPlainText().contains(QStringLiteral("\\left")));
+        REQUIRE(!edit->toPlainText().contains(QStringLiteral("\\right")));
+
+        edit->setPlainText(wrapped);
+        {
+            const int lp = wrapped.indexOf(QStringLiteral("\\left("));
+            QTextCursor c = edit->textCursor();
+            c.setPosition(lp);
+            c.setPosition(lp + 6, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c);
+        }
+        REQUIRE(mathnav::eraseBlockOrSelection(edit));
+        REQUIRE(edit->toPlainText() == QStringLiteral("21 + t^{2}j"));
+
+        std::cout << "[PASS] testColorSignSelectionAndSmartEmptyErase\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

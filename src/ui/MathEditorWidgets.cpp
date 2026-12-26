@@ -225,7 +225,27 @@ int findNearestLeafIndex(const QVector<MathSlotTarget>& leaves, const QPointF& p
     if (bestIdx >= 0) {
         return bestIdx;
     }
-    // 2) Tiny 1.5 pt tolerance for thin symbols like ')', '|', '-', ','.
+    // 2) Vertical-column priority for short horizontal operators ('-', '+', '=', '·', ',') so clicking
+    // slightly above or below a minus sign hits '-' cleanly instead of jumping sideways to tall 'i'!
+    double bestColDist = 1e18;
+    double bestColArea = 1e18;
+    for (int i = 0; i < leaves.size(); ++i) {
+        const QRectF& r = leaves[i].rect;
+        if (pt.x() >= r.left() - 1.5 && pt.x() <= r.right() + 1.5 &&
+            pt.y() >= r.top() - 9.0 && pt.y() <= r.bottom() + 9.0) {
+            const double dx = std::abs(pt.x() - r.center().x());
+            const double area = r.width() * r.height();
+            if (dx < bestColDist - 0.1 || (std::abs(dx - bestColDist) <= 0.1 && area < bestColArea)) {
+                bestColDist = dx;
+                bestColArea = area;
+                bestIdx = i;
+            }
+        }
+    }
+    if (bestIdx >= 0) {
+        return bestIdx;
+    }
+    // 3) Tiny 1.5 pt tolerance for thin symbols like ')', '|', '-', ','.
     for (int i = 0; i < leaves.size(); ++i) {
         if (leaves[i].rect.adjusted(-1.5, -1.5, 1.5, 1.5).contains(pt)) {
             const double area = leaves[i].rect.width() * leaves[i].rect.height();
@@ -514,11 +534,25 @@ void MathPreviewWidget::updateHoverAt(QPointF widgetPt) {
     int bestIdx = -1;
     double bestArea = 1e18;
     for (int i = 0; i < leaves.size(); ++i) {
-        if (leaves[i].rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pt)) {
+        if (leaves[i].rect.contains(pt)) {
             const double area = leaves[i].rect.width() * leaves[i].rect.height();
             if (area < bestArea) {
                 bestArea = area;
                 bestIdx = i;
+            }
+        }
+    }
+    if (bestIdx < 0) {
+        double bestColDist = 1e18;
+        for (int i = 0; i < leaves.size(); ++i) {
+            const QRectF& r = leaves[i].rect;
+            if (pt.x() >= r.left() - 1.5 && pt.x() <= r.right() + 1.5 &&
+                pt.y() >= r.top() - 9.0 && pt.y() <= r.bottom() + 9.0) {
+                const double dx = std::abs(pt.x() - r.center().x());
+                if (dx < bestColDist) {
+                    bestColDist = dx;
+                    bestIdx = i;
+                }
             }
         }
     }

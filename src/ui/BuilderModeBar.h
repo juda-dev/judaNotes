@@ -49,6 +49,11 @@ public:
                       bool editMode);
 
     QString resultLatex() const;
+    QString rawLatexText() const;
+    int cursorPosition() const;
+    void restoreCursorPosition(int pos);
+    QString fontFamily() const { return m_fontFamily; }
+    QColor baseInkColor() const { return m_baseInkColor; }
     double selectedFontSize() const { return m_fontSizePt; }
     bool isEditMode() const { return m_editMode; }
     bool isInkPadVisible() const;
@@ -140,6 +145,12 @@ public:
                       bool editMode);
 
     TextItem resultTextItem(const QPointF& anchorPos = QPointF()) const;
+    int cursorPosition() const;
+    void restoreCursorPosition(int pos);
+    QString fontFamily() const { return m_fontFamily; }
+    QColor baseInkColor() const { return m_baseInkColor; }
+    QColor activeColor() const { return m_activeColor; }
+    void setActiveColor(const QColor& col);
     double selectedFontSize() const { return m_fontSizePt; }
     bool isEditMode() const { return m_editMode; }
     bool isInkPadVisible() const;
@@ -219,6 +230,9 @@ public:
     void setOriginPage(const QPointF& originPage);
     PlaneItem resultPlane() const { return m_plane; }
     bool isEditMode() const { return m_editMode; }
+    double targetSpanPt() const { return m_targetSpanPt; }
+    bool hasCustomTicks(int axisIdx) const { return (axisIdx >= 0 && axisIdx < 3) ? m_customTicks[axisIdx] : false; }
+    void restoreSessionMeta(double targetSpanPt, const bool customTicks[3]);
     QWidget* inspectorWidget() const { return m_inspectorPanel; }
 
     void applyQuickTickList(int axisIdx, const QString& csvValues);

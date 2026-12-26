@@ -7082,6 +7082,153 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testPdfThumbnailPanelToggleAndPinCapture\n";
     }
 
+    // Verify per-tab Builder Mode session persistence across notebook tab switches
+    // (Formula, Text with rich color spans, and Plane with custom points + open drawer + staged pieces + cursor).
+    {
+        QTemporaryDir td;
+        REQUIRE(td.isValid());
+        const QString pA = td.filePath(QStringLiteral("tab_a.jdnote"));
+        const QString pB = td.filePath(QStringLiteral("tab_b.jdnote"));
+        const QString pC = td.filePath(QStringLiteral("tab_c.jdnote"));
+        for (const QPair<QString, QString>& pair : {QPair{pA, QStringLiteral("Tab A")},
+                                                     QPair{pB, QStringLiteral("Tab B")},
+                                                     QPair{pC, QStringLiteral("Tab C")}}) {
+            Notebook nb;
+            nb.title = pair.second;
+            nb.pages.push_back(Page{});
+            QString err;
+            REQUIRE(NotebookIO::saveNotebook(pair.first, nb, &err));
+        }
+
+        MainWindow win;
+        win.resize(1366, 768);
+        win.openNotebookFile(pA);
+        const int idxA = win.activeTabIndex();
+        win.openNotebookFile(pB);
+        const int idxB = win.activeTabIndex();
+        win.openNotebookFile(pC);
+        const int idxC = win.activeTabIndex();
+        REQUIRE(idxA >= 0 && idxB >= 0 && idxC >= 0 && idxA != idxB && idxB != idxC);
+        win.switchToTab(idxA); // Tab A
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* fb = win.formulaBuilderBar();
+        auto* tb = win.textBuilderBar();
+        auto* pb = win.planeBuilderBar();
+        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
+        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
+        REQUIRE(canvas && fb && tb && pb && actFormula && actText && actPlane);
+
+        // 1) In Tab A: open Formula Builder, stage 1 formula, write a 2nd draft, move cursor, open Templates drawer
+        actFormula->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        fb->selectFontSizePreset(19.0);
+        fb->setLatexText(QStringLiteral("\\frac{x+1}{y-2}"));
+        auto* btnCommitFb = fb->findChild<QPushButton*>(QStringLiteral("btnBuilderCommit"));
+        REQUIRE(btnCommitFb != nullptr);
+        btnCommitFb->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->builderStagedPieces().size() == 1);
+        fb->setLatexText(QStringLiteral("z^2 + 3"));
+        fb->restoreCursorPosition(4);
+        auto* btnTpl = fb->findChild<QToolButton*>(QStringLiteral("btnFbTemplatesDrawer"));
+        REQUIRE(btnTpl != nullptr);
+        btnTpl->click();
+        QApplication::processEvents();
+        REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
+
+        // 2) Switch to Tab B: builder must hide cleanly so Tab B is unobstructed
+        win.switchToTab(idxB);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(!canvas->isBuilderOverlayActive());
+        REQUIRE(!win.builderDrawerWidget()->isVisible());
+
+        // 3) In Tab B: open Text Builder, enter colored text draft
+        actText->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        TextItem seed;
+        seed.text = QStringLiteral("Nota temporal");
+        TextColorSpan span;
+        span.start = 5;
+        span.length = 8;
+        span.color = QColor(200, 90, 72);
+        seed.colorSpans.push_back(span);
+        tb->setFromTextItem(seed);
+        tb->restoreCursorPosition(4);
+        QApplication::processEvents();
+
+        // 4) Switch to Tab C: open Plane Builder in 3D with a custom point
+        win.switchToTab(idxC);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        actPlane->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        pb->addCoordinatePoint(2.0, 3.0, 0.0, QStringLiteral("P1"), true);
+        QApplication::processEvents();
+
+        // 5) Performance & fidelity: cycle back through A -> B -> C -> A
+        QElapsedTimer et;
+        et.start();
+        for (int k = 0; k < 4; ++k) {
+            win.switchToTab(idxA);
+            win.switchToTab(idxB);
+            win.switchToTab(idxC);
+        }
+        win.switchToTab(idxA);
+        QApplication::processEvents();
+        const qint64 ms = et.elapsed();
+
+        // Verify Tab A restored Formula Builder EXACTLY (draft, cursor, font size, staged piece, drawer!)
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(canvas->isBuilderOverlayActive());
+        REQUIRE(fb->rawLatexText() == QStringLiteral("z^2 + 3"));
+        REQUIRE(fb->cursorPosition() == 4);
+        REQUIRE(std::abs(fb->selectedFontSize() - 19.0) < 0.25);
+        REQUIRE(canvas->builderStagedPieces().size() == 1);
+        REQUIRE(win.builderDrawerWidget() && win.builderDrawerWidget()->isVisible());
+
+        // Verify Tab B restored Text Builder EXACTLY (rich color span & cursor!)
+        win.switchToTab(idxB);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        const TextItem restoredText = tb->resultTextItem();
+        REQUIRE(restoredText.text == QStringLiteral("Nota temporal"));
+        REQUIRE(tb->cursorPosition() == 4);
+        REQUIRE(!restoredText.colorSpans.isEmpty());
+
+        // Verify Tab C restored Plane Builder EXACTLY (plotted point preserved!)
+        win.switchToTab(idxC);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 3);
+        REQUIRE(pb->resultPlane().points.size() == 1);
+        REQUIRE(pb->resultPlane().points[0].label == QStringLiteral("P1"));
+
+        // Verify accepting in Tab A commits BOTH staged+active formulas and stays closed after switching back
+        win.switchToTab(idxA);
+        QApplication::processEvents();
+        auto* btnAcceptFb = fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"));
+        REQUIRE(btnAcceptFb != nullptr);
+        btnAcceptFb->click();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+        win.switchToTab(idxB);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2); // Tab B's Text Builder STILL open!
+        win.switchToTab(idxA);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 0); // Tab A stays closed!
+
+        std::cout << "[PASS] testBuilderSessionPersistsAcrossTabSwitches (13 switches=" << ms << "ms)\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

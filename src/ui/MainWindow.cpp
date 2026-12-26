@@ -2006,10 +2006,18 @@ QString MainWindow::formatTabTooltip(int index) const {
     }
     const int pages = tab.notebook ? static_cast<int>(tab.notebook->pages.size()) : 0;
     const QString pathStr = tab.filePath.isEmpty() ? QStringLiteral("Sin guardar") : tab.filePath;
-    return QStringLiteral("%1\n%2 página(s)%3")
+    QString builderNote;
+    switch (tab.builderState.mode) {
+    case BuilderMode::Formula: builderNote = QStringLiteral(" · Borrador: Fórmulas"); break;
+    case BuilderMode::Text:    builderNote = QStringLiteral(" · Borrador: Texto"); break;
+    case BuilderMode::Plane:   builderNote = QStringLiteral(" · Borrador: Planos"); break;
+    case BuilderMode::None:    break;
+    }
+    return QStringLiteral("%1\n%2 página(s)%3%4")
         .arg(pathStr)
         .arg(pages)
-        .arg(tab.dirty ? QStringLiteral(" · Cambios sin guardar") : QString());
+        .arg(tab.dirty ? QStringLiteral(" · Cambios sin guardar") : QString())
+        .arg(builderNote);
 }
 
 void MainWindow::syncTabBarSizing() {
@@ -2393,9 +2401,6 @@ void MainWindow::switchToTab(int index) {
     if (m_switchingTabs) {
         return;
     }
-    if (m_builderMode != BuilderMode::None) {
-        exitBuilderMode();
-    }
     const OpenNotebookTab& targetTab = m_tabs[index];
     if (index == m_activeTab &&
         ((targetTab.isLauncher && m_centralStack && m_centralStack->currentWidget() == m_newTabHub) ||
@@ -2411,11 +2416,20 @@ void MainWindow::switchToTab(int index) {
     m_switchingTabs = true;
     m_thumbRefreshTimer.stop();
     if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_activeTab != index && !m_tabs[m_activeTab].isLauncher) {
+        captureActiveTabBuilderState(m_tabs[m_activeTab]);
         m_canvas->flushPendingEdits();
         captureActiveTabViewState();
         if (m_tabs[m_activeTab].dirty && !m_tabs[m_activeTab].filePath.isEmpty()) {
             saveTab(m_activeTab, false, false);
         }
+    } else if (m_builderMode != BuilderMode::None) {
+        // Hide current overlay/dock cleanly without mutating the target tab's saved draft.
+        m_builderMode = BuilderMode::None;
+        m_builderReplaceIds.clear();
+        m_builderStagedPieces.clear();
+        closeBuilderDrawer();
+        if (m_builderDockHost) m_builderDockHost->setVisible(false);
+        m_canvas->clearBuilderOverlay();
     }
 
     m_activeTab = index;
@@ -2443,6 +2457,7 @@ void MainWindow::switchToTab(int index) {
             nextTab.openAtEndPending = false;
             m_canvas->scrollToNotebookEnd();
         }
+        restoreActiveTabBuilderState(nextTab);
         if (m_fsModel && m_treeView && !nextTab.filePath.isEmpty()) {
             const QModelIndex fileIdx = m_fsModel->index(nextTab.filePath);
             if (fileIdx.isValid()) {
@@ -3700,12 +3715,8 @@ void MainWindow::setupBuilderWorkspace() {
     });
 }
 
-void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
+void MainWindow::showBuilderDrawer(QWidget* content, const QString& title) {
     if (!m_builderDrawer || !m_builderDrawerStack || !content) {
-        return;
-    }
-    if (m_builderDrawer->isVisible() && m_activeDrawerContent == content) {
-        closeBuilderDrawer();
         return;
     }
     m_activeDrawerContent = content;
@@ -3717,6 +3728,150 @@ void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
         const bool isPlaneInspector = (m_planeBuilderBar && content == m_planeBuilderBar->inspectorWidget());
         const int drW = isPlaneInspector ? 302 : 268;
         m_workspaceSplitter->setSizes({std::max(400, totalW - drW), drW});
+    }
+    auto syncBtn = [this, content](const QString& objName, QWidget* matchWidget) {
+        if (auto* btn = findChild<QToolButton*>(objName)) {
+            const QSignalBlocker blk(btn);
+            btn->setChecked(matchWidget && content == matchWidget);
+        }
+    };
+    syncBtn(QStringLiteral("btnFbTemplatesDrawer"), m_formulaBuilderBar ? m_formulaBuilderBar->templatesWidget() : nullptr);
+    syncBtn(QStringLiteral("btnFbSymbolsDrawer"), m_formulaBuilderBar ? m_formulaBuilderBar->symbolsWidget() : nullptr);
+    syncBtn(QStringLiteral("btnTbSymbolsDrawer"), m_textBuilderBar ? m_textBuilderBar->symbolsWidget() : nullptr);
+    syncBtn(QStringLiteral("btnPbInspectorDrawer"), m_planeBuilderBar ? m_planeBuilderBar->inspectorWidget() : nullptr);
+}
+
+void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
+    if (!m_builderDrawer || !m_builderDrawerStack || !content) {
+        return;
+    }
+    if (m_builderDrawer->isVisible() && m_activeDrawerContent == content) {
+        closeBuilderDrawer();
+        return;
+    }
+    showBuilderDrawer(content, title);
+}
+
+void MainWindow::captureActiveTabBuilderState(OpenNotebookTab& tab) {
+    BuilderSessionState st;
+    if (m_builderMode == BuilderMode::None || !m_canvas) {
+        tab.builderState = st;
+        return;
+    }
+    st.mode = m_builderMode;
+    st.pageIdx = m_builderPageIdx;
+    st.replaceIds = m_builderReplaceIds;
+    st.anchor = m_canvas->builderOverlayAnchor();
+    const auto liveStaged = m_canvas->builderStagedPieces();
+    st.stagedPieces = liveStaged.isEmpty() ? m_builderStagedPieces : liveStaged;
+    if (m_builderDrawer && m_builderDrawer->isVisible() && m_activeDrawerContent) {
+        st.drawerContent = m_activeDrawerContent;
+        st.drawerTitle = m_lblBuilderDrawerTitle ? m_lblBuilderDrawerTitle->text() : QString();
+    }
+
+    if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar) {
+        st.editMode = m_formulaBuilderBar->isEditMode();
+        st.formulaLatex = m_formulaBuilderBar->rawLatexText();
+        st.formulaCursorPos = m_formulaBuilderBar->cursorPosition();
+        st.formulaFontFamily = m_formulaBuilderBar->fontFamily();
+        st.formulaBaseColor = m_formulaBuilderBar->baseInkColor();
+        st.formulaFontSizePt = m_formulaBuilderBar->selectedFontSize();
+        st.formulaInkVisible = m_formulaBuilderBar->isInkPadVisible();
+    } else if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
+        st.editMode = m_textBuilderBar->isEditMode();
+        st.textDraft = m_textBuilderBar->resultTextItem(st.anchor);
+        st.textCursorPos = m_textBuilderBar->cursorPosition();
+        st.textBaseColor = m_textBuilderBar->baseInkColor();
+        st.textActiveColor = m_textBuilderBar->activeColor();
+        st.textFontSizePt = m_textBuilderBar->selectedFontSize();
+        st.textInkVisible = m_textBuilderBar->isInkPadVisible();
+    } else if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
+        st.editMode = m_planeBuilderBar->isEditMode();
+        st.planeDraft = m_planeBuilderBar->resultPlane();
+        st.planeDraft.originPage = st.anchor;
+        st.planeTargetSpanPt = m_planeBuilderBar->targetSpanPt();
+        for (int i = 0; i < 3; ++i) {
+            st.planeCustomTicks[i] = m_planeBuilderBar->hasCustomTicks(i);
+        }
+    }
+
+    tab.builderState = std::move(st);
+
+    // Hide live UI & overlay while leaving tab.builderState intact for instant restore.
+    m_builderMode = BuilderMode::None;
+    m_builderReplaceIds.clear();
+    m_builderStagedPieces.clear();
+    closeBuilderDrawer();
+    if (m_builderDockHost) {
+        m_builderDockHost->setVisible(false);
+    }
+    m_canvas->clearBuilderOverlay();
+}
+
+void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab) {
+    const BuilderSessionState& st = tab.builderState;
+    if (st.mode == BuilderMode::None || !m_canvas || !tab.notebook || tab.notebook->pages.isEmpty()) {
+        m_builderMode = BuilderMode::None;
+        m_builderReplaceIds.clear();
+        m_builderStagedPieces.clear();
+        closeBuilderDrawer();
+        if (m_builderDockHost) {
+            m_builderDockHost->setVisible(false);
+        }
+        if (m_canvas) {
+            m_canvas->clearBuilderOverlay();
+        }
+        return;
+    }
+
+    const int maxPg = static_cast<int>(tab.notebook->pages.size()) - 1;
+    m_builderMode = st.mode;
+    m_builderPageIdx = std::clamp(st.pageIdx, 0, maxPg);
+    m_builderReplaceIds = st.replaceIds;
+    m_builderStagedPieces = st.stagedPieces;
+
+    m_canvas->setBuilderOverlayActive(true);
+    m_canvas->setBuilderExcludedItemIds(QSet<uint64_t>(m_builderReplaceIds.begin(), m_builderReplaceIds.end()));
+    m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, st.anchor);
+    m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+
+    if (st.mode == BuilderMode::Formula && m_formulaBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
+        m_builderDockHost->setVisible(true);
+        m_builderDockHost->updateGeometry();
+        m_formulaBuilderBar->beginSession(
+            st.formulaFontFamily.isEmpty() ? m_canvas->textFontFamily() : st.formulaFontFamily,
+            st.formulaBaseColor.isValid() ? st.formulaBaseColor : m_canvas->color(),
+            st.formulaFontSizePt > 0.0 ? st.formulaFontSizePt : 15.0,
+            st.formulaLatex,
+            st.editMode);
+        m_formulaBuilderBar->setInkPadVisible(st.formulaInkVisible);
+        m_formulaBuilderBar->restoreCursorPosition(st.formulaCursorPos);
+    } else if (st.mode == BuilderMode::Text && m_textBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_textBuilderBar);
+        m_builderDockHost->setVisible(true);
+        m_builderDockHost->updateGeometry();
+        m_textBuilderBar->beginSession(
+            !st.textDraft.fontFamily.isEmpty() ? st.textDraft.fontFamily : m_canvas->textFontFamily(),
+            st.textBaseColor.isValid() ? st.textBaseColor : m_canvas->color(),
+            st.textFontSizePt > 0.0 ? st.textFontSizePt : 15.0,
+            st.textDraft,
+            st.editMode);
+        m_textBuilderBar->setActiveColor(st.textActiveColor);
+        m_textBuilderBar->setInkPadVisible(st.textInkVisible);
+        m_textBuilderBar->restoreCursorPosition(st.textCursorPos);
+    } else if (st.mode == BuilderMode::Plane && m_planeBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
+        m_builderDockHost->setVisible(true);
+        m_builderDockHost->updateGeometry();
+        m_planeBuilderBar->beginSession(st.planeDraft, st.editMode);
+        m_planeBuilderBar->restoreSessionMeta(st.planeTargetSpanPt, st.planeCustomTicks);
+    }
+
+    if (st.drawerContent) {
+        showBuilderDrawer(st.drawerContent, st.drawerTitle);
+    } else {
+        closeBuilderDrawer();
     }
 }
 
@@ -4081,6 +4236,9 @@ void MainWindow::acceptBuilderMode() {
 }
 
 void MainWindow::exitBuilderMode() {
+    if (auto* tab = activeTab()) {
+        tab->builderState = BuilderSessionState{};
+    }
     m_builderMode = BuilderMode::None;
     m_builderReplaceIds.clear();
     m_builderStagedPieces.clear();
@@ -4090,6 +4248,9 @@ void MainWindow::exitBuilderMode() {
     }
     if (m_canvas) {
         m_canvas->clearBuilderOverlay();
+    }
+    if (m_tabBar && m_activeTab >= 0 && m_activeTab < m_tabs.size()) {
+        updateTabPresentation(m_activeTab);
     }
 }
 

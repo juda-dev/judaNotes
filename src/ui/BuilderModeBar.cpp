@@ -880,6 +880,22 @@ QString FormulaBuilderBar::resultLatex() const {
     return mathnav::cleanResultLatex(m_latexEdit);
 }
 
+QString FormulaBuilderBar::rawLatexText() const {
+    return m_latexEdit ? m_latexEdit->toPlainText() : QString();
+}
+
+int FormulaBuilderBar::cursorPosition() const {
+    return m_latexEdit ? m_latexEdit->textCursor().position() : 0;
+}
+
+void FormulaBuilderBar::restoreCursorPosition(int pos) {
+    if (!m_latexEdit) return;
+    QTextCursor c = m_latexEdit->textCursor();
+    const int len = m_latexEdit->toPlainText().size();
+    c.setPosition(std::clamp(pos, 0, len));
+    m_latexEdit->setTextCursor(c);
+}
+
 bool FormulaBuilderBar::isInkPadVisible() const {
     return m_inkCard && m_inkCard->isVisible();
 }
@@ -1403,6 +1419,24 @@ void TextBuilderBar::beginSession(const QString& fontFamily,
 
 void TextBuilderBar::rehighlightSpelling() {
     if (m_spellHighlighter) m_spellHighlighter->rehighlight();
+}
+
+int TextBuilderBar::cursorPosition() const {
+    return m_textEdit ? m_textEdit->textCursor().position() : 0;
+}
+
+void TextBuilderBar::restoreCursorPosition(int pos) {
+    if (!m_textEdit) return;
+    QTextCursor c = m_textEdit->textCursor();
+    const int len = m_textEdit->toPlainText().size();
+    c.setPosition(std::clamp(pos, 0, len));
+    m_textEdit->setTextCursor(c);
+}
+
+void TextBuilderBar::setActiveColor(const QColor& col) {
+    if (!col.isValid()) return;
+    m_activeColor = col;
+    updateActiveColorBadge();
 }
 
 void TextBuilderBar::onCorrectTextClicked() {
@@ -2206,6 +2240,17 @@ void PlaneBuilderBar::beginSession(const PlaneItem& initialPlane, bool editMode)
 
 void PlaneBuilderBar::setOriginPage(const QPointF& originPage) {
     m_plane.originPage = originPage;
+}
+
+void PlaneBuilderBar::restoreSessionMeta(double targetSpanPt, const bool customTicks[3]) {
+    m_targetSpanPt = std::clamp(targetSpanPt, 56.0, 420.0);
+    if (customTicks) {
+        for (int i = 0; i < 3; ++i) m_customTicks[i] = customTicks[i];
+    }
+    if (m_spinScale) {
+        const QSignalBlocker blk(m_spinScale);
+        m_spinScale->setValue(m_targetSpanPt);
+    }
 }
 
 void PlaneBuilderBar::loadPlaneIntoUi() {

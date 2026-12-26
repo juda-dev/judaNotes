@@ -102,11 +102,48 @@ private slots:
     void onScrollBarMoved();
 
 private:
+    enum class BuilderMode { None = 0, Formula = 1, Text = 2, Plane = 3 };
+
+    struct BuilderSessionState {
+        BuilderMode mode = BuilderMode::None;
+        int pageIdx = 0;
+        QVector<uint64_t> replaceIds;
+        QPointF anchor;
+        QVector<CanvasWidget::BuilderOverlayPiece> stagedPieces;
+        bool editMode = false;
+
+        // Drawer state (Templates / Symbols / Plane Inspector)
+        QPointer<QWidget> drawerContent;
+        QString drawerTitle;
+
+        // Formula Builder draft
+        QString formulaLatex;
+        int formulaCursorPos = 0;
+        QString formulaFontFamily;
+        QColor formulaBaseColor;
+        double formulaFontSizePt = 15.0;
+        bool formulaInkVisible = true;
+
+        // Text Builder draft
+        TextItem textDraft;
+        int textCursorPos = 0;
+        QColor textBaseColor;
+        QColor textActiveColor;
+        double textFontSizePt = 15.0;
+        bool textInkVisible = true;
+
+        // Plane Builder draft
+        PlaneItem planeDraft;
+        double planeTargetSpanPt = 104.0;
+        bool planeCustomTicks[3] = {false, false, false};
+    };
+
     struct OpenNotebookTab {
         QString filePath;
         std::shared_ptr<Notebook> notebook;
         std::shared_ptr<QUndoStack> undoStack;
         CanvasWidget::NotebookViewState viewState;
+        BuilderSessionState builderState;
         QVector<QPixmap> cachedThumbnails;
         bool thumbsValid = false;
         bool dirty = false;
@@ -168,8 +205,10 @@ private:
     void openEditSelectedPlaneDialog();
     void openEditPlaneDialog(int pageIdx, uint64_t planeId);
 
-    enum class BuilderMode { None = 0, Formula = 1, Text = 2, Plane = 3 };
     void setupBuilderWorkspace();
+    void captureActiveTabBuilderState(OpenNotebookTab& tab);
+    void restoreActiveTabBuilderState(const OpenNotebookTab& tab);
+    void showBuilderDrawer(QWidget* content, const QString& title);
     void enterFormulaBuilderMode(const QString& initialLatex = QString(),
                                  bool editMode = false,
                                  int editPage = -1,

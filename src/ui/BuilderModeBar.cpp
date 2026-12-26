@@ -437,9 +437,14 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     btnExit->setFocusPolicy(Qt::NoFocus);
     btnExit->setStyleSheet(QStringLiteral("QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 2px 5px; }"));
 
-    auto* btnNext = new QPushButton(QStringLiteral("⏭ Sig."), this);
+    auto* btnPrev = new QPushButton(QStringLiteral("⏮ Ant."), this);
+    btnPrev->setObjectName(QStringLiteral("btnFbPrevSlot"));
+    btnPrev->setToolTip(QStringLiteral("Ir al término o hueco [ ] anterior (Shift+Tab)"));
+    btnPrev->setFocusPolicy(Qt::NoFocus);
+
+    auto* btnNext = new QPushButton(QStringLiteral("Sig. ⏭"), this);
     btnNext->setObjectName(QStringLiteral("btnFbNextSlot"));
-    btnNext->setToolTip(QStringLiteral("Salir del subíndice/raíz a la línea central o pasar al siguiente hueco [ ] (Tab)"));
+    btnNext->setToolTip(QStringLiteral("Salir del subíndice/raíz a la línea central o pasar al siguiente término/hueco [ ] (Tab)"));
     btnNext->setFocusPolicy(Qt::NoFocus);
 
     auto* btnWrapP = new QPushButton(QStringLiteral("(…)"), this);
@@ -456,6 +461,7 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     topRow->addWidget(m_btnUndo);
     topRow->addWidget(btnErase);
     topRow->addWidget(btnExit);
+    topRow->addWidget(btnPrev);
     topRow->addWidget(btnNext);
     topRow->addWidget(btnWrapP);
     topRow->addWidget(btnWrapA);
@@ -597,10 +603,15 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
         mathnav::selectRangeInPreviewCoords(m_latexEdit, resultLatex(), s, e);
         updatePreview();
     });
+    connect(m_preview, &MathPreviewWidget::groupDoubleClicked, this, [this](int s, int e) {
+        mathnav::selectEnclosingGroupAt(m_latexEdit, resultLatex(), s, e);
+        updatePreview();
+    });
 
     connect(m_btnUndo, &QPushButton::clicked, this, [this]() { m_latexEdit->undo(); m_latexEdit->setFocus(); });
     connect(btnErase, &QPushButton::clicked, this, [this]() { eraseBlockOrSelection(); });
     connect(btnExit, &QPushButton::clicked, this, [this]() { exitCurrentBlock(); });
+    connect(btnPrev, &QPushButton::clicked, this, [this]() { selectNextSlot(true); });
     connect(btnNext, &QPushButton::clicked, this, [this]() { selectNextSlot(false); });
     connect(btnWrapP, &QPushButton::clicked, this, [this]() {
         mathnav::wrapSelectionOrAllInDelimiters(m_latexEdit, QStringLiteral("\\left("), QStringLiteral("\\right)"));
@@ -1078,6 +1089,18 @@ void FormulaBuilderBar::updatePreview() {
     const int selCleanStart = cur.hasSelection() ? mathnav::mapCleanPosToRawPos(clean, raw, cur.selectionStart()) : -1;
     const int selCleanEnd = cur.hasSelection() ? mathnav::mapCleanPosToRawPos(clean, raw, cur.selectionEnd()) : -1;
     m_preview->setInteractiveSelectionState(true, cleanItem, selCleanStart, selCleanEnd);
+    const bool showBoxes = m_editMode || (!raw.contains(QStringLiteral("\\slot")) && !raw.trimmed().isEmpty());
+    QVector<QPair<int, int>> cleanBoxes;
+    if (showBoxes) {
+        for (const auto& rg : mathnav::findNavigableEditRanges(raw)) {
+            const int cs = mathnav::mapCleanPosToRawPos(clean, raw, rg.first);
+            const int ce = mathnav::mapCleanPosToRawPos(clean, raw, rg.second);
+            if (ce > cs) {
+                cleanBoxes.push_back({cs, ce});
+            }
+        }
+    }
+    m_preview->setEditBoxes(showBoxes, cleanBoxes);
     emit activeLatexChanged(clean, m_baseInkColor, m_fontSizePt, m_fontFamily);
 }
 

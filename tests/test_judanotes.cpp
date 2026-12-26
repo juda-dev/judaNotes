@@ -12,6 +12,8 @@
 #include "ui/FreeformFormulaDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/MathEditorWidgets.h"
+#include "ui/MathBlockNav.h"
+#include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
 #include "ui/SheetReferenceWidget.h"
@@ -7316,6 +7318,116 @@ int main(int argc, char* argv[]) {
 
         std::cout << "[PASS] testExactScrollPreservedAcrossBuilderTabs (borrY=" << savedBorrY
                   << "->" << "OK, cuadY=" << savedCuadY << "->OK)\n";
+    }
+
+    // Verify smart post-term exponent/subscript, auto-parens on compound selection,
+    // Prev/Next navigation on existing formulas without \slot, and live granular MathPreviewWidget selection.
+    {
+        // 1) Auto-parens rules
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("x")));
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("2")));
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("\\theta")));
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("y_{1}")));
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("\\left(\\cos\\left(2t\\right)\\right)")));
+        REQUIRE(!mathnav::needsAutoParensForPower(QStringLiteral("(x + 1)")));
+        REQUIRE(mathnav::needsAutoParensForPower(QStringLiteral("2t + 1")));
+        REQUIRE(mathnav::needsAutoParensForPower(QStringLiteral("-2\\left(\\cos\\left(2t\\right)\\right)")));
+        REQUIRE(mathnav::needsAutoParensForPower(QStringLiteral("\\frac{1}{x}")));
+
+        // 2) Smart exponent attachment in FormulaBuilderBar
+        HandwritingRecognizer hw;
+        MathRecognizer mr;
+        FormulaBuilderBar fb(&hw, &mr);
+        fb.resize(980, 260);
+        fb.show();
+        QApplication::processEvents();
+        auto* edit = fb.latexEdit();
+        auto* prevBtn = fb.findChild<QPushButton*>(QStringLiteral("btnFbPrevSlot"));
+        auto* nextBtn = fb.findChild<QPushButton*>(QStringLiteral("btnFbNextSlot"));
+        auto* preview = fb.findChild<MathPreviewWidget*>();
+        REQUIRE(edit && prevBtn && nextBtn && preview);
+
+        // No selection right after ')' attaches ^{\slot} directly!
+        edit->setPlainText(QStringLiteral("\\left(\\cos\\left(2t\\right)\\right)"));
+        {
+            QTextCursor c = edit->textCursor();
+            c.movePosition(QTextCursor::End);
+            edit->setTextCursor(c);
+        }
+        fb.insertSnippet(QStringLiteral("{\\slot}^{\\slot}"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("\\left(\\cos\\left(2t\\right)\\right)^{\\slot}"));
+        REQUIRE(edit->textCursor().selectedText() == QStringLiteral("\\slot"));
+
+        // Selecting compound expression auto-wraps in \left(...\right)^{\slot}!
+        edit->setPlainText(QStringLiteral("-2\\left(\\cos\\left(2t\\right)\\right)"));
+        {
+            QTextCursor c = edit->textCursor();
+            c.select(QTextCursor::Document);
+            edit->setTextCursor(c);
+        }
+        fb.insertSnippet(QStringLiteral("{\\slot}^{\\slot}"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("\\left(-2\\left(\\cos\\left(2t\\right)\\right)\\right)^{\\slot}"));
+        REQUIRE(edit->textCursor().selectedText() == QStringLiteral("\\slot"));
+
+        // Selecting already-wrapped expression does NOT double-wrap parentheses!
+        edit->setPlainText(QStringLiteral("\\left(\\cos\\left(2t\\right)\\right)"));
+        {
+            QTextCursor c = edit->textCursor();
+            c.select(QTextCursor::Document);
+            edit->setTextCursor(c);
+        }
+        fb.insertSnippet(QStringLiteral("{\\slot}^{\\slot}"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("\\left(\\cos\\left(2t\\right)\\right)^{\\slot}"));
+
+        // Subscript right after variable 'x' attaches directly!
+        edit->setPlainText(QStringLiteral("x"));
+        {
+            QTextCursor c = edit->textCursor();
+            c.movePosition(QTextCursor::End);
+            edit->setTextCursor(c);
+        }
+        fb.insertSnippet(QStringLiteral("{\\slot}_{\\slot}"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("x_{\\slot}"));
+
+        // 3) Prev/Next navigation on existing 2nd-derivative formula with NO \slot placeholders
+        const QString deriv = QStringLiteral("= -2\\left(\\cos\\left(2t\\right)\\right)^{-2} \\times 2\\cos\\left(2t\\right)");
+        fb.beginSession(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0, deriv, true);
+        QApplication::processEvents();
+        const auto ranges = mathnav::findNavigableEditRanges(deriv);
+        REQUIRE(ranges.size() >= 3);
+        // Jump forward, remember selection, jump forward again, then jump BACK with ⏮ Ant.
+        nextBtn->click();
+        QApplication::processEvents();
+        const QString firstSel = edit->textCursor().selectedText();
+        REQUIRE(!firstSel.isEmpty());
+        nextBtn->click();
+        QApplication::processEvents();
+        const QString secondSel = edit->textCursor().selectedText();
+        REQUIRE(!secondSel.isEmpty() && secondSel != firstSel);
+        prevBtn->click();
+        QApplication::processEvents();
+        REQUIRE(edit->textCursor().selectedText() == firstSel);
+
+        // 4) Live visual selection feedback while dragging on MathPreviewWidget (before release!)
+        preview->resize(480, 140);
+        QApplication::processEvents();
+        const QImage beforeDrag = preview->grab().toImage();
+        const QPointF pStart(preview->width() * 0.30, preview->height() * 0.50);
+        const QPointF pEnd(preview->width() * 0.55, preview->height() * 0.50);
+        QMouseEvent press(QEvent::MouseButtonPress, pStart, pStart, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent move(QEvent::MouseMove, pEnd, pEnd, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(preview, &press);
+        QApplication::sendEvent(preview, &move);
+        QApplication::processEvents();
+        const QImage duringDrag = preview->grab().toImage();
+        REQUIRE(duringDrag != beforeDrag); // Live blue highlight painted while dragging!
+
+        QMouseEvent release(QEvent::MouseButtonRelease, pEnd, pEnd, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(preview, &release);
+        QApplication::processEvents();
+        REQUIRE(edit->textCursor().hasSelection());
+
+        std::cout << "[PASS] testMathPreviewLiveSelectionAutoParensAndPrevNext (ranges=" << ranges.size() << ")\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

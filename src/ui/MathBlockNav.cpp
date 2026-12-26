@@ -653,6 +653,258 @@ bool exitCurrentBlock(QPlainTextEdit* edit) {
     return true;
 }
 
+QVector<QPair<int, int>> findNavigableEditRanges(const QString& raw) {
+    QVector<QPair<int, int>> out;
+    auto pushTrimmed = [&](int a, int b) {
+        while (a < b && raw.at(a).isSpace()) ++a;
+        while (b > a && raw.at(b - 1).isSpace()) --b;
+        if (b > a) {
+            for (const auto& existing : out) {
+                if (existing.first == a && existing.second == b) return;
+            }
+            out.push_back({a, b});
+        }
+    };
+
+    const int n = raw.size();
+    for (int i = 0; i < n; ) {
+        const QChar ch = raw.at(i);
+        if (ch == QLatin1Char('\\')) {
+            int j = i + 1;
+            while (j < n && raw.at(j).isLetter()) ++j;
+            const QString cmd = raw.mid(i + 1, j - i - 1);
+            if ((cmd == QStringLiteral("color") || cmd == QStringLiteral("textcolor")) && j < n && raw.at(j) == QLatin1Char('{')) {
+                const int c1 = findMatchingBraceClose(raw, j);
+                if (c1 > j) {
+                    i = c1 + 1;
+                    continue;
+                }
+            }
+            if (cmd == QStringLiteral("frac") || cmd == QStringLiteral("dfrac") || cmd == QStringLiteral("tfrac")) {
+                int k = j;
+                while (k < n && raw.at(k).isSpace()) ++k;
+                if (k < n && raw.at(k) == QLatin1Char('{')) {
+                    const int c1 = findMatchingBraceClose(raw, k);
+                    if (c1 > k) {
+                        pushTrimmed(k + 1, c1);
+                        int k2 = c1 + 1;
+                        while (k2 < n && raw.at(k2).isSpace()) ++k2;
+                        if (k2 < n && raw.at(k2) == QLatin1Char('{')) {
+                            const int c2 = findMatchingBraceClose(raw, k2);
+                            if (c2 > k2) {
+                                pushTrimmed(k2 + 1, c2);
+                            }
+                        }
+                    }
+                }
+                i = j;
+                continue;
+            }
+            if (cmd == QStringLiteral("sqrt")) {
+                int k = j;
+                while (k < n && raw.at(k).isSpace()) ++k;
+                if (k < n && raw.at(k) == QLatin1Char('[')) {
+                    const int cl = findMatchingBracketClose(raw, k);
+                    if (cl > k) {
+                        pushTrimmed(k + 1, cl);
+                        k = cl + 1;
+                        while (k < n && raw.at(k).isSpace()) ++k;
+                    }
+                }
+                if (k < n && raw.at(k) == QLatin1Char('{')) {
+                    const int c1 = findMatchingBraceClose(raw, k);
+                    if (c1 > k) pushTrimmed(k + 1, c1);
+                }
+                i = j;
+                continue;
+            }
+            if (cmd == QStringLiteral("begin") && j < n && raw.at(j) == QLatin1Char('{')) {
+                const int envEnd = findMatchingBraceClose(raw, j);
+                if (envEnd > j) {
+                    const QString envName = raw.mid(j + 1, envEnd - j - 1);
+                    const QString endTag = QStringLiteral("\\end{%1}").arg(envName);
+                    const int bodyStart = envEnd + 1;
+                    const int bodyEnd = raw.indexOf(endTag, bodyStart);
+                    if (bodyEnd > bodyStart) {
+                        int cellStart = bodyStart;
+                        int depth = 0;
+                        for (int k = bodyStart; k < bodyEnd; ++k) {
+                            if (raw.at(k) == QLatin1Char('{') && (k == 0 || raw.at(k - 1) != QLatin1Char('\\'))) ++depth;
+                            else if (raw.at(k) == QLatin1Char('}') && (k == 0 || raw.at(k - 1) != QLatin1Char('\\'))) depth = std::max(0, depth - 1);
+                            else if (depth == 0 && raw.at(k) == QLatin1Char('&')) {
+                                pushTrimmed(cellStart, k);
+                                cellStart = k + 1;
+                            } else if (depth == 0 && raw.at(k) == QLatin1Char('\\') && k + 1 < bodyEnd && raw.at(k + 1) == QLatin1Char('\\')) {
+                                pushTrimmed(cellStart, k);
+                                ++k;
+                                cellStart = k + 1;
+                            }
+                        }
+                        pushTrimmed(cellStart, bodyEnd);
+                        i = bodyEnd + endTag.size();
+                        continue;
+                    }
+                }
+            }
+            if (cmd == QStringLiteral("left")) {
+                int afterRight = -1;
+                const int rPos = findMatchingRightDelim(raw, i, afterRight);
+                if (rPos > i) {
+                    int innerStart = j;
+                    while (innerStart < rPos && raw.at(innerStart).isSpace()) ++innerStart;
+                    if (innerStart < rPos && raw.at(innerStart) == QLatin1Char('\\')) {
+                        ++innerStart;
+                        if (innerStart < rPos && raw.at(innerStart).isLetter()) {
+                            while (innerStart < rPos && raw.at(innerStart).isLetter()) ++innerStart;
+                        } else if (innerStart < rPos) {
+                            ++innerStart;
+                        }
+                    } else if (innerStart < rPos) {
+                        ++innerStart;
+                    }
+                    pushTrimmed(innerStart, rPos);
+                }
+                i = j;
+                continue;
+            }
+            i = (j > i + 1) ? j : (i + 2);
+            continue;
+        }
+        if ((ch == QLatin1Char('^') || ch == QLatin1Char('_')) && i + 1 < n && raw.at(i + 1) == QLatin1Char('{')) {
+            const int c1 = findMatchingBraceClose(raw, i + 1);
+            if (c1 > i + 1) {
+                pushTrimmed(i + 2, c1);
+            }
+            i += 2;
+            continue;
+        }
+        ++i;
+    }
+
+    // If the formula is purely flat (no exponents/fractions/roots/parens/matrices), fall back to top-level terms.
+    if (out.isEmpty()) {
+        int segStart = 0;
+        for (int i = 0; i < n; ++i) {
+            const QChar c = raw.at(i);
+            if (c == QLatin1Char('+') || c == QLatin1Char('-') || c == QLatin1Char('=') || c == QLatin1Char(',')) {
+                pushTrimmed(segStart, i);
+                segStart = i + 1;
+            }
+        }
+        pushTrimmed(segStart, n);
+    }
+
+    std::sort(out.begin(), out.end(), [](const QPair<int, int>& a, const QPair<int, int>& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return a.second < b.second;
+    });
+    return out;
+}
+
+static bool isWrappedInMatchingDelimiters(const QString& trimmed) {
+    if (trimmed.size() < 2) return false;
+    // Check \left ... \right wrapping the entire string
+    if (trimmed.startsWith(QStringLiteral("\\left"))) {
+        int afterRight = -1;
+        const int rPos = findMatchingRightDelim(trimmed, 0, afterRight);
+        if (rPos > 0 && afterRight == trimmed.size()) return true;
+    }
+    // Check plain (...) / [...] / {...}
+    const QChar first = trimmed.front();
+    const QChar last = trimmed.back();
+    if ((first == QLatin1Char('(') && last == QLatin1Char(')')) ||
+        (first == QLatin1Char('[') && last == QLatin1Char(']')) ||
+        (first == QLatin1Char('{') && last == QLatin1Char('}'))) {
+        int depth = 0;
+        for (int i = 0; i < trimmed.size(); ++i) {
+            const QChar c = trimmed.at(i);
+            if (c == first && (i == 0 || trimmed.at(i - 1) != QLatin1Char('\\'))) ++depth;
+            else if (c == last && (i == 0 || trimmed.at(i - 1) != QLatin1Char('\\'))) {
+                --depth;
+                if (depth == 0) return i == trimmed.size() - 1;
+            }
+        }
+    }
+    return false;
+}
+
+bool needsAutoParensForPower(const QString& expr) {
+    QString s = expr.trimmed();
+    if (s.isEmpty()) return false;
+    stripOuterColorWrapper(s);
+    s = s.trimmed();
+    if (s.isEmpty()) return false;
+    if (isWrappedInMatchingDelimiters(s)) return false;
+
+    // Single digit / single letter / single Greek/symbol command (optionally with a single subscript)
+    static const QRegularExpression reSingleAtom(
+        QStringLiteral("^(?:[A-Za-z0-9]|\\\\[A-Za-z]+)(?:_\\{[^{}]*\\}|_[A-Za-z0-9])?$"));
+    if (reSingleAtom.match(s).hasMatch()) return false;
+
+    // Everything else (e.g. -2\cos(2t), 2t + 1, a b, \frac{1}{x}, \cos\left(2t\right), 2x^2) benefits from auto-parens!
+    return true;
+}
+
+static bool canAttachScriptDirectlyBefore(const QString& txt, int cursorPos) {
+    int pos = std::min(cursorPos, static_cast<int>(txt.size()));
+    while (pos > 0 && txt.at(pos - 1).isSpace()) --pos;
+    if (pos <= 0) return false;
+
+    // Right after closing \rightX delimiter
+    const int rIdx = txt.lastIndexOf(QStringLiteral("\\right"), pos - 1);
+    if (rIdx >= 0) {
+        int after = rIdx + 6;
+        if (after < txt.size() && txt.at(after) == QLatin1Char('\\')) {
+            ++after;
+            if (after < txt.size() && txt.at(after).isLetter()) {
+                while (after < txt.size() && txt.at(after).isLetter()) ++after;
+            } else if (after < txt.size()) {
+                ++after;
+            }
+        } else if (after < txt.size()) {
+            ++after;
+        }
+        if (after == pos) return true;
+    }
+
+    const QChar prev = txt.at(pos - 1);
+    if (prev == QLatin1Char(')') || prev == QLatin1Char(']') || prev == QLatin1Char('}')) {
+        // Avoid attaching right after \color{#hex} or empty opening brace
+        if (prev == QLatin1Char('}')) {
+            const int openPos = findMatchingOpenBraceBackward(txt, pos - 1);
+            if (openPos >= 6 && txt.mid(openPos - 6, 6) == QStringLiteral("\\color")) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (prev.isLetterOrNumber()) {
+        // Avoid attaching right after binary relation/operator commands like \times, \cdot, \div, \pm, \to, \le, \ge
+        int cStart = pos - 1;
+        while (cStart > 0 && txt.at(cStart - 1).isLetter()) --cStart;
+        if (cStart > 0 && txt.at(cStart - 1) == QLatin1Char('\\')) {
+            const QString cmd = txt.mid(cStart, pos - cStart);
+            static const QSet<QString> kOps = {
+                QStringLiteral("times"), QStringLiteral("cdot"), QStringLiteral("div"),
+                QStringLiteral("pm"), QStringLiteral("mp"), QStringLiteral("to"),
+                QStringLiteral("Rightarrow"), QStringLiteral("Leftrightarrow"),
+                QStringLiteral("le"), QStringLiteral("leq"), QStringLiteral("ge"), QStringLiteral("geq"),
+                QStringLiteral("ne"), QStringLiteral("neq"), QStringLiteral("approx"),
+                QStringLiteral("equiv"), QStringLiteral("in"), QStringLiteral("notin"),
+                QStringLiteral("left"), QStringLiteral("frac"), QStringLiteral("sqrt"),
+                QStringLiteral("vec"), QStringLiteral("hat"), QStringLiteral("bar"),
+                QStringLiteral("sum"), QStringLiteral("int"), QStringLiteral("iint"),
+                QStringLiteral("iiint"), QStringLiteral("oint"), QStringLiteral("prod"),
+                QStringLiteral("lim"), QStringLiteral("sin"), QStringLiteral("cos"),
+                QStringLiteral("tan"), QStringLiteral("ln"), QStringLiteral("log"),
+            };
+            if (kOps.contains(cmd)) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
     if (!edit) {
         return false;
@@ -680,6 +932,26 @@ bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
             if (innerSlot >= 0 && innerSlot < closePos) {
                 selectSlotAt(innerSlot);
                 return true;
+            }
+            // When editing an existing formula (no \slot placeholders anywhere), cycle editable boxes instead of jumping past!
+            if (!txt.contains(token)) {
+                const auto ranges = findNavigableEditRanges(txt);
+                if (!ranges.isEmpty()) {
+                    const int curS = cur.selectionStart();
+                    const int curE = cur.selectionEnd();
+                    int nextIdx = 0;
+                    for (int k = 0; k < ranges.size(); ++k) {
+                        if (ranges[k].first > curS || (ranges[k].first == curS && ranges[k].second > curE)) {
+                            nextIdx = k;
+                            break;
+                        }
+                    }
+                    cur.setPosition(ranges[nextIdx].first);
+                    cur.setPosition(ranges[nextIdx].second, QTextCursor::KeepAnchor);
+                    edit->setTextCursor(cur);
+                    edit->setFocus();
+                    return true;
+                }
             }
             int stepOutPos = afterPos;
             if (inner.kind == OpenMathBlock::Kind::Brace || inner.kind == OpenMathBlock::Kind::SqrtOptBracket) {
@@ -714,6 +986,25 @@ bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
 
         idx = txt.indexOf(token, searchFrom);
         if (idx < 0) {
+            if (!txt.contains(token)) {
+                const auto ranges = findNavigableEditRanges(txt);
+                if (!ranges.isEmpty()) {
+                    const int curS = cur.selectionStart();
+                    const int curE = cur.selectionEnd();
+                    int nextIdx = 0;
+                    for (int k = 0; k < ranges.size(); ++k) {
+                        if (ranges[k].first > curS || (ranges[k].first == curS && ranges[k].second > curE)) {
+                            nextIdx = k;
+                            break;
+                        }
+                    }
+                    cur.setPosition(ranges[nextIdx].first);
+                    cur.setPosition(ranges[nextIdx].second, QTextCursor::KeepAnchor);
+                    edit->setTextCursor(cur);
+                    edit->setFocus();
+                    return true;
+                }
+            }
             if (exitCurrentBlock(edit)) {
                 return true;
             }
@@ -722,6 +1013,25 @@ bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
     } else {
         const int searchFrom = std::max(0, cur.selectionStart() - 1);
         idx = txt.lastIndexOf(token, searchFrom);
+        if (idx < 0 && !txt.contains(token)) {
+            const auto ranges = findNavigableEditRanges(txt);
+            if (!ranges.isEmpty()) {
+                const int curS = cur.selectionStart();
+                const int curE = cur.selectionEnd();
+                int prevIdx = static_cast<int>(ranges.size()) - 1;
+                for (int k = static_cast<int>(ranges.size()) - 1; k >= 0; --k) {
+                    if (ranges[k].first < curS || (ranges[k].first == curS && ranges[k].second < curE)) {
+                        prevIdx = k;
+                        break;
+                    }
+                }
+                cur.setPosition(ranges[prevIdx].first);
+                cur.setPosition(ranges[prevIdx].second, QTextCursor::KeepAnchor);
+                edit->setTextCursor(cur);
+                edit->setFocus();
+                return true;
+            }
+        }
         if (idx < 0) {
             idx = txt.lastIndexOf(token);
         }
@@ -863,12 +1173,33 @@ void insertSnippet(QPlainTextEdit* edit, const QString& snippet) {
     if (!edit) {
         return;
     }
+    const QString fullTxt = edit->toPlainText();
     QTextCursor cur = edit->textCursor();
     const QString selected = cur.selectedText();
     QString toInsert = snippet;
     int firstSlotRel = toInsert.indexOf(QStringLiteral("\\slot"));
 
-    if (!selected.isEmpty() && selected != QStringLiteral("\\slot") && firstSlotRel >= 0) {
+    const bool isPowerSnippet = (snippet == QStringLiteral("{\\slot}^{\\slot}"));
+    const bool isSubSnippet = (snippet == QStringLiteral("{\\slot}_{\\slot}"));
+
+    if (isPowerSnippet || isSubSnippet) {
+        const QChar scriptOp = isPowerSnippet ? QLatin1Char('^') : QLatin1Char('_');
+        if (!selected.isEmpty() && selected != QStringLiteral("\\slot")) {
+            const QString trimmedSel = selected.trimmed();
+            if (isPowerSnippet && needsAutoParensForPower(trimmedSel)) {
+                toInsert = QStringLiteral("\\left(%1\\right)^{\\slot}").arg(trimmedSel);
+            } else if (trimmedSel.contains(QLatin1Char('^')) || trimmedSel.contains(QLatin1Char('_'))) {
+                toInsert = QStringLiteral("{%1}%2{\\slot}").arg(trimmedSel, scriptOp);
+            } else {
+                toInsert = QStringLiteral("%1%2{\\slot}").arg(trimmedSel, scriptOp);
+            }
+            firstSlotRel = toInsert.indexOf(QStringLiteral("\\slot"));
+        } else if (selected.isEmpty() && canAttachScriptDirectlyBefore(fullTxt, cur.selectionStart())) {
+            // Attach exponent/subscript directly to the preceding closing delimiter, digit, letter, or command!
+            toInsert = QStringLiteral("%1{\\slot}").arg(scriptOp);
+            firstSlotRel = toInsert.indexOf(QStringLiteral("\\slot"));
+        }
+    } else if (!selected.isEmpty() && selected != QStringLiteral("\\slot") && firstSlotRel >= 0) {
         toInsert.replace(firstSlotRel, 5, selected);
         firstSlotRel = toInsert.indexOf(QStringLiteral("\\slot"));
     }
@@ -975,6 +1306,43 @@ void selectRangeInPreviewCoords(QPlainTextEdit* edit, const QString& cleanLatex,
     int re = mapCleanPosToRawPos(raw, cleanLatex, cleanEnd);
     if (re < rs) std::swap(rs, re);
     snapSpanToBalancedLatex(raw, rs, re);
+    QTextCursor cur = edit->textCursor();
+    cur.setPosition(rs);
+    cur.setPosition(re, QTextCursor::KeepAnchor);
+    edit->setTextCursor(cur);
+    edit->setFocus();
+}
+
+void selectEnclosingGroupAt(QPlainTextEdit* edit, const QString& cleanLatex,
+                            int cleanStart, int cleanEnd) {
+    if (!edit) {
+        return;
+    }
+    const QString raw = edit->toPlainText();
+    int rs = mapCleanPosToRawPos(raw, cleanLatex, cleanStart);
+    int re = mapCleanPosToRawPos(raw, cleanLatex, cleanEnd);
+    if (re < rs) std::swap(rs, re);
+
+    // Pick the tightest navigable edit range strictly containing (or matching) the hit.
+    int bestS = -1;
+    int bestE = -1;
+    int bestLen = INT_MAX;
+    for (const auto& r : findNavigableEditRanges(raw)) {
+        if (r.first <= rs && r.second >= re) {
+            const int len = r.second - r.first;
+            if (len < bestLen) {
+                bestLen = len;
+                bestS = r.first;
+                bestE = r.second;
+            }
+        }
+    }
+    if (bestS >= 0 && bestE > bestS) {
+        rs = bestS;
+        re = bestE;
+    } else {
+        snapSpanToBalancedLatex(raw, rs, re);
+    }
     QTextCursor cur = edit->textCursor();
     cur.setPosition(rs);
     cur.setPosition(re, QTextCursor::KeepAnchor);

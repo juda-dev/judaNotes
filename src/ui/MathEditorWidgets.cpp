@@ -1,6 +1,7 @@
 #include "ui/MathEditorWidgets.h"
 
 #include "model/MathLayout.h"
+#include "ui/MathBlockNav.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -163,10 +164,87 @@ void MiniInkPadWidget::endStroke() {
     update();
 }
 
+namespace {
+
+// Filter hitTargets down to atomic leaf targets (no other valid target strictly nested inside)
+// so clicking/dragging selects exact characters/tokens instead of swallowing giant container blocks.
+QVector<MathSlotTarget> extractLeafTargets(const QVector<MathSlotTarget>& all) {
+    QVector<MathSlotTarget> valid;
+    valid.reserve(all.size());
+    for (const auto& t : all) {
+        if (t.srcEnd > t.srcStart && t.rect.isValid()) {
+            valid.push_back(t);
+        }
+    }
+    QVector<MathSlotTarget> leaves;
+    leaves.reserve(valid.size());
+    for (int i = 0; i < valid.size(); ++i) {
+        const auto& a = valid[i];
+        bool hasStrictChild = false;
+        for (int j = 0; j < valid.size(); ++j) {
+            if (i == j) continue;
+            const auto& b = valid[j];
+            const bool nested = (b.srcStart >= a.srcStart && b.srcEnd <= a.srcEnd) &&
+                                (b.srcEnd - b.srcStart < a.srcEnd - a.srcStart);
+            if (nested) {
+                hasStrictChild = true;
+                break;
+            }
+        }
+        if (!hasStrictChild) {
+            leaves.push_back(a);
+        }
+    }
+    return leaves.isEmpty() ? valid : leaves;
+}
+
+QRectF unionRectForCleanSpan(const QVector<MathSlotTarget>& leaves, int startClean, int endClean) {
+    QRectF out;
+    for (const auto& t : leaves) {
+        if (t.srcEnd > startClean && t.srcStart < endClean) {
+            out = out.isNull() ? t.rect : out.united(t.rect);
+        }
+    }
+    return out;
+}
+
+int findNearestLeafIndex(const QVector<MathSlotTarget>& leaves, const QPointF& pt) {
+    int bestIdx = -1;
+    double bestArea = 1e18;
+    for (int i = 0; i < leaves.size(); ++i) {
+        if (leaves[i].rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pt)) {
+            const double area = leaves[i].rect.width() * leaves[i].rect.height();
+            if (area < bestArea) {
+                bestArea = area;
+                bestIdx = i;
+            }
+        }
+    }
+    if (bestIdx >= 0) {
+        return bestIdx;
+    }
+    double bestDist = 1e18;
+    for (int i = 0; i < leaves.size(); ++i) {
+        const QRectF& r = leaves[i].rect;
+        const double dx = (pt.x() < r.left()) ? (r.left() - pt.x()) : (pt.x() > r.right() ? (pt.x() - r.right()) : 0.0);
+        const double dy = (pt.y() < r.top()) ? (r.top() - pt.y()) : (pt.y() > r.bottom() ? (pt.y() - r.bottom()) : 0.0);
+        const double d = std::hypot(dx, dy);
+        if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+        }
+    }
+    return bestIdx;
+}
+
+}  // namespace
+
 MathPreviewWidget::MathPreviewWidget(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("mathPreviewCanvas"));
     setMinimumSize(280, 165);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    setMouseTracking(true);
+    setAttribute(Qt::WA_TabletTracking, true);
 }
 
 void MathPreviewWidget::setPreviewItem(const MathItem& item) {
@@ -184,8 +262,16 @@ void MathPreviewWidget::setInteractiveSelectionState(bool enabled,
     m_selEndClean = selEndClean;
     setCursor(enabled ? Qt::IBeamCursor : Qt::ArrowCursor);
     if (enabled) {
-        setToolTip(QStringLiteral("Haz clic sobre cualquier parte para mover allí el cursor, o arrastra para seleccionarla y cambiarle el color / borrarla."));
+        setToolTip(QStringLiteral(
+            "Clic: mover cursor · Arrastrar: seleccionar término exacto (con vista previa en vivo) · "
+            "Doble clic: seleccionar grupo completo (paréntesis, fracción, exponente)."));
     }
+    update();
+}
+
+void MathPreviewWidget::setEditBoxes(bool enabled, const QVector<QPair<int, int>>& cleanRanges) {
+    m_showEditBoxes = enabled;
+    m_editBoxRangesClean = cleanRanges;
     update();
 }
 
@@ -270,15 +356,57 @@ void MathPreviewWidget::paintEvent(QPaintEvent*) {
     p.translate(frame.center());
     p.scale(scale, scale);
 
-    if (m_interactive && m_selEndClean > m_selStartClean && !m_cleanItem.latex.trimmed().isEmpty()) {
+    if (m_interactive && !m_cleanItem.latex.trimmed().isEmpty()) {
         MathItem cleanLocal = m_cleanItem;
         cleanLocal.pos = QPointF(0.0, 0.0);
-        const auto targets = MathLayout::hitTargets(cleanLocal);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(59, 130, 246, 56));
-        for (const auto& t : targets) {
-            if (t.srcEnd > m_selStartClean && t.srcStart < m_selEndClean) {
-                p.drawRoundedRect(t.rect.translated(-bc).adjusted(-1.2, -1.0, 1.2, 1.0), 2.5, 2.5);
+        const auto allTargets = MathLayout::hitTargets(cleanLocal);
+        const auto leafTargets = extractLeafTargets(allTargets);
+
+        // 1) Faint dashed editable boxes around navigable structural groups (edit mode / existing formulas).
+        if (m_showEditBoxes && !m_editBoxRangesClean.isEmpty()) {
+            p.setBrush(QColor(148, 163, 184, 18));
+            p.setPen(QPen(QColor(100, 116, 139, 95), 0.75 / std::max(0.5, scale), Qt::DashLine));
+            for (const auto& rg : m_editBoxRangesClean) {
+                const QRectF box = unionRectForCleanSpan(leafTargets, rg.first, rg.second);
+                if (!box.isNull()) {
+                    p.drawRoundedRect(box.translated(-bc).adjusted(-1.2, -1.0, 1.2, 1.0), 2.0, 2.0);
+                }
+            }
+        }
+
+        // 2) Subtle hover outline so user sees exact atom BEFORE clicking/dragging.
+        if (!m_draggingSel && m_hoverEndClean > m_hoverStartClean) {
+            const QRectF hb = unionRectForCleanSpan(leafTargets, m_hoverStartClean, m_hoverEndClean);
+            if (!hb.isNull()) {
+                p.setBrush(QColor(59, 130, 246, 26));
+                p.setPen(QPen(QColor(59, 130, 246, 150), 0.9 / std::max(0.5, scale)));
+                p.drawRoundedRect(hb.translated(-bc).adjusted(-1.2, -1.0, 1.2, 1.0), 2.2, 2.2);
+            }
+        }
+
+        // 3) Active selection highlight (shows LIVE drag selection while dragging, or committed selection otherwise!).
+        const int drawSelS = (m_draggingSel && m_liveDragEndClean > m_liveDragStartClean) ? m_liveDragStartClean : m_selStartClean;
+        const int drawSelE = (m_draggingSel && m_liveDragEndClean > m_liveDragStartClean) ? m_liveDragEndClean : m_selEndClean;
+        if (drawSelE > drawSelS) {
+            const QRectF selBox = unionRectForCleanSpan(leafTargets, drawSelS, drawSelE);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(59, 130, 246, m_draggingSel ? 76 : 56));
+            for (const auto& t : leafTargets) {
+                if (t.srcEnd > drawSelS && t.srcStart < drawSelE) {
+                    p.drawRoundedRect(t.rect.translated(-bc).adjusted(-1.2, -1.0, 1.2, 1.0), 2.4, 2.4);
+                }
+            }
+            if (!selBox.isNull()) {
+                const QRectF sb = selBox.translated(-bc).adjusted(-1.6, -1.2, 1.6, 1.2);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(QColor(37, 99, 235, m_draggingSel ? 235 : 195), 1.1 / std::max(0.5, scale), Qt::SolidLine));
+                p.drawRoundedRect(sb, 2.8, 2.8);
+                // Crisp edge handles while actively selecting so start/end boundaries are unmistakable.
+                if (m_draggingSel) {
+                    p.setPen(QPen(QColor(29, 78, 216), 1.8 / std::max(0.5, scale)));
+                    p.drawLine(QPointF(sb.left(), sb.top() - 1.5), QPointF(sb.left(), sb.bottom() + 1.5));
+                    p.drawLine(QPointF(sb.right(), sb.top() - 1.5), QPointF(sb.right(), sb.bottom() + 1.5));
+                }
             }
         }
     }
@@ -289,29 +417,182 @@ void MathPreviewWidget::paintEvent(QPaintEvent*) {
     p.restore();
 
     if (m_interactive && m_draggingSel) {
-        const QRectF r = QRectF(m_pressWidgetPt, m_currWidgetPt).normalized();
-        p.setPen(QPen(QColor(37, 99, 235), 1.3, Qt::DashLine));
-        p.setBrush(QColor(59, 130, 246, 36));
-        p.drawRoundedRect(r, 4.0, 4.0);
+        const double moveDist = std::hypot(m_currWidgetPt.x() - m_pressWidgetPt.x(),
+                                           m_currWidgetPt.y() - m_pressWidgetPt.y());
+        if (moveDist > 4.0) {
+            const QRectF r = QRectF(m_pressWidgetPt, m_currWidgetPt).normalized();
+            p.setPen(QPen(QColor(37, 99, 235, 130), 1.0, Qt::DotLine));
+            p.setBrush(QColor(59, 130, 246, 18));
+            p.drawRoundedRect(r, 3.0, 3.0);
+        }
     }
     p.restore();
 }
 
+void MathPreviewWidget::updateHoverAt(QPointF widgetPt) {
+    if (!m_interactive || m_cleanItem.latex.trimmed().isEmpty()) {
+        if (m_hoverEndClean > m_hoverStartClean) {
+            m_hoverStartClean = -1;
+            m_hoverEndClean = -1;
+            update();
+        }
+        return;
+    }
+    MathItem cleanLocal = m_cleanItem;
+    cleanLocal.pos = QPointF(0.0, 0.0);
+    const auto leaves = extractLeafTargets(MathLayout::hitTargets(cleanLocal));
+    const QPointF pt = widgetToMathLocal(widgetPt);
+    int bestIdx = -1;
+    double bestArea = 1e18;
+    for (int i = 0; i < leaves.size(); ++i) {
+        if (leaves[i].rect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(pt)) {
+            const double area = leaves[i].rect.width() * leaves[i].rect.height();
+            if (area < bestArea) {
+                bestArea = area;
+                bestIdx = i;
+            }
+        }
+    }
+    const int ns = (bestIdx >= 0) ? leaves[bestIdx].srcStart : -1;
+    const int ne = (bestIdx >= 0) ? leaves[bestIdx].srcEnd : -1;
+    if (ns != m_hoverStartClean || ne != m_hoverEndClean) {
+        m_hoverStartClean = ns;
+        m_hoverEndClean = ne;
+        update();
+    }
+}
+
+bool MathPreviewWidget::computeDragRangeClean(QPointF pStartWidget, QPointF pEndWidget, int& outStart, int& outEnd) const {
+    outStart = -1;
+    outEnd = -1;
+    if (m_cleanItem.latex.trimmed().isEmpty()) {
+        return false;
+    }
+    MathItem cleanLocal = m_cleanItem;
+    cleanLocal.pos = QPointF(0.0, 0.0);
+    const auto leaves = extractLeafTargets(MathLayout::hitTargets(cleanLocal));
+    if (leaves.isEmpty()) {
+        return false;
+    }
+    const QPointF p1 = widgetToMathLocal(pStartWidget);
+    const QPointF p2 = widgetToMathLocal(pEndWidget);
+
+    // Granular leaf sweep: anchor leaf -> current leaf by srcStart order!
+    // When dragging mainly horizontally, avoid grabbing unrelated taller lines/exponents outside the sweep band.
+    const int idx1 = findNearestLeafIndex(leaves, p1);
+    const int idx2 = findNearestLeafIndex(leaves, p2);
+    if (idx1 < 0 || idx2 < 0) {
+        return false;
+    }
+    int s = std::min(leaves[idx1].srcStart, leaves[idx2].srcStart);
+    int e = std::max(leaves[idx1].srcEnd, leaves[idx2].srcEnd);
+
+    // Also include any leaf whose center lies inside the drag rectangle (for 2D boxes across fractions/matrices).
+    const QRectF dragRect = QRectF(p1, p2).normalized();
+    if (dragRect.height() > 14.0) {
+        for (const auto& t : leaves) {
+            if (dragRect.contains(t.rect.center())) {
+                s = std::min(s, t.srcStart);
+                e = std::max(e, t.srcEnd);
+            }
+        }
+    }
+
+    mathnav::snapSpanToBalancedLatex(m_cleanItem.latex, s, e);
+    if (e > s) {
+        outStart = s;
+        outEnd = e;
+        return true;
+    }
+    return false;
+}
+
+void MathPreviewWidget::handlePointerPress(QPointF widgetPt) {
+    m_draggingSel = true;
+    m_pressWidgetPt = widgetPt;
+    m_currWidgetPt = widgetPt;
+    m_liveDragStartClean = -1;
+    m_liveDragEndClean = -1;
+    update();
+}
+
+void MathPreviewWidget::handlePointerMove(QPointF widgetPt) {
+    if (!m_draggingSel) {
+        updateHoverAt(widgetPt);
+        return;
+    }
+    m_currWidgetPt = widgetPt;
+    const double moveDist = std::hypot(m_currWidgetPt.x() - m_pressWidgetPt.x(),
+                                       m_currWidgetPt.y() - m_pressWidgetPt.y());
+    if (moveDist > 4.0) {
+        computeDragRangeClean(m_pressWidgetPt, m_currWidgetPt, m_liveDragStartClean, m_liveDragEndClean);
+    } else {
+        m_liveDragStartClean = -1;
+        m_liveDragEndClean = -1;
+    }
+    update();
+}
+
+void MathPreviewWidget::handlePointerRelease(QPointF widgetPt) {
+    if (!m_draggingSel) {
+        return;
+    }
+    m_draggingSel = false;
+    m_currWidgetPt = widgetPt;
+    const int liveS = m_liveDragStartClean;
+    const int liveE = m_liveDragEndClean;
+    m_liveDragStartClean = -1;
+    m_liveDragEndClean = -1;
+    update();
+
+    if (m_cleanItem.latex.trimmed().isEmpty()) {
+        return;
+    }
+    const double moveDist = std::hypot(m_currWidgetPt.x() - m_pressWidgetPt.x(),
+                                       m_currWidgetPt.y() - m_pressWidgetPt.y());
+    if (moveDist > 4.0) {
+        int s = liveS;
+        int e = liveE;
+        if (e <= s) {
+            computeDragRangeClean(m_pressWidgetPt, m_currWidgetPt, s, e);
+        }
+        if (e > s) {
+            emit rangeSelected(s, e);
+        }
+        return;
+    }
+
+    MathItem cleanLocal = m_cleanItem;
+    cleanLocal.pos = QPointF(0.0, 0.0);
+    const auto leaves = extractLeafTargets(MathLayout::hitTargets(cleanLocal));
+    if (leaves.isEmpty()) {
+        return;
+    }
+    const QPointF pt = widgetToMathLocal(m_currWidgetPt);
+    const int bestIdx = findNearestLeafIndex(leaves, pt);
+    if (bestIdx >= 0) {
+        const auto& t = leaves[bestIdx];
+        const bool rightHalf = pt.x() >= t.rect.center().x();
+        emit targetClicked(t.srcStart, t.srcEnd, t.isSlot, rightHalf);
+    }
+}
+
 void MathPreviewWidget::mousePressEvent(QMouseEvent* ev) {
-    if (!m_interactive || ev->button() != Qt::LeftButton || m_cleanItem.latex.trimmed().isEmpty()) {
+    if (m_tabletDown || !m_interactive || ev->button() != Qt::LeftButton || m_cleanItem.latex.trimmed().isEmpty()) {
         QWidget::mousePressEvent(ev);
         return;
     }
-    m_draggingSel = true;
-    m_pressWidgetPt = ev->position();
-    m_currWidgetPt = ev->position();
+    handlePointerPress(ev->position());
     ev->accept();
 }
 
 void MathPreviewWidget::mouseMoveEvent(QMouseEvent* ev) {
-    if (m_interactive && m_draggingSel) {
-        m_currWidgetPt = ev->position();
-        update();
+    if (m_tabletDown) {
+        ev->accept();
+        return;
+    }
+    if (m_interactive) {
+        handlePointerMove(ev->position());
         ev->accept();
         return;
     }
@@ -319,69 +600,62 @@ void MathPreviewWidget::mouseMoveEvent(QMouseEvent* ev) {
 }
 
 void MathPreviewWidget::mouseReleaseEvent(QMouseEvent* ev) {
-    if (!m_interactive || !m_draggingSel || ev->button() != Qt::LeftButton) {
+    if (m_tabletDown || !m_interactive || !m_draggingSel || ev->button() != Qt::LeftButton) {
         QWidget::mouseReleaseEvent(ev);
         return;
     }
-    m_draggingSel = false;
-    m_currWidgetPt = ev->position();
-    update();
+    handlePointerRelease(ev->position());
+    ev->accept();
+}
 
-    MathItem cleanLocal = m_cleanItem;
-    cleanLocal.pos = QPointF(0.0, 0.0);
-    const auto targets = MathLayout::hitTargets(cleanLocal);
-    if (targets.isEmpty()) {
+void MathPreviewWidget::mouseDoubleClickEvent(QMouseEvent* ev) {
+    if (!m_interactive || ev->button() != Qt::LeftButton || m_cleanItem.latex.trimmed().isEmpty()) {
+        QWidget::mouseDoubleClickEvent(ev);
         return;
     }
-
-    const double moveDist = std::hypot(m_currWidgetPt.x() - m_pressWidgetPt.x(),
-                                       m_currWidgetPt.y() - m_pressWidgetPt.y());
-    if (moveDist > 6.0) {
-        const QPointF p1 = widgetToMathLocal(m_pressWidgetPt);
-        const QPointF p2 = widgetToMathLocal(m_currWidgetPt);
-        const QRectF dragRect = QRectF(p1, p2).normalized();
-        int minStart = INT_MAX;
-        int maxEnd = -1;
-        for (const auto& t : targets) {
-            if (t.rect.intersects(dragRect)) {
-                minStart = std::min(minStart, t.srcStart);
-                maxEnd = std::max(maxEnd, t.srcEnd);
-            }
-        }
-        if (maxEnd > minStart) {
-            emit rangeSelected(minStart, maxEnd);
-        }
-    } else {
-        const QPointF pt = widgetToMathLocal(m_currWidgetPt);
-        int bestIdx = -1;
-        double bestArea = 1e18;
-        for (int i = 0; i < targets.size(); ++i) {
-            if (targets[i].rect.adjusted(-4.0, -4.0, 4.0, 4.0).contains(pt)) {
-                const double area = targets[i].rect.width() * targets[i].rect.height();
-                if (area < bestArea) {
-                    bestArea = area;
-                    bestIdx = i;
-                }
-            }
-        }
-        if (bestIdx < 0) {
-            double bestDist = 1e18;
-            for (int i = 0; i < targets.size(); ++i) {
-                const double d = std::hypot(pt.x() - targets[i].rect.center().x(),
-                                            pt.y() - targets[i].rect.center().y());
-                if (d < bestDist) {
-                    bestDist = d;
-                    bestIdx = i;
-                }
-            }
-        }
-        if (bestIdx >= 0) {
-            const auto& t = targets[bestIdx];
-            const bool rightHalf = pt.x() >= t.rect.center().x();
-            emit targetClicked(t.srcStart, t.srcEnd, t.isSlot, rightHalf);
-        }
+    MathItem cleanLocal = m_cleanItem;
+    cleanLocal.pos = QPointF(0.0, 0.0);
+    const auto leaves = extractLeafTargets(MathLayout::hitTargets(cleanLocal));
+    const int idx = findNearestLeafIndex(leaves, widgetToMathLocal(ev->position()));
+    if (idx >= 0) {
+        emit groupDoubleClicked(leaves[idx].srcStart, leaves[idx].srcEnd);
     }
     ev->accept();
+}
+
+void MathPreviewWidget::leaveEvent(QEvent* ev) {
+    if (!m_draggingSel && m_hoverEndClean > m_hoverStartClean) {
+        m_hoverStartClean = -1;
+        m_hoverEndClean = -1;
+        update();
+    }
+    QWidget::leaveEvent(ev);
+}
+
+void MathPreviewWidget::tabletEvent(QTabletEvent* ev) {
+    if (!m_interactive || m_cleanItem.latex.trimmed().isEmpty()) {
+        QWidget::tabletEvent(ev);
+        return;
+    }
+    switch (ev->type()) {
+    case QEvent::TabletPress:
+        m_tabletDown = true;
+        handlePointerPress(ev->position());
+        ev->accept();
+        break;
+    case QEvent::TabletMove:
+        handlePointerMove(ev->position());
+        ev->accept();
+        break;
+    case QEvent::TabletRelease:
+        handlePointerRelease(ev->position());
+        m_tabletDown = false;
+        ev->accept();
+        break;
+    default:
+        QWidget::tabletEvent(ev);
+        break;
+    }
 }
 
 }  // namespace judanotes

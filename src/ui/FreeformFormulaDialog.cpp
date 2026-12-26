@@ -1665,7 +1665,7 @@ bool FreeformFormulaDialog::selectNextSlot(bool backwards) {
             if (exitCurrentBlock()) {
                 return true;
             }
-            idx = txt.indexOf(token, 0);
+            return false;
         }
     } else {
         const int searchFrom = std::max(0, cur.selectionStart() - 1);

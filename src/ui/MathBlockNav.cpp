@@ -333,6 +333,25 @@ int safePreviewInsertionIndex(const QString& raw, int cursorPos) {
         while (pos < raw.size() && raw.at(pos).isLetter()) {
             ++pos;
         }
+        const QString cmd = raw.mid(back, pos - back);
+        static const QSet<QString> kPrefixArgCmds = {
+            QStringLiteral("frac"), QStringLiteral("dfrac"), QStringLiteral("tfrac"),
+            QStringLiteral("sqrt"), QStringLiteral("vec"), QStringLiteral("hat"),
+            QStringLiteral("bar"), QStringLiteral("tilde"), QStringLiteral("dot"),
+            QStringLiteral("ddot"), QStringLiteral("overline"), QStringLiteral("underline"),
+            QStringLiteral("mathbf"), QStringLiteral("mathrm"), QStringLiteral("text")
+        };
+        if (kPrefixArgCmds.contains(cmd)) {
+            int nextNonWs = pos;
+            while (nextNonWs < raw.size() && raw.at(nextNonWs).isSpace()) {
+                ++nextNonWs;
+            }
+            if (nextNonWs < raw.size() &&
+                (raw.at(nextNonWs) == QLatin1Char('{') ||
+                 (cmd == QStringLiteral("sqrt") && raw.at(nextNonWs) == QLatin1Char('[')))) {
+                pos = back - 1;
+            }
+        }
     }
     const int prevColor = raw.lastIndexOf(QStringLiteral("\\color{"), pos);
     if (prevColor >= 0) {
@@ -1012,24 +1031,20 @@ bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
                 selectSlotAt(innerSlot);
                 return true;
             }
-            // When editing an existing formula (no \slot placeholders anywhere), cycle editable boxes instead of jumping past!
-            if (!txt.contains(token)) {
+            // If user actively selected an editable sub-expression box (via click or Ant./Sig.), advance forward
+            // strictly to the next box without ever wrapping back to the beginning of the formula.
+            if (cur.hasSelection() && !txt.contains(token)) {
                 const auto ranges = findNavigableEditRanges(txt);
-                if (!ranges.isEmpty()) {
-                    const int curS = cur.selectionStart();
-                    const int curE = cur.selectionEnd();
-                    int nextIdx = 0;
-                    for (int k = 0; k < ranges.size(); ++k) {
-                        if (ranges[k].first > curS || (ranges[k].first == curS && ranges[k].second > curE)) {
-                            nextIdx = k;
-                            break;
-                        }
+                const int curS = cur.selectionStart();
+                const int curE = cur.selectionEnd();
+                for (const auto& r : ranges) {
+                    if (r.first > curS || (r.first == curS && r.second > curE)) {
+                        cur.setPosition(r.first);
+                        cur.setPosition(r.second, QTextCursor::KeepAnchor);
+                        edit->setTextCursor(cur);
+                        edit->setFocus();
+                        return true;
                     }
-                    cur.setPosition(ranges[nextIdx].first);
-                    cur.setPosition(ranges[nextIdx].second, QTextCursor::KeepAnchor);
-                    edit->setTextCursor(cur);
-                    edit->setFocus();
-                    return true;
                 }
             }
             int stepOutPos = afterPos;
@@ -1065,29 +1080,30 @@ bool selectNextSlot(QPlainTextEdit* edit, bool backwards) {
 
         idx = txt.indexOf(token, searchFrom);
         if (idx < 0) {
-            if (!txt.contains(token)) {
+            if (!txt.contains(token) && cur.hasSelection()) {
                 const auto ranges = findNavigableEditRanges(txt);
-                if (!ranges.isEmpty()) {
-                    const int curS = cur.selectionStart();
-                    const int curE = cur.selectionEnd();
-                    int nextIdx = 0;
-                    for (int k = 0; k < ranges.size(); ++k) {
-                        if (ranges[k].first > curS || (ranges[k].first == curS && ranges[k].second > curE)) {
-                            nextIdx = k;
-                            break;
-                        }
+                const int curS = cur.selectionStart();
+                const int curE = cur.selectionEnd();
+                for (const auto& r : ranges) {
+                    if (r.first > curS || (r.first == curS && r.second > curE)) {
+                        cur.setPosition(r.first);
+                        cur.setPosition(r.second, QTextCursor::KeepAnchor);
+                        edit->setTextCursor(cur);
+                        edit->setFocus();
+                        return true;
                     }
-                    cur.setPosition(ranges[nextIdx].first);
-                    cur.setPosition(ranges[nextIdx].second, QTextCursor::KeepAnchor);
-                    edit->setTextCursor(cur);
-                    edit->setFocus();
-                    return true;
                 }
+                // Past the final editable range: land cleanly on the central baseline at the end (no wrap-around).
+                cur.setPosition(txt.size());
+                edit->setTextCursor(cur);
+                edit->setFocus();
+                return true;
             }
             if (exitCurrentBlock(edit)) {
                 return true;
             }
-            idx = txt.indexOf(token, 0);
+            // No remaining \slot ahead and not inside any block: stay at the end/baseline instead of wrapping back!
+            return false;
         }
     } else {
         const int searchFrom = std::max(0, cur.selectionStart() - 1);

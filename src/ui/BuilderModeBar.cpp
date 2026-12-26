@@ -1023,9 +1023,11 @@ bool FormulaBuilderBar::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_latexEdit && event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
         if (ke->key() == Qt::Key_Tab) {
-            if (selectNextSlot(false)) return true;
+            selectNextSlot(false);
+            return true;
         } else if (ke->key() == Qt::Key_Backtab) {
-            if (selectNextSlot(true)) return true;
+            selectNextSlot(true);
+            return true;
         } else if (ke->key() == Qt::Key_Right && (ke->modifiers() & Qt::AltModifier)) {
             if (exitCurrentBlock()) return true;
         } else if (ke->key() == Qt::Key_Escape) {

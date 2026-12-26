@@ -7395,9 +7395,13 @@ int main(int argc, char* argv[]) {
         QApplication::processEvents();
         const auto ranges = mathnav::findNavigableEditRanges(deriv);
         REQUIRE(ranges.size() >= 3);
-        // Jump forward, remember selection, jump forward again, then jump BACK with ⏮ Ant.
-        nextBtn->click();
-        QApplication::processEvents();
+        // Jump to the first editable box via Prev from End, or forward from pos 0, then verify Prev/Next + no wrap-around past last box
+        {
+            QTextCursor c0 = edit->textCursor();
+            c0.setPosition(ranges.first().first);
+            c0.setPosition(ranges.first().second, QTextCursor::KeepAnchor);
+            edit->setTextCursor(c0);
+        }
         const QString firstSel = edit->textCursor().selectedText();
         REQUIRE(!firstSel.isEmpty());
         nextBtn->click();
@@ -7407,6 +7411,17 @@ int main(int argc, char* argv[]) {
         prevBtn->click();
         QApplication::processEvents();
         REQUIRE(edit->textCursor().selectedText() == firstSel);
+        // Stepping forward past the last range lands on the end baseline instead of wrapping to firstSel
+        {
+            QTextCursor cLast = edit->textCursor();
+            cLast.setPosition(ranges.last().first);
+            cLast.setPosition(ranges.last().second, QTextCursor::KeepAnchor);
+            edit->setTextCursor(cLast);
+        }
+        nextBtn->click();
+        QApplication::processEvents();
+        REQUIRE(!edit->textCursor().hasSelection());
+        REQUIRE(edit->textCursor().position() == deriv.size());
 
         // 4) Live visual selection feedback while dragging on MathPreviewWidget (before release!)
         preview->resize(480, 140);
@@ -7664,6 +7679,58 @@ int main(int argc, char* argv[]) {
         REQUIRE(actSelect->isChecked());
 
         std::cout << "[PASS] testDefaultSelectToolOnStartAndBuilderExit\n";
+    }
+
+    // Verify Sig. ⏭ / Tab never wraps back to the beginning of a finished formula when stepping out to baseline,
+    // while ⏮ Ant. still walks back through editable sub-expressions, and preview caret never splits \frac{...}{...}.
+    {
+        HandwritingRecognizer hw;
+        MathRecognizer mr;
+        FormulaBuilderBar fb(&hw, &mr);
+        auto* edit = fb.latexEdit();
+        auto* nextBtn = fb.findChild<QPushButton*>(QStringLiteral("btnFbNextSlot"));
+        auto* prevBtn = fb.findChild<QPushButton*>(QStringLiteral("btnFbPrevSlot"));
+        REQUIRE(edit && nextBtn && prevBtn);
+
+        const QString expr = QStringLiteral("\\color{#2b4c7e}{ = }\\frac{-4\\cos\\left(2t\\right)\\sin\\left(2t\\right)}{4\\cos\\left(2t\\right)^{4}}");
+        fb.beginSession(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0, expr, false);
+
+        // 1) Cursor inside ^{4} at end of denominator -> 1st Sig. exits ^{4}, 2nd exits denominator to baseline end, 3rd stays at end!
+        const int posAfter4 = expr.indexOf(QStringLiteral("^{4}")) + 3;
+        {
+            QTextCursor c = edit->textCursor();
+            c.setPosition(posAfter4);
+            edit->setTextCursor(c);
+        }
+        nextBtn->click();
+        REQUIRE(!edit->textCursor().hasSelection());
+        REQUIRE(edit->textCursor().position() == posAfter4 + 1);  // right after ^{4}, still inside denom
+        nextBtn->click();
+        REQUIRE(!edit->textCursor().hasSelection());
+        REQUIRE(edit->textCursor().position() == expr.size());  // central baseline after \frac{...}{...}
+        nextBtn->click();
+        REQUIRE(!edit->textCursor().hasSelection());
+        REQUIRE(edit->textCursor().position() == expr.size());  // MUST stay at end, NEVER wrap back!
+
+        // 2) Typing immediately at baseline appends cleanly after the fraction
+        edit->insertPlainText(QStringLiteral(" - "));
+        REQUIRE(edit->toPlainText().endsWith(QStringLiteral("^{4}} - ")));
+        // Pressing Sig. at the end still stays at the end
+        nextBtn->click();
+        REQUIRE(!edit->textCursor().hasSelection());
+        REQUIRE(edit->textCursor().position() == edit->toPlainText().size());
+
+        // 3) Pressing ⏮ Ant. from the end still navigates backwards to an earlier sub-expression
+        prevBtn->click();
+        REQUIRE(edit->textCursor().hasSelection());
+
+        // 4) Preview caret placed directly after \frac (before '{') must NOT split \frac from its numerator!
+        const int afterFrac = expr.indexOf(QStringLiteral("\\frac")) + 5;
+        const QString previewWithCaret = mathnav::buildPreviewWithVisualCursor(expr, afterFrac, afterFrac);
+        REQUIRE(!previewWithCaret.contains(QStringLiteral("\\frac\\caret")));
+        REQUIRE(previewWithCaret.contains(QStringLiteral("\\caret \\frac{")));
+
+        std::cout << "[PASS] testSigNextNoWrapAndFracPreviewCaret\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

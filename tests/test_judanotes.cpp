@@ -25,6 +25,7 @@
 #include <QTableWidget>
 #include <QDialog>
 #include <QDir>
+#include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFileSystemModel>
 #include <QTreeView>
@@ -6948,6 +6949,137 @@ int main(int argc, char* argv[]) {
         REQUIRE(ffLt && ffGt);
 
         std::cout << "[PASS] testStrictInequalitySymbolsLessAndGreater\n";
+    }
+
+    // Verify imported PDF pages remain visible in Organizador thumbnails, on canvas across
+    // panel open/close (FitWidth zoom jump), after moving/removing the source PDF (fallback),
+    // after .jdnote save/reload, and when capturing fragments via 📌 Fijar (capturePageRegion).
+    {
+        auto countDarkPixels = [](const QImage& raw, const QRect& roi = {}) {
+            const QImage img = raw.convertToFormat(QImage::Format_ARGB32);
+            const QRect r = roi.isValid() ? roi.intersected(img.rect()) : img.rect();
+            int n = 0;
+            for (int y = r.top(); y <= r.bottom(); ++y) {
+                const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                for (int x = r.left(); x <= r.right(); ++x) {
+                    if (qRed(row[x]) < 220 || qGreen(row[x]) < 220 || qBlue(row[x]) < 220) {
+                        ++n;
+                    }
+                }
+            }
+            return n;
+        };
+
+        QTemporaryDir td;
+        REQUIRE(td.isValid());
+        const QString pdfPath = td.filePath(QStringLiteral("derivadas.pdf"));
+        {
+            QPdfWriter writer(pdfPath);
+            writer.setPageSize(QPageSize(QPageSize::Letter));
+            writer.setResolution(150);
+            QPainter pp(&writer);
+            pp.fillRect(QRect(0, 0, writer.width(), writer.height()), Qt::white);
+            pp.setPen(QPen(Qt::black, 6));
+            pp.drawRect(80, 120, writer.width() - 160, 460);
+            QFont f(QStringLiteral("DejaVu Sans"), 24, QFont::Bold);
+            pp.setFont(f);
+            pp.drawText(QRect(120, 180, writer.width() - 240, 160), Qt::AlignCenter, QStringLiteral("TABLA DE DERIVADAS"));
+            pp.setPen(QPen(QColor(30, 64, 175), 5));
+            pp.fillRect(QRect(120, 380, writer.width() - 240, 140), QColor(219, 234, 254));
+            pp.drawText(QRect(120, 380, writer.width() - 240, 140), Qt::AlignCenter, QStringLiteral("d/dx (x^n) = n x^(n-1)"));
+            pp.end();
+        }
+
+        const QString nbPath = td.filePath(QStringLiteral("pdf_test.jdnote"));
+        {
+            Notebook nb;
+            nb.title = QStringLiteral("PDF Test");
+            nb.pages.push_back(Page{});
+            QVector<Page> imported;
+            QString err;
+            REQUIRE(NotebookIO::importPdfPages(pdfPath, imported, {}, &err));
+            REQUIRE(imported.size() == 1);
+            REQUIRE(!imported[0].pdfFallbackImage.isNull());
+            REQUIRE(imported[0].pdfFallbackImage.format() == QImage::Format_RGB32);
+            REQUIRE(countDarkPixels(imported[0].pdfFallbackImage) > 5000);
+            nb.pages.push_back(std::move(imported[0]));
+            REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+        }
+
+        Notebook loaded;
+        QString err;
+        REQUIRE(NotebookIO::loadNotebook(nbPath, loaded, &err));
+        REQUIRE(loaded.pages.size() == 2);
+        REQUIRE(!loaded.pages[1].pdfFallbackImage.isNull());
+
+        // Test CanvasWidget directly: thumbnail, panel-open (~168%), panel-closed (~213%), and Pin capture.
+        CanvasWidget cv;
+        cv.setNotebook(&loaded);
+        cv.setZoomMode(CanvasWidget::ZoomMode::FitWidth, QSize(1070, 601));
+        QPixmap thumb = cv.renderThumbnail(1, QSize(128, 165));
+        REQUIRE(!thumb.isNull());
+        REQUIRE(countDarkPixels(thumb.toImage(), QRect(2, 2, thumb.width() - 4, thumb.height() - 4)) > 200);
+
+        cv.setZoom(1.68);
+        QPixmap capOpen = cv.capturePageRegion(1, QRectF(40, 40, 520, 260), 3.0);
+        REQUIRE(!capOpen.isNull());
+        REQUIRE(countDarkPixels(capOpen.toImage()) > 10000);
+
+        cv.setZoom(2.13);
+        QPixmap capClosed = cv.capturePageRegion(1, QRectF(40, 40, 520, 260), 3.0);
+        REQUIRE(!capClosed.isNull());
+        REQUIRE(countDarkPixels(capClosed.toImage()) > 10000);
+
+        // Remove source PDF to verify fallback rendering works seamlessly for thumbnail, canvas, and 📌 Fijar.
+        REQUIRE(QFile::remove(pdfPath));
+        cv.invalidatePdfCache(pdfPath);
+        QPixmap thumbFallback = cv.renderThumbnail(1, QSize(128, 165));
+        REQUIRE(countDarkPixels(thumbFallback.toImage(), QRect(2, 2, thumbFallback.width() - 4, thumbFallback.height() - 4)) > 200);
+        QPixmap capFallback = cv.capturePageRegion(1, QRectF(40, 40, 520, 260), 3.0);
+        REQUIRE(countDarkPixels(capFallback.toImage()) > 10000);
+
+        // Verify full MainWindow thumbnail sync + dock open/close transition keeps PDF visible!
+        MainWindow win;
+        win.resize(1366, 768);
+        win.openNotebookFile(nbPath);
+        win.show();
+        QEventLoop loop;
+        QTimer::singleShot(180, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+
+        auto* mwCanvas = win.findChild<CanvasWidget*>();
+        auto* dock = win.findChild<QDockWidget*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
+        REQUIRE(mwCanvas && dock && sa);
+        QListWidget* thumbList = nullptr;
+        for (auto* lw : win.findChildren<QListWidget*>()) {
+            if (lw->viewMode() == QListView::IconMode) {
+                thumbList = lw;
+                break;
+            }
+        }
+        REQUIRE(thumbList && thumbList->count() == 2);
+        const QPixmap mwThumb = thumbList->item(1)->icon().pixmap(128, 165);
+        REQUIRE(countDarkPixels(mwThumb.toImage(), QRect(2, 2, mwThumb.width() - 4, mwThumb.height() - 4)) > 200);
+
+        // Open dock -> jump to PDF page 2 -> hide dock -> verify viewport still renders PDF content!
+        dock->show();
+        mwCanvas->jumpToPage(1);
+        QTimer::singleShot(120, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        QRect vrOpen(0, sa->verticalScrollBar()->value(), sa->viewport()->width(), sa->viewport()->height());
+        REQUIRE(countDarkPixels(mwCanvas->grab(vrOpen).toImage(), QRect(80, 40, vrOpen.width() - 120, 320)) > 1500);
+
+        dock->hide();
+        QTimer::singleShot(160, &loop, &QEventLoop::quit);
+        loop.exec();
+        QApplication::processEvents();
+        QRect vrClosed(0, sa->verticalScrollBar()->value(), sa->viewport()->width(), sa->viewport()->height());
+        REQUIRE(countDarkPixels(mwCanvas->grab(vrClosed).toImage(), QRect(80, 40, vrClosed.width() - 120, 320)) > 1500);
+
+        std::cout << "[PASS] testPdfThumbnailPanelToggleAndPinCapture\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

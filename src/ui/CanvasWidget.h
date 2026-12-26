@@ -134,6 +134,7 @@ public:
 
     void refreshAllPages();
     void invalidatePageCache(int pageIndex);
+    void invalidatePdfCache(const QString& pdfPath = {});
     QPixmap renderThumbnail(int pageIndex, const QSize& maxSize);
     QPixmap grabVisibleSheetFragment();
     QPixmap renderPageComposeSnapshot(int targetWidthPx,
@@ -258,7 +259,7 @@ private:
 
     void ensurePageCache(int pageIdx);
     void patchPageCacheArea(int pageIdx, const QRectF& pageArea);
-    void renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect);
+    void renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect, bool preferFallback = false);
     void renderPageItems(QPainter& p, const Page& pg, bool onlySelected, bool excludeSelected,
                          const QRectF* clipPageRect = nullptr,
                          const QSet<uint64_t>* extraSkipIds = nullptr) const;
@@ -359,7 +360,12 @@ private:
     QHash<int, QPixmap> m_pageCache;
     double m_cachedDpr = 1.0;
 
-    QHash<QString, std::shared_ptr<Poppler::Document>> m_pdfDocs;
+    struct PdfDocCacheEntry {
+        std::shared_ptr<Poppler::Document> doc;
+        qint64 mtimeMs = 0;
+        qint64 fileSize = -1;
+    };
+    QHash<QString, PdfDocCacheEntry> m_pdfDocs;
     QHash<QString, QImage> m_pdfImageCache;
     struct ScaledImageCacheEntry {
         QSize targetPx;

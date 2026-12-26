@@ -3044,9 +3044,19 @@ void MainWindow::onInsertPdfPages() {
     for (int i = 0; i < imported.size(); ++i) {
         nb->pages.insert(insertPos + i, std::move(imported[i]));
     }
+    m_canvas->invalidatePdfCache(pdfPath);
     markActiveTabModified();
+    if (auto* tab = activeTab()) {
+        tab->thumbsValid = false;
+    }
     m_canvas->refreshAllPages();
     m_canvas->jumpToPage(insertPos);
+    syncPageInspector();
+    if (m_thumbList && insertPos >= 0 && insertPos < m_thumbList->count()) {
+        const QSignalBlocker blocker(m_thumbList);
+        m_thumbList->setCurrentRow(insertPos);
+        m_thumbList->scrollToItem(m_thumbList->item(insertPos));
+    }
     showFooterMessage(QStringLiteral("Insertadas %1 página(s) del PDF después de la hoja actual.").arg(imported.size()), 4500);
 }
 
@@ -3329,6 +3339,11 @@ void MainWindow::refreshThumbnails() {
     if (tab && tab->notebook.get() == nb) {
         tab->thumbsValid = true;
     }
+    if (m_thumbList && m_thumbList->count() > 0 && m_canvas) {
+        const int cur = std::clamp(m_canvas->currentPageIndex(), 0, m_thumbList->count() - 1);
+        const QSignalBlocker blocker(m_thumbList);
+        m_thumbList->setCurrentRow(cur);
+    }
 }
 
 void MainWindow::syncPageInspector() {
@@ -3349,6 +3364,10 @@ void MainWindow::syncPageInspector() {
         m_chkBookmarked->setChecked(pg.bookmarked);
         m_editBookmarkTitle->setText(pg.bookmarkTitle);
         m_editPageTags->setText(pg.tags.join(QStringLiteral(", ")));
+    }
+    if (m_thumbList && cur >= 0 && cur < m_thumbList->count() && m_thumbList->currentRow() != cur) {
+        const QSignalBlocker blocker(m_thumbList);
+        m_thumbList->setCurrentRow(cur);
     }
     m_updatingUi = false;
 }

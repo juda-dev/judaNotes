@@ -180,19 +180,65 @@ QImage decodeImageFromObj(const QJsonObject& obj,
     return {};
 }
 
+bool isEffectivelyBlankPdfImage(const QImage& img) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+        return true;
+    }
+    const int stepX = std::max(1, img.width() / 32);
+    const int stepY = std::max(1, img.height() / 32);
+    const bool direct32 = (img.format() == QImage::Format_RGB32 ||
+                           img.format() == QImage::Format_ARGB32 ||
+                           img.format() == QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < img.height(); y += stepY) {
+        if (direct32) {
+            const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); x += stepX) {
+                const QRgb px = row[x];
+                if (qAlpha(px) >= 16 && (qRed(px) < 245 || qGreen(px) < 245 || qBlue(px) < 245)) {
+                    return false;
+                }
+            }
+        } else {
+            for (int x = 0; x < img.width(); x += stepX) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.alpha() >= 16 && (c.red() < 245 || c.green() < 245 || c.blue() < 245)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+QImage flattenPdfImageOpaque(const QImage& src) {
+    if (src.isNull() || src.width() <= 0 || src.height() <= 0) {
+        return {};
+    }
+    if (src.format() == QImage::Format_RGB32) {
+        return src.copy();
+    }
+    QImage out(src.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.drawImage(QPoint(0, 0), src);
+    p.end();
+    return out;
+}
+
 void drawPageBackgroundForPdf(QPainter& p, const Page& page) {
     const QRectF rect(0, 0, page.width, page.height);
     p.fillRect(rect, Qt::white);
 
+    const bool fallbackValid = !page.pdfFallbackImage.isNull() && !isEffectivelyBlankPdfImage(page.pdfFallbackImage);
     if (!page.pdfSourcePath.isEmpty() && page.pdfPageIndex >= 0) {
         auto doc = Poppler::Document::load(page.pdfSourcePath);
-        if (doc && page.pdfPageIndex < doc->numPages()) {
+        if (doc && !doc->isLocked() && page.pdfPageIndex < doc->numPages()) {
             doc->setRenderHint(Poppler::Document::Antialiasing);
             doc->setRenderHint(Poppler::Document::TextAntialiasing);
             auto pdfPage = doc->page(page.pdfPageIndex);
             if (pdfPage) {
-                const QImage img = pdfPage->renderToImage(150.0, 150.0);
-                if (!img.isNull()) {
+                const QImage img = flattenPdfImageOpaque(pdfPage->renderToImage(150.0, 150.0));
+                if (!img.isNull() && (!fallbackValid || !isEffectivelyBlankPdfImage(img))) {
                     p.drawImage(rect, img);
                     return;
                 }
@@ -200,7 +246,7 @@ void drawPageBackgroundForPdf(QPainter& p, const Page& page) {
         }
     }
     if (!page.pdfFallbackImage.isNull()) {
-        p.drawImage(rect, page.pdfFallbackImage);
+        p.drawImage(rect, flattenPdfImageOpaque(page.pdfFallbackImage));
         return;
     }
 
@@ -1032,8 +1078,12 @@ bool NotebookIO::importPdfPages(const QString& pdfPath, QVector<Page>& pagesOut,
                 pg.width = sz.width();
                 pg.height = sz.height();
             }
-            // Store crisp portable fallback image so .jdnote works even if copied to another PC.
-            pg.pdfFallbackImage = p->renderToImage(130.0, 130.0);
+            // Store crisp portable fallback image so .jdnote works crisply even if source PDF moves or Poppler fails.
+            QImage fb = flattenPdfImageOpaque(p->renderToImage(150.0, 150.0));
+            if (fb.isNull()) {
+                fb = flattenPdfImageOpaque(p->renderToImage(110.0, 110.0));
+            }
+            pg.pdfFallbackImage = std::move(fb);
         }
         pagesOut.push_back(std::move(pg));
     }

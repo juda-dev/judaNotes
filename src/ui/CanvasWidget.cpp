@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -1035,6 +1036,23 @@ void CanvasWidget::invalidatePageCache(int pageIndex) {
     }
 }
 
+void CanvasWidget::invalidatePdfCache(const QString& pdfPath) {
+    if (pdfPath.isEmpty()) {
+        m_pdfDocs.clear();
+        m_pdfImageCache.clear();
+        return;
+    }
+    m_pdfDocs.remove(pdfPath);
+    const QString prefix = pdfPath + QLatin1Char('#');
+    for (auto it = m_pdfImageCache.begin(); it != m_pdfImageCache.end(); ) {
+        if (it.key().startsWith(prefix)) {
+            it = m_pdfImageCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 bool CanvasWidget::moveSelectionToPage(int dstPage, const QPointF& rawDelta) {
     if (!m_notebook || !hasSelection()) {
         return false;
@@ -1500,51 +1518,128 @@ void CanvasWidget::restoreViewportAnchor(const ViewportAnchor& anchor, bool allo
     }
 }
 
+static bool isEffectivelyBlankPdfImage(const QImage& img) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0) {
+        return true;
+    }
+    const int stepX = std::max(1, img.width() / 32);
+    const int stepY = std::max(1, img.height() / 32);
+    const bool direct32 = (img.format() == QImage::Format_RGB32 ||
+                           img.format() == QImage::Format_ARGB32 ||
+                           img.format() == QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < img.height(); y += stepY) {
+        if (direct32) {
+            const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); x += stepX) {
+                const QRgb px = row[x];
+                if (qAlpha(px) >= 16 && (qRed(px) < 245 || qGreen(px) < 245 || qBlue(px) < 245)) {
+                    return false;
+                }
+            }
+        } else {
+            for (int x = 0; x < img.width(); x += stepX) {
+                const QColor c = img.pixelColor(x, y);
+                if (c.alpha() >= 16 && (c.red() < 245 || c.green() < 245 || c.blue() < 245)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static QImage flattenPdfImageOpaque(const QImage& src) {
+    if (src.isNull() || src.width() <= 0 || src.height() <= 0) {
+        return {};
+    }
+    if (src.format() == QImage::Format_RGB32) {
+        return src.copy();
+    }
+    QImage out(src.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.drawImage(QPoint(0, 0), src);
+    p.end();
+    return out;
+}
+
 QImage CanvasWidget::getPdfBackgroundImage(const QString& path, int pageIdx, double scale) {
-    const QString key = QStringLiteral("%1#%2@%3").arg(path).arg(pageIdx).arg(static_cast<int>(std::round(scale * 72.0)));
+    if (path.isEmpty() || pageIdx < 0) {
+        return {};
+    }
+    const QFileInfo fi(path);
+    if (!fi.exists() || !fi.isFile() || fi.size() <= 0) {
+        return {};
+    }
+    const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
+    const qint64 fsize = fi.size();
+    const double dpi = std::clamp(72.0 * scale, 72.0, 220.0);
+    const QString key = QStringLiteral("%1#%2@%3:%4:%5")
+                            .arg(path)
+                            .arg(pageIdx)
+                            .arg(static_cast<int>(std::round(dpi)))
+                            .arg(mtimeMs)
+                            .arg(fsize);
     if (m_pdfImageCache.contains(key)) {
         return m_pdfImageCache.value(key);
     }
-    auto doc = m_pdfDocs.value(path);
-    if (!doc) {
+
+    auto entry = m_pdfDocs.value(path);
+    if (!entry.doc || entry.mtimeMs != mtimeMs || entry.fileSize != fsize) {
+        invalidatePdfCache(path);
         auto loaded = Poppler::Document::load(path);
-        if (!loaded) {
+        if (!loaded || loaded->isLocked()) {
             return {};
         }
-        doc.reset(loaded.release());
-        doc->setRenderHint(Poppler::Document::Antialiasing);
-        doc->setRenderHint(Poppler::Document::TextAntialiasing);
-        m_pdfDocs.insert(path, doc);
+        entry.doc.reset(loaded.release());
+        entry.doc->setRenderHint(Poppler::Document::Antialiasing);
+        entry.doc->setRenderHint(Poppler::Document::TextAntialiasing);
+        entry.mtimeMs = mtimeMs;
+        entry.fileSize = fsize;
+        m_pdfDocs.insert(path, entry);
     }
-    if (pageIdx < 0 || pageIdx >= doc->numPages()) {
+    if (pageIdx >= entry.doc->numPages()) {
         return {};
     }
-    auto p = doc->page(pageIdx);
+    auto p = entry.doc->page(pageIdx);
     if (!p) {
         return {};
     }
-    const double dpi = std::clamp(72.0 * scale, 72.0, 220.0);
-    QImage img = p->renderToImage(dpi, dpi);
-    if (m_pdfImageCache.size() > 24) {
-        m_pdfImageCache.clear();
+    QImage img = flattenPdfImageOpaque(p->renderToImage(dpi, dpi));
+    if (img.isNull() || img.size().isEmpty()) {
+        return {};
     }
-    m_pdfImageCache.insert(key, img);
+    if (!isEffectivelyBlankPdfImage(img)) {
+        if (m_pdfImageCache.size() > 24) {
+            m_pdfImageCache.clear();
+        }
+        m_pdfImageCache.insert(key, img);
+    }
     return img;
 }
 
-void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect) {
+void CanvasWidget::renderBackground(QPainter& p, const Page& pg, const QRectF& targetRect, bool preferFallback) {
     p.fillRect(targetRect, Qt::white);
     const double zoomScale = std::max(0.05, targetRect.width() / std::max(1.0, pg.width));
 
+    const bool hasFallback = !pg.pdfFallbackImage.isNull();
+    const bool fallbackHasContent = hasFallback && !isEffectivelyBlankPdfImage(pg.pdfFallbackImage);
+
+    // Thumbnails / compact previews: draw the embedded crisp fallback directly (instant & immune to Poppler issues).
+    if (preferFallback && fallbackHasContent) {
+        p.drawImage(targetRect, flattenPdfImageOpaque(pg.pdfFallbackImage));
+        return;
+    }
+
     if (!pg.pdfSourcePath.isEmpty() && pg.pdfPageIndex >= 0) {
         const QImage img = getPdfBackgroundImage(pg.pdfSourcePath, pg.pdfPageIndex, zoomScale * devicePixelRatioF());
-        if (!img.isNull()) {
+        if (!img.isNull() && (!fallbackHasContent || !isEffectivelyBlankPdfImage(img))) {
             p.drawImage(targetRect, img);
             return;
         }
     }
-    if (!pg.pdfFallbackImage.isNull()) {
-        p.drawImage(targetRect, pg.pdfFallbackImage);
+    if (hasFallback) {
+        p.drawImage(targetRect, flattenPdfImageOpaque(pg.pdfFallbackImage));
         return;
     }
 
@@ -2244,6 +2339,7 @@ void CanvasWidget::ensurePageCache(int pageIdx) {
         std::max(1, static_cast<int>(std::ceil(pg.height * m_zoom * dpr))));
     QPixmap pix(pxSize);
     pix.setDevicePixelRatio(dpr);
+    pix.fill(Qt::white);
 
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -2284,7 +2380,7 @@ QPixmap CanvasWidget::renderThumbnailImpl(int pageIndex, const QSize& maxSize, c
     p.setRenderHint(QPainter::TextAntialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    renderBackground(p, pg, QRectF(0, 0, outSz.width(), outSz.height()));
+    renderBackground(p, pg, QRectF(0, 0, outSz.width(), outSz.height()), /*preferFallback=*/outSz.width() <= 240);
 
     p.save();
     p.scale(scale, scale);

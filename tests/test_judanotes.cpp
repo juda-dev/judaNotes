@@ -6856,6 +6856,100 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testColdSessionRestoreOpensTabsAtEnd\n";
     }
 
+    // Verify simple '<' (menor que) and '>' (mayor que) are exposed in Formula Builder,
+    // Symbols drawer, MathFormulaCatalog, FreeformFormulaDialog, and render cleanly in MathLayout.
+    {
+        bool foundLt = false;
+        bool foundGt = false;
+        for (const auto& cat : MathFormulaCatalog::symbolCategories()) {
+            if (cat.title == QStringLiteral("Relaciones y Desigualdades")) {
+                for (const auto& sym : cat.items) {
+                    if (sym.glyph == QStringLiteral("<") && sym.latex == QStringLiteral("<") &&
+                        sym.label.contains(QStringLiteral("Menor que"))) {
+                        foundLt = true;
+                    }
+                    if (sym.glyph == QStringLiteral(">") && sym.latex == QStringLiteral(">") &&
+                        sym.label.contains(QStringLiteral("Mayor que"))) {
+                        foundGt = true;
+                    }
+                }
+            }
+        }
+        REQUIRE(foundLt && foundGt);
+
+        // MathLayout renders '<', '>', '\lt', '\gt' identically with non-empty bounds
+        auto makeMath = [](const QString& tex) {
+            MathItem m;
+            m.latex = tex;
+            m.fontFamily = QStringLiteral("Coming Soon");
+            m.fontSize = 15.0;
+            m.pos = QPointF(20.0, 20.0);
+            return m;
+        };
+        const QRectF bLt = MathLayout::bounds(makeMath(QStringLiteral("x < y")));
+        const QRectF bLtCmd = MathLayout::bounds(makeMath(QStringLiteral("x \\lt y")));
+        const QRectF bGt = MathLayout::bounds(makeMath(QStringLiteral("x > y")));
+        const QRectF bGtCmd = MathLayout::bounds(makeMath(QStringLiteral("x \\gt y")));
+        REQUIRE(bLt.width() > 10.0 && bGt.width() > 10.0);
+        REQUIRE(std::abs(bLt.width() - bLtCmd.width()) < 0.5);
+        REQUIRE(std::abs(bGt.width() - bGtCmd.width()) < 0.5);
+
+        // FormulaBuilderBar templates quickOps + symbols drawer
+        HandwritingRecognizer hw;
+        MathRecognizer mr;
+        FormulaBuilderBar fb(&hw, &mr);
+        auto* edit = fb.findChild<QPlainTextEdit*>(QStringLiteral("fbLatexEdit"));
+        REQUIRE(edit != nullptr);
+        QWidget* tplPanel = fb.templatesWidget();
+        QWidget* symPanel = fb.symbolsWidget();
+        REQUIRE(tplPanel && symPanel);
+
+        QToolButton* btnOpLt = nullptr;
+        QToolButton* btnOpGt = nullptr;
+        for (QToolButton* b : tplPanel->findChildren<QToolButton*>()) {
+            if (b->text() == QStringLiteral("<")) btnOpLt = b;
+            if (b->text() == QStringLiteral(">")) btnOpGt = b;
+        }
+        REQUIRE(btnOpLt && btnOpGt);
+        edit->setPlainText(QStringLiteral("x"));
+        QTextCursor cur = edit->textCursor();
+        cur.movePosition(QTextCursor::End);
+        edit->setTextCursor(cur);
+        btnOpLt->click();
+        QApplication::processEvents();
+        edit->insertPlainText(QStringLiteral("y"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("x < y"));
+        edit->setPlainText(QStringLiteral("a"));
+        cur = edit->textCursor();
+        cur.movePosition(QTextCursor::End);
+        edit->setTextCursor(cur);
+        btnOpGt->click();
+        QApplication::processEvents();
+        edit->insertPlainText(QStringLiteral("b"));
+        REQUIRE(edit->toPlainText() == QStringLiteral("a > b"));
+
+        // Verify Symbols drawer includes both '< Menor que' and '> Mayor que'
+        bool symDrawerLt = false;
+        bool symDrawerGt = false;
+        for (QToolButton* b : symPanel->findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("< Menor que"))) symDrawerLt = true;
+            if (b->text().contains(QStringLiteral("> Mayor que"))) symDrawerGt = true;
+        }
+        REQUIRE(symDrawerLt && symDrawerGt);
+
+        // Verify FreeformFormulaDialog quickOps also exposes '<' and '>'
+        FreeformFormulaDialog fdlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        bool ffLt = false;
+        bool ffGt = false;
+        for (QToolButton* b : fdlg.findChildren<QToolButton*>()) {
+            if (b->text() == QStringLiteral("<")) ffLt = true;
+            if (b->text() == QStringLiteral(">")) ffGt = true;
+        }
+        REQUIRE(ffLt && ffGt);
+
+        std::cout << "[PASS] testStrictInequalitySymbolsLessAndGreater\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

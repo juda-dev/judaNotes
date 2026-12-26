@@ -880,6 +880,8 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
         {QStringLiteral("±"), QStringLiteral(" \\pm ")},
         {QStringLiteral("≠"), QStringLiteral(" \\neq ")},
         {QStringLiteral("≈"), QStringLiteral(" \\approx ")},
+        {QStringLiteral("<"), QStringLiteral(" < ")},
+        {QStringLiteral(">"), QStringLiteral(" > ")},
         {QStringLiteral("≤"), QStringLiteral(" \\leq ")},
         {QStringLiteral("≥"), QStringLiteral(" \\geq ")},
         {QStringLiteral("→"), QStringLiteral(" \\to ")},
@@ -891,6 +893,10 @@ void FreeformFormulaDialog::buildTemplatesTabs(QWidget* parent, QVBoxLayout* lef
                                    op.second == QStringLiteral(", ") ? QStringLiteral("btnFreeformComma") : QString());
         if (op.second == QStringLiteral(", ")) {
             btn->setToolTip(QStringLiteral(", (coma)"));
+        } else if (op.first == QStringLiteral("<")) {
+            btn->setToolTip(QStringLiteral("< (menor que)"));
+        } else if (op.first == QStringLiteral(">")) {
+            btn->setToolTip(QStringLiteral("> (mayor que)"));
         }
         gOps->addWidget(btn, 0, i);
     }

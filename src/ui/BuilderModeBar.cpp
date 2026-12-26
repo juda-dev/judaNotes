@@ -717,15 +717,24 @@ void FormulaBuilderBar::buildTemplatesPanel() {
         {QStringLiteral("±"), QStringLiteral(" \\pm ")},
         {QStringLiteral("≠"), QStringLiteral(" \\neq ")},
         {QStringLiteral("≈"), QStringLiteral(" \\approx ")},
+        {QStringLiteral("<"), QStringLiteral(" < ")},
+        {QStringLiteral(">"), QStringLiteral(" > ")},
         {QStringLiteral("≤"), QStringLiteral(" \\leq ")},
         {QStringLiteral("≥"), QStringLiteral(" \\geq ")},
         {QStringLiteral("→"), QStringLiteral(" \\to ")},
         {QStringLiteral("⇒"), QStringLiteral(" \\Rightarrow ")},
     };
     for (int i = 0; i < quickOps.size(); ++i) {
-        gOps->addWidget(makeBtn(tabBasic, quickOps[i].first, quickOps[i].second,
-                                quickOps[i].second == QStringLiteral(", ") ? QStringLiteral(", (coma)") : QString()),
-                        i / 5, i % 5);
+        QString tip;
+        if (quickOps[i].second == QStringLiteral(", ")) {
+            tip = QStringLiteral(", (coma)");
+        } else if (quickOps[i].first == QStringLiteral("<")) {
+            tip = QStringLiteral("< (menor que)");
+        } else if (quickOps[i].first == QStringLiteral(">")) {
+            tip = QStringLiteral("> (mayor que)");
+        }
+        gOps->addWidget(makeBtn(tabBasic, quickOps[i].first, quickOps[i].second, tip),
+                        i / 6, i % 6);
     }
     bLay->addLayout(gOps);
 

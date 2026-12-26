@@ -812,6 +812,8 @@ const QVector<MathSymbolCategory>& MathFormulaCatalog::symbolCategories() {
             {
                 {QStringLiteral("≈"), QStringLiteral("≈   Aproximadamente igual"), QStringLiteral("\\approx")},
                 {QStringLiteral("≠"), QStringLiteral("≠   Distinto de (no igual)"), QStringLiteral("\\neq")},
+                {QStringLiteral("<"), QStringLiteral("<   Menor que"), QStringLiteral("<")},
+                {QStringLiteral(">"), QStringLiteral(">   Mayor que"), QStringLiteral(">")},
                 {QStringLiteral("≤"), QStringLiteral("≤   Menor o igual que"), QStringLiteral("\\le")},
                 {QStringLiteral("≥"), QStringLiteral("≥   Mayor o igual que"), QStringLiteral("\\ge")},
                 {QStringLiteral("≡"), QStringLiteral("≡   Idéntico / Congruente"), QStringLiteral("\\equiv")},

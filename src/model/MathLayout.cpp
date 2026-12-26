@@ -141,6 +141,7 @@ const QHash<QString, QString>& symbolTable() {
         {QStringLiteral("otimes"), QStringLiteral("⊗")},  {QStringLiteral("prime"), QStringLiteral("′")},
         {QStringLiteral("degree"), QStringLiteral("°")},
         // Relations
+        {QStringLiteral("lt"), QStringLiteral("<")},       {QStringLiteral("gt"), QStringLiteral(">")},
         {QStringLiteral("le"), QStringLiteral("≤")},      {QStringLiteral("leq"), QStringLiteral("≤")},
         {QStringLiteral("ge"), QStringLiteral("≥")},      {QStringLiteral("geq"), QStringLiteral("≥")},
         {QStringLiteral("ne"), QStringLiteral("≠")},      {QStringLiteral("neq"), QStringLiteral("≠")},
@@ -595,7 +596,8 @@ private:
             tn->text = symTbl.contains(cmd) ? symTbl.value(cmd) : cmd;
             static const QSet<QString> spacedSym = {
                 QStringLiteral("pm"), QStringLiteral("mp"), QStringLiteral("times"), QStringLiteral("div"),
-                QStringLiteral("cdot"), QStringLiteral("le"), QStringLiteral("leq"), QStringLiteral("ge"),
+                QStringLiteral("cdot"), QStringLiteral("lt"), QStringLiteral("gt"),
+                QStringLiteral("le"), QStringLiteral("leq"), QStringLiteral("ge"),
                 QStringLiteral("geq"), QStringLiteral("ne"), QStringLiteral("neq"), QStringLiteral("approx"),
                 QStringLiteral("equiv"), QStringLiteral("sim"), QStringLiteral("in"), QStringLiteral("notin"),
                 QStringLiteral("subset"), QStringLiteral("subseteq"), QStringLiteral("cup"), QStringLiteral("cap"),

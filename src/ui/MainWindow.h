@@ -254,6 +254,7 @@ private:
     void exitBuilderMode();
     void scrollCanvasToPagePoint(int pageIdx, const QPointF& pagePos);
     void syncToolbarFontSizeCombo(double ptSize);
+    void syncToolbarFontSizeForSelection();
 
     QString m_workspaceDir;
     QVector<OpenNotebookTab> m_tabs;

@@ -226,7 +226,13 @@ void MainWindow::setupUi() {
     connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, m_canvas, &CanvasWidget::onScrollChanged);
 
-    connect(m_canvas, &CanvasWidget::documentModified, this, &MainWindow::markActiveTabModified);
+    connect(m_canvas, &CanvasWidget::documentModified, this, [this]() {
+        markActiveTabModified();
+        syncToolbarFontSizeForSelection();
+    });
+    connect(m_canvas, &CanvasWidget::selectionChanged, this, [this](bool) {
+        syncToolbarFontSizeForSelection();
+    });
     connect(m_canvas, &CanvasWidget::regionPinned, this, &MainWindow::addFloatingPin);
     connect(m_canvas, &CanvasWidget::currentPageChanged, this, [this](int) { syncPageInspector(); });
     connect(m_canvas, &CanvasWidget::pageCountChanged, this, [this]() {
@@ -816,6 +822,9 @@ void MainWindow::setupMenuAndToolbars() {
     m_canvas->setPreferredFontSize(15.0);
     connect(m_cmbFontSize, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int idx) {
         const double sz = m_cmbFontSize->itemData(idx).toDouble();
+        if (sz < 0.0) {
+            return;
+        }
         m_canvas->setPreferredFontSize(sz);
         if (sz > 0.0) {
             m_canvas->resizeSelectionFontSize(sz);
@@ -4374,15 +4383,146 @@ void MainWindow::syncToolbarFontSizeCombo(double ptSize) {
     if (!m_cmbFontSize || !m_canvas || m_canvas->preferredFontSize() <= 0.0) {
         return;
     }
+    constexpr int kFontSizeDynamicRole = Qt::UserRole + 1;
     for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+        if (m_cmbFontSize->itemData(i, kFontSizeDynamicRole).toBool()) {
+            continue;
+        }
         if (std::abs(m_cmbFontSize->itemData(i).toDouble() - ptSize) < 0.25) {
-            m_cmbFontSize->blockSignals(true);
+            QSignalBlocker block(m_cmbFontSize);
             m_cmbFontSize->setCurrentIndex(i);
-            m_cmbFontSize->blockSignals(false);
             m_canvas->setPreferredFontSize(ptSize);
             break;
         }
     }
+}
+
+void MainWindow::syncToolbarFontSizeForSelection() {
+    if (!m_cmbFontSize || !m_canvas) {
+        return;
+    }
+    constexpr int kFontSizeDynamicRole = Qt::UserRole + 1;
+    static const QString kDefaultTip = QStringLiteral(
+        "Tamaño para Pluma Escritura, Plantillas Matemáticas, Texto por teclado y selección actual");
+
+    int pgTexts = -1;
+    QVector<TextItem> selTexts;
+    m_canvas->selectedTextsCopy(pgTexts, selTexts);
+    int pgMaths = -1;
+    QVector<MathItem> selMaths;
+    m_canvas->selectedMathCopy(pgMaths, selMaths);
+
+    bool hasSize = false;
+    double minPt = 0.0;
+    double maxPt = 0.0;
+    auto accumulate = [&](double pt) {
+        if (pt <= 0.0) {
+            return;
+        }
+        if (!hasSize) {
+            minPt = maxPt = pt;
+            hasSize = true;
+        } else {
+            minPt = std::min(minPt, pt);
+            maxPt = std::max(maxPt, pt);
+        }
+    };
+    for (const auto& t : selTexts) {
+        accumulate(t.fontSize);
+    }
+    for (const auto& m : selMaths) {
+        accumulate(m.fontSize);
+    }
+
+    auto findDynamicIndex = [this]() -> int {
+        for (int i = m_cmbFontSize->count() - 1; i >= 0; --i) {
+            if (m_cmbFontSize->itemData(i, kFontSizeDynamicRole).toBool()) {
+                return i;
+            }
+        }
+        return -1;
+    };
+    auto removeDynamicItems = [this]() {
+        for (int i = m_cmbFontSize->count() - 1; i >= 0; --i) {
+            if (m_cmbFontSize->itemData(i, kFontSizeDynamicRole).toBool()) {
+                m_cmbFontSize->removeItem(i);
+            }
+        }
+    };
+    auto setDynamicItem = [this, &findDynamicIndex](const QString& label, double data) {
+        int dynIdx = findDynamicIndex();
+        if (dynIdx < 0) {
+            m_cmbFontSize->addItem(label, data);
+            dynIdx = m_cmbFontSize->count() - 1;
+            m_cmbFontSize->setItemData(dynIdx, true, kFontSizeDynamicRole);
+        } else {
+            m_cmbFontSize->setItemText(dynIdx, label);
+            m_cmbFontSize->setItemData(dynIdx, data, Qt::UserRole);
+        }
+        m_cmbFontSize->setCurrentIndex(dynIdx);
+    };
+
+    if (!hasSize) {
+        const double prefPt = m_canvas->preferredFontSize();
+        const int dynIdx = findDynamicIndex();
+        int targetIdx = -1;
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (m_cmbFontSize->itemData(i, kFontSizeDynamicRole).toBool()) {
+                continue;
+            }
+            if (std::abs(m_cmbFontSize->itemData(i).toDouble() - prefPt) < 0.25) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (dynIdx >= 0 || (targetIdx >= 0 && m_cmbFontSize->currentIndex() != targetIdx)) {
+            QSignalBlocker block(m_cmbFontSize);
+            removeDynamicItems();
+            if (targetIdx >= 0) {
+                m_cmbFontSize->setCurrentIndex(targetIdx);
+            }
+        }
+        if (m_cmbFontSize->toolTip() != kDefaultTip) {
+            m_cmbFontSize->setToolTip(kDefaultTip);
+        }
+        return;
+    }
+
+    if (std::abs(maxPt - minPt) < 0.25) {
+        const double pt = minPt;
+        int presetIdx = -1;
+        for (int i = 0; i < m_cmbFontSize->count(); ++i) {
+            if (m_cmbFontSize->itemData(i, kFontSizeDynamicRole).toBool()) {
+                continue;
+            }
+            const double d = m_cmbFontSize->itemData(i).toDouble();
+            if (d > 0.0 && std::abs(d - pt) < 0.25) {
+                presetIdx = i;
+                break;
+            }
+        }
+        QSignalBlocker block(m_cmbFontSize);
+        if (presetIdx >= 0) {
+            removeDynamicItems();
+            m_cmbFontSize->setCurrentIndex(presetIdx);
+        } else {
+            const double rounded = std::round(pt * 10.0) / 10.0;
+            const QString label = QStringLiteral("%1 pt").arg(QString::number(rounded, 'g', 4));
+            setDynamicItem(label, rounded);
+        }
+        if (m_cmbFontSize->toolTip() != kDefaultTip) {
+            m_cmbFontSize->setToolTip(kDefaultTip);
+        }
+        return;
+    }
+
+    QSignalBlocker block(m_cmbFontSize);
+    setDynamicItem(QStringLiteral("Varios"), -1.0);
+    const double minR = std::round(minPt * 10.0) / 10.0;
+    const double maxR = std::round(maxPt * 10.0) / 10.0;
+    m_cmbFontSize->setToolTip(
+        QStringLiteral("Varios tamaños seleccionados (%1–%2 pt)")
+            .arg(QString::number(minR, 'g', 4), QString::number(maxR, 'g', 4)));
 }
 
 void MainWindow::enterFormulaBuilderMode(const QString& initialLatex,

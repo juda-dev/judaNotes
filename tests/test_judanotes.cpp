@@ -7991,6 +7991,158 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testUnifiedConstructorAndCrossKindEditing\n";
     }
 
+    // 59) Top toolbar font-size combo reflects selected text/formula size (preset, custom, mixed, Auto fallback, Undo).
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("font_sync.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("FontSync");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas != nullptr);
+        auto clearSel = [&]() {
+            canvas->setTool(ToolKind::FreePen);
+            canvas->setTool(ToolKind::Lasso);
+            QApplication::processEvents();
+        };
+        QComboBox* cmbSize = nullptr;
+        for (auto* cb : win.findChildren<QComboBox*>()) {
+            if (cb->count() >= 7 && cb->itemText(0) == QStringLiteral("Mini (10 pt)")) {
+                cmbSize = cb;
+                break;
+            }
+        }
+        REQUIRE(cmbSize != nullptr);
+
+        // Start with preferred Normal (15 pt).
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
+        REQUIRE(std::abs(cmbSize->currentData().toDouble() - 15.0) < 0.01);
+
+        Page& pg = canvas->notebook()->pages[0];
+        pg.texts.clear();
+        pg.maths.clear();
+        TextItem tTitle;
+        tTitle.id = 9101;
+        tTitle.text = QStringLiteral("Título grande");
+        tTitle.pos = QPointF(80, 90);
+        tTitle.fontSize = 24.0;
+        tTitle.fontFamily = QStringLiteral("Coming Soon");
+        tTitle.color = Qt::black;
+        pg.texts.push_back(tTitle);
+
+        TextItem tCustom;
+        tCustom.id = 9102;
+        tCustom.text = QStringLiteral("Texto intermedio");
+        tCustom.pos = QPointF(80, 180);
+        tCustom.fontSize = 17.5;
+        tCustom.fontFamily = QStringLiteral("Coming Soon");
+        tCustom.color = Qt::black;
+        pg.texts.push_back(tCustom);
+
+        canvas->setTool(ToolKind::Lasso);
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+
+        // Mixed sizes (24 pt & 17.5 pt) -> "Varios" sentinel, preferred size untouched (still 15 pt).
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Varios"));
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
+        REQUIRE(cmbSize->toolTip().contains(QStringLiteral("17.5")));
+        REQUIRE(cmbSize->toolTip().contains(QStringLiteral("24")));
+
+        // Deselect -> dynamic item removed, combo restored to preferred Normal (15 pt).
+        clearSel();
+        REQUIRE(cmbSize->count() == 7);
+        REQUIRE(std::abs(cmbSize->currentData().toDouble() - 15.0) < 0.01);
+
+        // Single preset text (24 pt) -> combo displays Título (24 pt), preferred size stays 15 pt.
+        pg.texts.removeLast();
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Título (24 pt)"));
+        REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
+
+        // Switch preferred size to Auto (0 pt), deselect -> Auto, reselect 24 pt -> still displays Título (24 pt).
+        clearSel();
+        cmbSize->setCurrentIndex(6);  // Auto (según trazo)
+        QApplication::processEvents();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 0.0) < 0.01);
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Título (24 pt)"));
+        REQUIRE(std::abs(canvas->preferredFontSize() - 0.0) < 0.01);
+        clearSel();
+        REQUIRE(std::abs(canvas->preferredFontSize() - 0.0) < 0.01);
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Auto (según trazo)"));
+
+        // Non-preset single text (17.5 pt) -> displays "17.5 pt".
+        pg.texts[0].fontSize = 17.5;
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        REQUIRE(cmbSize->currentText() == QStringLiteral("17.5 pt"));
+
+        // Resizing from combo to Subtítulo (19 pt) updates item, removes dynamic entry, and Undo reverts combo!
+        cmbSize->setCurrentIndex(3);  // Subtítulo (19 pt)
+        QApplication::processEvents();
+        REQUIRE(std::abs(pg.texts[0].fontSize - 19.0) < 0.01);
+        REQUIRE(cmbSize->count() == 7);
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Subtítulo (19 pt)"));
+        canvas->undoStack()->undo();
+        QApplication::processEvents();
+        REQUIRE(std::abs(pg.texts[0].fontSize - 17.5) < 0.01);
+        // PageSnapshotCommand clears selection on undo; re-selecting shows the reverted 17.5 pt!
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Subtítulo (19 pt)"));
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        REQUIRE(cmbSize->currentText() == QStringLiteral("17.5 pt"));
+
+        // Formula-only selection (24 pt) -> also displays Título (24 pt).
+        clearSel();
+        pg.texts.clear();
+        MathItem m;
+        m.id = 9103;
+        m.latex = QStringLiteral("x^2");
+        m.pos = QPointF(100, 120);
+        m.fontSize = 24.0;
+        m.color = Qt::black;
+        pg.maths.push_back(m);
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Título (24 pt)"));
+
+        // Also check real single-click selection on a TextItem updates combo cleanly.
+        clearSel();
+        pg.maths.clear();
+        TextItem tClick;
+        tClick.id = 9104;
+        tClick.text = QStringLiteral("Hola mundo");
+        tClick.pos = QPointF(100, 100);
+        tClick.fontSize = 30.0;
+        tClick.fontFamily = QStringLiteral("Coming Soon");
+        tClick.color = Qt::black;
+        pg.texts.push_back(tClick);
+        canvas->update();
+        QApplication::processEvents();
+        const QPointF clickPt = canvas->pageToWidget(0, QPointF(125, 118));
+        QMouseEvent press(QEvent::MouseButtonPress, clickPt, canvas->mapToGlobal(clickPt.toPoint()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, clickPt, canvas->mapToGlobal(clickPt.toPoint()), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &press);
+        QApplication::sendEvent(canvas, &release);
+        QApplication::processEvents();
+        REQUIRE(canvas->hasSelectedText());
+        REQUIRE(cmbSize->currentText() == QStringLiteral("Grande (30 pt)"));
+
+        std::cout << "[PASS] testToolbarFontSizeSyncsWithSelection\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

@@ -1290,8 +1290,8 @@ void MainWindow::setupMenuAndToolbars() {
             spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             tbTools->addWidget(spacer);
 
-            const int bh = 26;
-            const int bw = 148;
+            const int bh = 33;
+            const int bw = 190;
             const qreal dpr = 2.0;
             QPixmap bannerPix(static_cast<int>(bw * dpr), static_cast<int>(bh * dpr));
             bannerPix.setDevicePixelRatio(dpr);

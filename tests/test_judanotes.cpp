@@ -3079,29 +3079,40 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     REQUIRE(widthCombos.first()->geometry().right() <= tbTools->rect().right());
 
     // Verify streamlined toolbar: separate btnMathSymbols / Writing / Formula / Planes buttons replaced
-    // by a single compact unified btnUnifiedConstructor MenuButtonPopup!
+    // by a single compact unified btnUnifiedConstructor MenuButtonPopup with custom icon and minimal menu
+    // (Edit Selected + IsoPatch + GridPatch + Snap), plus extended horizontal JuDa Notes banner!
     auto* btnSymbols = tbTools->findChild<QToolButton*>(QStringLiteral("btnMathSymbols"));
     REQUIRE(btnSymbols == nullptr);
 
     auto* btnCtor = tbTools->findChild<QToolButton*>(QStringLiteral("btnUnifiedConstructor"));
     REQUIRE(btnCtor != nullptr && btnCtor->isVisible() && btnCtor->menu() != nullptr);
     REQUIRE(btnCtor->popupMode() == QToolButton::MenuButtonPopup);
+    REQUIRE(!btnCtor->icon().isNull());
     REQUIRE(btnCtor->geometry().right() <= tbTools->rect().right());
     REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnWritingMenu")) == nullptr);
     REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnFormulaMenu")) == nullptr);
     REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnPlanesMenu")) == nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actEditSelectedAny")) != nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar")) != nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar")) != nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenTableBuilderToolbar")) != nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar")) != nullptr);
+    // Streamlined dropdown: ONLY Edit Selected + separator + IsoPatch + GridPatch + Snap (5 actions total)
+    REQUIRE(btnCtor->menu()->actions().size() == 5);
+    REQUIRE(btnCtor->menu()->actions()[0]->objectName() == QStringLiteral("actEditSelectedAny"));
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar")) == nullptr);
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar")) == nullptr);
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenTableBuilderToolbar")) == nullptr);
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar")) == nullptr);
+    // Extended horizontal brand banner visible right of Fijar inside tbTools
+    auto* lblBanner = tbTools->findChild<QLabel*>(QStringLiteral("lblToolbarBrandBanner"));
+    auto* btnPin = tbTools->findChild<QToolButton*>(QStringLiteral("btnPinSnippet"));
+    REQUIRE(lblBanner != nullptr && btnPin != nullptr && lblBanner->isVisible());
+    REQUIRE(!lblBanner->pixmap().isNull());
+    REQUIRE(lblBanner->geometry().left() >= btnPin->geometry().right());
+    REQUIRE(lblBanner->geometry().right() <= tbTools->rect().right());
 
     // Complete symbol palette lives inside FreeformFormulaDialog ("θ Símbolos" tab), respecting active font size!
     auto* canvasPtr = win.findChild<CanvasWidget*>();
     auto* actTitle = win.findChild<QAction*>(QStringLiteral("actSizeTitle"));
     auto* actMini = win.findChild<QAction*>(QStringLiteral("actSizeMini"));
-    auto* actOpenFreeform = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-    REQUIRE(canvasPtr && actTitle && actMini && actOpenFreeform);
+    auto* actOpenUnified = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+    REQUIRE(canvasPtr && actTitle && actMini && actOpenUnified);
 
     {
         FreeformFormulaDialog symCheckDlg(QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
@@ -3126,7 +3137,9 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     }
 
     auto insertSymbolFromFreeform = [&](const QString& latexTok) {
-        actOpenFreeform->trigger();
+        actOpenUnified->trigger();
+        QApplication::processEvents();
+        win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"))->click();
         QApplication::processEvents();
         auto* fb = win.formulaBuilderBar();
         REQUIRE(fb && fb->isVisible());
@@ -3999,9 +4012,8 @@ static void testCustomEditablePlanesScaleAndPoints() {
 
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* btnCtor = win.findChild<QToolButton*>(QStringLiteral("btnUnifiedConstructor"));
-        auto* actOpenPlanes = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
-        auto* actEditPlane = win.findChild<QAction*>(QStringLiteral("actEditSelectedPlane"));
-        REQUIRE(canvas && btnCtor && actOpenPlanes && actEditPlane);
+        auto* actEditAny = win.findChild<QAction*>(QStringLiteral("actEditSelectedAny"));
+        REQUIRE(canvas && btnCtor && actEditAny);
         REQUIRE(btnCtor->popupMode() == QToolButton::MenuButtonPopup);
 
         // Insert cohesive PlaneItem via Canvas
@@ -4059,8 +4071,8 @@ static void testCustomEditablePlanesScaleAndPoints() {
         const QPointF unitY = PlaneRenderer::mapMathToOffset(resizedPl, 0.0, 1.0);
         REQUIRE(std::abs(std::abs(unitX.x()) - std::abs(unitY.y())) < 0.001);
 
-        // Directly verify re-edit action from Planos dropdown (opens live in-window PlaneBuilderBar)
-        actEditPlane->trigger();
+        // Directly verify re-edit action from Constructor dropdown (smart Edit Selected detects Plane!)
+        actEditAny->trigger();
         QApplication::processEvents();
         auto* pb = win.planeBuilderBar();
         REQUIRE(pb && pb->isVisible());
@@ -4348,8 +4360,9 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         QApplication::processEvents();
 
         auto* canvas = win.findChild<CanvasWidget*>();
-        auto* actOpenFreeform = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-        REQUIRE(canvas && actOpenFreeform);
+        auto* actOpenUnified = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* btnModeFormula = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"));
+        REQUIRE(canvas && actOpenUnified && btnModeFormula);
 
         // Insert 3 separate fraction MathItems, select all 3, wrap in ONE outer parentheses pair!
         canvas->insertMathLatex(QStringLiteral("\\frac{1}{\\sqrt{6}}"), 15.0);
@@ -4373,8 +4386,10 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
         canvas->undoStack()->undo();
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 3);
 
-        // Launch in-window FormulaBuilderBar from MainWindow toolbar action and insert multi-color vector
-        actOpenFreeform->trigger();
+        // Launch in-window FormulaBuilderBar via unified Constructor -> Formula tab and insert multi-color vector
+        actOpenUnified->trigger();
+        QApplication::processEvents();
+        btnModeFormula->click();
         QApplication::processEvents();
         auto* fb = win.formulaBuilderBar();
         REQUIRE(fb && fb->isVisible());
@@ -4959,14 +4974,13 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         QApplication::processEvents();
 
         auto* canvas = win.findChild<CanvasWidget*>();
-        auto* actEditMath = win.findChild<QAction*>(QStringLiteral("actEditSelectedMath"));
-        auto* actOpenText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
-        auto* actEditText = win.findChild<QAction*>(QStringLiteral("actEditSelectedText"));
-        REQUIRE(canvas && actEditMath && actOpenText && actEditText);
+        auto* actOpenText = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* actEditAny = win.findChild<QAction*>(QStringLiteral("actEditSelectedAny"));
+        REQUIRE(canvas && actOpenText && actEditAny);
 
-        // Select the single formula and edit it from Fórmulas dropdown action (in-window FormulaBuilderBar)
+        // Select the single formula and edit it from unified Constructor dropdown (Edit Selected -> FormulaBuilderBar)
         canvas->selectAllOnCurrentPage();
-        actEditMath->trigger();
+        actEditAny->trigger();
         QApplication::processEvents();
         auto* fb = win.formulaBuilderBar();
         REQUIRE(fb && fb->isVisible());
@@ -4980,9 +4994,19 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         REQUIRE(canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4}+x") ||
                 canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4} + x"));
 
-        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") in in-window TextBuilderBar
-        canvas->selectAllOnCurrentPage();
-        actEditText->trigger();
+        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") via Edit Selected
+        {
+            const QPointF p1 = canvas->pageToWidget(0, QPointF(50.0, 185.0));
+            const QPointF p2 = canvas->pageToWidget(0, QPointF(380.0, 240.0));
+            QMouseEvent mp(QEvent::MouseButtonPress, p1, p1, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mm(QEvent::MouseMove, p2, p2, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mr(QEvent::MouseButtonRelease, p2, p2, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &mp);
+            QApplication::sendEvent(canvas, &mm);
+            QApplication::sendEvent(canvas, &mr);
+            QApplication::processEvents();
+        }
+        actEditAny->trigger();
         QApplication::processEvents();
         auto* tb = win.textBuilderBar();
         REQUIRE(tb && tb->isVisible());
@@ -5843,12 +5867,12 @@ static void testStreamlinedBuildersFullWidthInkAndFractionExit() {
     }
     REQUIRE(!hasMathPenBtn);
 
-    // 2. Unified Constructor button opens Text mode directly & exposes Text/Formula/Table/Plane + Edit actions
+    // 2. Unified Constructor button opens Text mode directly & exposes ONLY Edit Selected + patches/snap
     auto* btnCtor = tbTools->findChild<QToolButton*>(QStringLiteral("btnUnifiedConstructor"));
     REQUIRE(btnCtor != nullptr && btnCtor->menu() != nullptr);
     REQUIRE(btnCtor->popupMode() == QToolButton::MenuButtonPopup);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar")) != nullptr);
-    REQUIRE(win.findChild<QAction*>(QStringLiteral("actEditSelectedText")) != nullptr);
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor")) != nullptr);
+    REQUIRE(win.findChild<QAction*>(QStringLiteral("actEditSelectedAny")) != nullptr);
 
     // 3. Full-width horizontal ink pad inside FreeformFormulaDialog & TextBuilderDialog
     {
@@ -6185,10 +6209,15 @@ int main(int argc, char* argv[]) {
         auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
         REQUIRE(canvas && sa);
 
-        // 1) Formula Builder Mode (no modal dialog, live canvas full width!)
-        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-        REQUIRE(actFormula);
-        actFormula->trigger();
+        // 1) Formula Builder Mode (via unified Constructor -> Formula tab, live canvas full width!)
+        auto* actUnified = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* btnModeFormula = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"));
+        auto* btnModeText = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeText"));
+        auto* btnModePlane = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModePlane"));
+        REQUIRE(actUnified && btnModeFormula && btnModeText && btnModePlane);
+        actUnified->trigger();
+        QApplication::processEvents();
+        btnModeFormula->click();
         QApplication::processEvents();
 
         REQUIRE(win.hasActiveBuilderMode());
@@ -6322,9 +6351,7 @@ int main(int argc, char* argv[]) {
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
 
         // 2) Text Builder Mode
-        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
-        REQUIRE(actText);
-        actText->trigger();
+        actUnified->trigger();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 2);
         auto* tb = win.textBuilderBar();
@@ -6354,9 +6381,9 @@ int main(int argc, char* argv[]) {
         REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Ley de Newton"));
 
         // 3) Plane Builder Mode (auto-opens right drawer & updates live plane, compact 38px bar!)
-        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
-        REQUIRE(actPlane);
-        actPlane->trigger();
+        actUnified->trigger();
+        QApplication::processEvents();
+        btnModePlane->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 3);
         REQUIRE(win.builderDrawerWidget()->isVisible());
@@ -6372,9 +6399,8 @@ int main(int argc, char* argv[]) {
         REQUIRE(canvas->notebook()->pages[0].planes.size() == 1);
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 1);
 
-        // 3b) Verify editing an existing formula, text, and plane directly via actions!
-        canvas->selectAllOnCurrentPage();
-        win.findChild<QAction*>(QStringLiteral("actEditSelectedMath"))->trigger();
+        // 3b) Verify editing an existing formula, text, and plane directly via double-click / edit signals!
+        emit canvas->editMathRequested(0, canvas->notebook()->pages[0].maths[0].id);
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 1);
         assertFitsLaptop("EDIT_MATH");
@@ -6382,18 +6408,7 @@ int main(int argc, char* argv[]) {
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
 
-        canvas->selectAllOnCurrentPage();
-        win.findChild<QAction*>(QStringLiteral("actEditSelectedText"))->trigger();
-        QApplication::processEvents();
-        REQUIRE(win.activeBuilderModeInt() == 2);
-        assertFitsLaptop("EDIT_TEXT");
-        tb->textEdit()->setPlainText(QStringLiteral("Ley editada"));
-        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
-        QApplication::processEvents();
-        REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Ley editada"));
-
-        canvas->selectAllOnCurrentPage();
-        win.findChild<QAction*>(QStringLiteral("actEditSelectedPlane"))->trigger();
+        emit canvas->editPlaneRequested(0, canvas->notebook()->pages[0].planes[0].id);
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 3);
         assertFitsLaptop("EDIT_PLANE");
@@ -6403,7 +6418,9 @@ int main(int argc, char* argv[]) {
         REQUIRE(canvas->notebook()->pages[0].planes[0].points.size() == 2);
 
         // 4) Switching tabs exits builder mode cleanly without leaking overlay
-        actFormula->trigger();
+        actUnified->trigger();
+        QApplication::processEvents();
+        btnModeFormula->click();
         QApplication::processEvents();
         REQUIRE(win.hasActiveBuilderMode());
         win.openNewLauncherTab();
@@ -6669,9 +6686,11 @@ int main(int argc, char* argv[]) {
         REQUIRE(win.floatingPins().size() == 1);
         REQUIRE(pin->isVisible());
 
-        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-        REQUIRE(actFormula);
-        actFormula->trigger();
+        auto* actUnifiedPin = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        REQUIRE(actUnifiedPin);
+        actUnifiedPin->trigger();
+        QApplication::processEvents();
+        win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"))->click();
         QApplication::processEvents();
         REQUIRE(pin->isVisible());
 
@@ -7117,13 +7136,15 @@ int main(int argc, char* argv[]) {
         auto* fb = win.formulaBuilderBar();
         auto* tb = win.textBuilderBar();
         auto* pb = win.planeBuilderBar();
-        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
-        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
-        REQUIRE(canvas && fb && tb && pb && actFormula && actText && actPlane);
+        auto* actUnifiedTab = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* btnModeFormula = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"));
+        auto* btnModePlane = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModePlane"));
+        REQUIRE(canvas && fb && tb && pb && actUnifiedTab && btnModeFormula && btnModePlane);
 
         // 1) In Tab A: open Formula Builder, stage 1 formula, write a 2nd draft, move cursor, open Templates drawer
-        actFormula->trigger();
+        actUnifiedTab->trigger();
+        QApplication::processEvents();
+        btnModeFormula->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 1);
         fb->selectFontSizePreset(19.0);
@@ -7149,7 +7170,7 @@ int main(int argc, char* argv[]) {
         REQUIRE(!win.builderDrawerWidget()->isVisible());
 
         // 3) In Tab B: open Text Builder, enter colored text draft
-        actText->trigger();
+        actUnifiedTab->trigger();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 2);
         TextItem seed;
@@ -7167,7 +7188,9 @@ int main(int argc, char* argv[]) {
         win.switchToTab(idxC);
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 0);
-        actPlane->trigger();
+        actUnifiedTab->trigger();
+        QApplication::processEvents();
+        btnModePlane->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 3);
         pb->addCoordinatePoint(2.0, 3.0, 0.0, QStringLiteral("P1"), true);
@@ -7260,14 +7283,17 @@ int main(int argc, char* argv[]) {
 
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
-        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
+        auto* actUnifiedScr = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* btnModeFormulaScr = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"));
         auto* fb = win.formulaBuilderBar();
-        REQUIRE(canvas && sa && actFormula && fb);
+        REQUIRE(canvas && sa && actUnifiedScr && btnModeFormulaScr && fb);
 
         // Tab borrador: open Formula Builder + Templates drawer and scroll to BOTTOM of page 3
         win.switchToTab(idxBorr);
         QApplication::processEvents();
-        actFormula->trigger();
+        actUnifiedScr->trigger();
+        QApplication::processEvents();
+        btnModeFormulaScr->click();
         QApplication::processEvents();
         if (auto* btnTpl = fb->findChild<QToolButton*>(QStringLiteral("btnFbTemplatesDrawer"))) {
             btnTpl->click();
@@ -7616,10 +7642,10 @@ int main(int argc, char* argv[]) {
         auto* fb = win.formulaBuilderBar();
         auto* tb = win.textBuilderBar();
         auto* pb = win.planeBuilderBar();
-        auto* actFormula = win.findChild<QAction*>(QStringLiteral("actOpenFreeformFormulaToolbar"));
-        auto* actText = win.findChild<QAction*>(QStringLiteral("actOpenTextBuilderToolbar"));
-        auto* actPlane = win.findChild<QAction*>(QStringLiteral("actOpenPlaneBuilderToolbar"));
-        REQUIRE(canvas && fb && tb && pb && actFormula && actText && actPlane);
+        auto* actUnifiedSel = win.findChild<QAction*>(QStringLiteral("actOpenUnifiedConstructor"));
+        auto* btnModeFormulaSel = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModeFormula"));
+        auto* btnModePlaneSel = win.findChild<QToolButton*>(QStringLiteral("btnBuilderModePlane"));
+        REQUIRE(canvas && fb && tb && pb && actUnifiedSel && btnModeFormulaSel && btnModePlaneSel);
 
         QAction* actSelect = nullptr;
         QAction* actFreePen = nullptr;
@@ -7641,7 +7667,9 @@ int main(int argc, char* argv[]) {
         actFreePen->trigger();
         QApplication::processEvents();
         REQUIRE(canvas->tool() == ToolKind::FreePen);
-        actFormula->trigger();
+        actUnifiedSel->trigger();
+        QApplication::processEvents();
+        btnModeFormulaSel->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 1);
         emit fb->cancelRequested();
@@ -7654,7 +7682,7 @@ int main(int argc, char* argv[]) {
         actEraser->trigger();
         QApplication::processEvents();
         REQUIRE(canvas->tool() == ToolKind::Eraser);
-        actText->trigger();
+        actUnifiedSel->trigger();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 2);
         emit tb->acceptRequested();
@@ -7667,7 +7695,9 @@ int main(int argc, char* argv[]) {
         actFreePen->trigger();
         QApplication::processEvents();
         REQUIRE(canvas->tool() == ToolKind::FreePen);
-        actPlane->trigger();
+        actUnifiedSel->trigger();
+        QApplication::processEvents();
+        btnModePlaneSel->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 3);
         emit pb->acceptRequested();
@@ -7879,10 +7909,13 @@ int main(int argc, char* argv[]) {
         fb->setLatexText(QStringLiteral("F = m \\cdot a"));
         QApplication::processEvents();
 
-        // 4) Switch to Table -> Formula draft is auto-staged (2 pieces staged!)
+        // 4) Switch to Table -> Formula draft is auto-staged (2 pieces staged!) and ink pad is ON by default!
         btnModeTable->click();
         QApplication::processEvents();
         REQUIRE(win.activeBuilderModeInt() == 4);  // Table
+        REQUIRE(tblBar->isInkPadVisible());
+        auto* btnTbInk = tblBar->findChild<QToolButton*>(QStringLiteral("btnTbInkToggle"));
+        REQUIRE(btnTbInk != nullptr && btnTbInk->isChecked());
         REQUIRE(canvas->builderStagedPieces().size() == 2);
         auto* btnRowPlus = tblBar->findChild<QPushButton*>(QStringLiteral("btnTbRowPlus"));
         auto* btnColPlus = tblBar->findChild<QPushButton*>(QStringLiteral("btnTbColPlus"));

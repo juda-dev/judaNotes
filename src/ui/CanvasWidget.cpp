@@ -6443,7 +6443,7 @@ QString CanvasWidget::formatRulerCoord(double pagePt) const {
 }
 
 bool CanvasWidget::beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective) {
-    if (!m_showRulers || !m_notebook || m_notebook->pages.isEmpty()) {
+    if (!m_showRulers || effective == ToolKind::PinRegion || !m_notebook || m_notebook->pages.isEmpty()) {
         return false;
     }
     const QRect vp = viewportBoundsInWidget();

@@ -147,7 +147,7 @@ private:
         int tableActiveRow = 0;
         int tableActiveCol = 0;
         int tableCursorPos = 0;
-        bool tableInkVisible = false;
+        bool tableInkVisible = true;
     };
 
     struct OpenNotebookTab {

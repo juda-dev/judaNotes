@@ -48,7 +48,9 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QPainter>
 #include <QStandardPaths>
+#include <QSvgRenderer>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
@@ -895,13 +897,29 @@ void MainWindow::setupMenuAndToolbars() {
         return act;
     };
 
-    // Single unified Constructor button: main click opens Text mode directly; dropdown provides
-    // smart Edit Selected, direct jump to Text/Formula/Table/Plane, individual Edit actions, and patches/snap.
-    auto* actOpenUnified = new QAction(QStringLiteral("✍ Constructor"), this);
+    // Single unified Constructor button: custom Black hand + gold diamond watch + Huion stylus icon!
+    // Main click opens Text mode directly; dropdown keeps ONLY Edit Selected + patches + snap.
+    auto findBundledIcon = [](const QString& fileName) -> QString {
+        const QStringList candidates = {
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../share/judanotes/icons/") + fileName,
+            QStringLiteral(JUDANOTES_INSTALL_DATADIR "/icons/") + fileName,
+            QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/") + fileName,
+        };
+        for (const QString& p : candidates) {
+            if (QFileInfo::exists(p)) return p;
+        }
+        return {};
+    };
+
+    auto* actOpenUnified = new QAction(QStringLiteral("Constructor"), this);
     actOpenUnified->setObjectName(QStringLiteral("actOpenUnifiedConstructor"));
+    const QString ctorIconPath = findBundledIcon(QStringLiteral("constructor-hand.png"));
+    if (!ctorIconPath.isEmpty()) {
+        actOpenUnified->setIcon(QIcon(ctorIconPath));
+    }
     actOpenUnified->setToolTip(QStringLiteral(
         "Abrir Constructor unificado (empieza en Escritura; cambia entre Texto, Fórmula, Tabla y Plano sin perder nada). "
-        "Usa ▾ para editar lo seleccionado o abrir un modo directo."));
+        "Usa ▾ para editar lo seleccionado, pedazos o imán."));
     connect(actOpenUnified, &QAction::triggered, this, [this]() {
         if (m_builderMode != BuilderMode::None) {
             switchBuilderMode(BuilderMode::Text);
@@ -913,54 +931,18 @@ void MainWindow::setupMenuAndToolbars() {
     btnConstructor->setObjectName(QStringLiteral("btnUnifiedConstructor"));
     btnConstructor->setDefaultAction(actOpenUnified);
     btnConstructor->setPopupMode(QToolButton::MenuButtonPopup);
-    btnConstructor->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    btnConstructor->setToolButtonStyle(ctorIconPath.isEmpty() ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
+    btnConstructor->setIconSize(QSize(24, 24));
     btnConstructor->setStyleSheet(QStringLiteral(
-        "QToolButton#btnUnifiedConstructor { background: #1e3a5f; border: 1px solid #3b82f6; color: #eff6ff; font-weight: 600; }"
+        "QToolButton#btnUnifiedConstructor { background: #1e3a5f; border: 1px solid #3b82f6; color: #eff6ff; font-weight: 600; padding: 1px 6px 1px 4px; }"
         "QToolButton#btnUnifiedConstructor:hover { background: #2563eb; border-color: #93c5fd; }"));
 
     auto* mCtor = new QMenu(btnConstructor);
     auto* actEditAny = mCtor->addAction(
-        QStringLiteral("✎ Editar selección (detecta texto, fórmula, tabla o plano)…"),
+        QStringLiteral("✎ Editar selección (texto, fórmula, tabla o plano)…"),
         this, &MainWindow::openEditSelectedAny);
     actEditAny->setObjectName(QStringLiteral("actEditSelectedAny"));
     mCtor->addSeparator();
-
-    auto* actOpenTextMode = mCtor->addAction(QStringLiteral("✍ Abrir en Texto (Escritura)"), this, [this]() {
-        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Text);
-        else openTextBuilderDialog(false);
-    });
-    actOpenTextMode->setObjectName(QStringLiteral("actOpenTextBuilderToolbar"));
-    auto* actOpenFormulaMode = mCtor->addAction(QStringLiteral("∑ Abrir en Fórmulas y Símbolos"), this, [this]() {
-        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Formula);
-        else openFreeformFormulaDialog();
-    });
-    actOpenFormulaMode->setObjectName(QStringLiteral("actOpenFreeformFormulaToolbar"));
-    auto* actOpenTableMode = mCtor->addAction(QStringLiteral("▦ Abrir en Tablas (texto y fórmulas)"), this, [this]() {
-        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Table);
-        else openCreateTableBuilder();
-    });
-    actOpenTableMode->setObjectName(QStringLiteral("actOpenTableBuilderToolbar"));
-    auto* actOpenPlaneMode = mCtor->addAction(QStringLiteral("❖ Abrir en Planos (2D / 3D)"), this, [this]() {
-        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Plane);
-        else openCreatePlaneDialog(false);
-    });
-    actOpenPlaneMode->setObjectName(QStringLiteral("actOpenPlaneBuilderToolbar"));
-    mCtor->addSeparator();
-
-    auto* actEditSelectedText = mCtor->addAction(
-        QStringLiteral("✎ Editar texto seleccionado…"), this, [this]() { openTextBuilderDialog(true); });
-    actEditSelectedText->setObjectName(QStringLiteral("actEditSelectedText"));
-    auto* actEditSelectedMath = mCtor->addAction(
-        QStringLiteral("✎ Editar fórmula seleccionada…"), this, &MainWindow::openEditSelectedMathDialog);
-    actEditSelectedMath->setObjectName(QStringLiteral("actEditSelectedMath"));
-    auto* actEditSelectedTable = mCtor->addAction(
-        QStringLiteral("✎ Editar tabla seleccionada…"), this, &MainWindow::openEditSelectedTableDialog);
-    actEditSelectedTable->setObjectName(QStringLiteral("actEditSelectedTable"));
-    auto* actEditSelectedPlane = mCtor->addAction(
-        QStringLiteral("✎ Editar plano seleccionado…"), this, &MainWindow::openEditSelectedPlaneDialog);
-    actEditSelectedPlane->setObjectName(QStringLiteral("actEditSelectedPlane"));
-    mCtor->addSeparator();
-
     mCtor->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
                                         QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
     mCtor->addAction(registerToolAction(QStringLiteral("⊞ Pedazo Cuadriculado"), ToolKind::GridPatch,
@@ -1286,6 +1268,37 @@ void MainWindow::setupMenuAndToolbars() {
     });
     tbTools->addWidget(m_btnPinSnippet);
     updatePinMenuState();
+
+    // Extended horizontal JuDa Notes brand banner filling the open space right of 📌 Fijar (below Buscar / Reglas).
+    const QString bannerSvgPath = findBundledIcon(QStringLiteral("judanotes-banner.svg"));
+    if (!bannerSvgPath.isEmpty()) {
+        QSvgRenderer svg(bannerSvgPath);
+        if (svg.isValid()) {
+            auto* spacer = new QWidget(tbTools);
+            spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            tbTools->addWidget(spacer);
+
+            const int bh = 26;
+            const int bw = 148;
+            const qreal dpr = 2.0;
+            QPixmap bannerPix(static_cast<int>(bw * dpr), static_cast<int>(bh * dpr));
+            bannerPix.setDevicePixelRatio(dpr);
+            bannerPix.fill(Qt::transparent);
+            QPainter bp(&bannerPix);
+            bp.setRenderHint(QPainter::Antialiasing, true);
+            bp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            svg.render(&bp, QRectF(0, 0, bw, bh));
+            bp.end();
+
+            auto* lblBanner = new QLabel(tbTools);
+            lblBanner->setObjectName(QStringLiteral("lblToolbarBrandBanner"));
+            lblBanner->setPixmap(bannerPix);
+            lblBanner->setFixedSize(bw, bh);
+            lblBanner->setToolTip(QStringLiteral("JuDa Notes"));
+            lblBanner->setStyleSheet(QStringLiteral("background: transparent; border: none; padding: 0px; margin-right: 4px;"));
+            tbTools->addWidget(lblBanner);
+        }
+    }
     if (m_canvas) {
         m_canvas->setTool(ToolKind::Lasso);
     }
@@ -4083,6 +4096,7 @@ void MainWindow::switchBuilderMode(BuilderMode targetMode) {
         const TableItem tbl = TableRenderer::makeDefaultTable(
             2, 2, nextAnchor, m_canvas->color(), std::min(15.0, baseFs), m_canvas->textFontFamily());
         m_tableBuilderBar->beginSession(tbl, false, 0, 0);
+        m_tableBuilderBar->setInkPadVisible(true);
     } else if (targetMode == BuilderMode::Plane && m_planeBuilderBar) {
         m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
         PlaneItem pl = PlaneRenderer::makeDefaultPlane(
@@ -4585,6 +4599,7 @@ void MainWindow::enterTableBuilderMode(bool editMode, int editPage, uint64_t rep
     m_builderDockHost->updateGeometry();
     closeBuilderDrawer();
     m_tableBuilderBar->beginSession(initial, editMode, 0, 0);
+    m_tableBuilderBar->setInkPadVisible(true);
     syncBuilderModeStrip();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     scrollCanvasToPagePoint(m_builderPageIdx, m_canvas->builderOverlayAnchor());

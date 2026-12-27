@@ -402,7 +402,7 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     m_btnInkToggle->setObjectName(QStringLiteral("btnTbInkToggle"));
     m_btnInkToggle->setText(QStringLiteral("✎ Lápiz"));
     m_btnInkToggle->setCheckable(true);
-    m_btnInkToggle->setChecked(false);
+    m_btnInkToggle->setChecked(true);
     m_btnInkToggle->setFocusPolicy(Qt::NoFocus);
     m_btnInkToggle->setToolTip(QStringLiteral("Abrir/ocultar área de escritura a mano para rellenar la celda"));
     cellRow->addWidget(m_btnInkToggle);
@@ -474,7 +474,7 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     m_inkPad->setMaximumHeight(92);
     inkLay->addLayout(inkHdr);
     inkLay->addWidget(m_inkPad);
-    m_inkCard->setVisible(false);
+    m_inkCard->setVisible(true);
     root->addWidget(m_inkCard);
 
     // ------------------------------------------------------------------------

@@ -182,18 +182,22 @@ public:
     bool selectedTextsCopy(int& pageIdxOut, QVector<TextItem>& itemsOut) const;
     bool hasSelectedPlane() const;
     bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
+    bool hasSelectedTable() const;
+    bool selectedTableCopy(int& pageIdxOut, TableItem& tableOut) const;
     QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;
     QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
     QRectF cachedSelectionBounds(int pageIdx) const;
 
     /// Live in-window builder overlay pieces rendered directly on top of the real notebook page.
     struct BuilderOverlayPiece {
-        enum class Kind { Text, Math, Plane };
+        enum class Kind { Text, Math, Plane, Table };
         Kind kind = Kind::Math;
         TextItem textItem;
         MathItem mathItem;
         PlaneItem planeItem;
+        TableItem tableItem;
         bool hasContent = false;
+        bool isModified = false;
     };
 
     void setBuilderOverlayActive(bool active);
@@ -202,6 +206,7 @@ public:
     int builderOverlayPage() const { return m_builderOverlayPage; }
     QPointF builderOverlayAnchor() const { return m_builderOverlayAnchor; }
     void setBuilderActivePiece(const BuilderOverlayPiece& piece);
+    void setBuilderActiveTableCell(int row, int col);
     void setBuilderStagedPieces(const QVector<BuilderOverlayPiece>& pieces);
     const QVector<BuilderOverlayPiece>& builderStagedPieces() const { return m_builderStaged; }
     void setBuilderExcludedItemIds(const QSet<uint64_t>& ids);
@@ -210,6 +215,15 @@ public:
     void commitBuilderTexts(int pageIdx, const QVector<TextItem>& items, const QVector<uint64_t>& replaceIds = {});
     void commitBuilderMaths(int pageIdx, const QVector<MathItem>& items, const QVector<uint64_t>& replaceIds = {});
     void commitBuilderPlane(int pageIdx, const PlaneItem& plane, uint64_t replaceId = 0);
+    void commitBuilderSession(int pageIdx,
+                              const QVector<TextItem>& texts,
+                              const QVector<MathItem>& maths,
+                              const QVector<PlaneItem>& planes,
+                              const QVector<TableItem>& tables,
+                              const QSet<uint64_t>& replaceTextIds = {},
+                              const QSet<uint64_t>& replaceMathIds = {},
+                              const QSet<uint64_t>& replacePlaneIds = {},
+                              const QSet<uint64_t>& replaceTableIds = {});
 
     void eraseAtPoint(int pageIdx, const QPointF& pagePos, bool includeLayer0AndImages = false);
 
@@ -230,9 +244,11 @@ signals:
     void statusMessage(const QString& msg);
     void toolChangedExternally(ToolKind newTool);
     void editPlaneRequested(int pageIdx, uint64_t planeId);
+    void editTableRequested(int pageIdx, uint64_t tableId);
     void editMathRequested(int pageIdx, uint64_t mathId);
     void builderAnchorMoved(int pageIdx, QPointF pagePos);
     void builderStagedPieceClicked(int index);
+    void builderTableCellClicked(int row, int col);
     void regionPinned(const QPixmap& pixmap, const QRectF& pageRect, int pageIdx);
 
 protected:
@@ -401,6 +417,7 @@ private:
     QSet<uint64_t> m_selectedMathIds;
     QSet<uint64_t> m_selectedImageIds;
     QSet<uint64_t> m_selectedPlaneIds;
+    QSet<uint64_t> m_selectedTableIds;
     QVector<QPointF> m_lassoPoly;
     QPointF m_selRectStart;
     QPointF m_selRectEnd;
@@ -429,6 +446,7 @@ private:
     QVector<MathItem> m_clipboardMaths;
     QVector<ImageItem> m_clipboardImages;
     QVector<PlaneItem> m_clipboardPlanes;
+    QVector<TableItem> m_clipboardTables;
     QRectF m_clipboardBounds;
     int m_clipboardSourcePage = -1;
     bool m_internalClipboardActive = false;
@@ -492,6 +510,10 @@ private:
     QPointF m_builderPressGlobalPos;
     QPointF m_builderLastPanGlobal;
     bool m_builderDragMoved = false;
+    int m_builderTableActiveRow = -1;
+    int m_builderTableActiveCol = -1;
+    int m_builderPressedTableRow = -1;
+    int m_builderPressedTableCol = -1;
 };
 
 }  // namespace judanotes

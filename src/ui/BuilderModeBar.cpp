@@ -960,6 +960,10 @@ void FormulaBuilderBar::setLatexText(const QString& latex) {
 }
 
 void FormulaBuilderBar::insertSnippet(const QString& snippet) {
+    if (m_externalSnippetSink) {
+        m_externalSnippetSink(snippet);
+        return;
+    }
     mathnav::insertSnippet(m_latexEdit, snippet);
     updatePreview();
 }
@@ -1725,6 +1729,10 @@ void TextBuilderBar::insertPairOrWrap(const QString& openStr, const QString& clo
 }
 
 void TextBuilderBar::insertTextToken(const QString& token) {
+    if (m_externalSnippetSink) {
+        m_externalSnippetSink(token);
+        return;
+    }
     if (!m_textEdit) return;
     QTextCharFormat fmt;
     fmt.setForeground(m_activeColor);
@@ -1938,6 +1946,12 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     m_btnInspector->setFocusPolicy(Qt::NoFocus);
     row->addWidget(m_btnInspector);
 
+    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
+    m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
+    m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
+    m_btnCommitNew->setToolTip(QStringLiteral("Fijar este plano en la hoja y continuar con otro bloque"));
+    row->addWidget(m_btnCommitNew);
+
     m_btnAccept = new QPushButton(QStringLiteral("Insertar plano"), this);
     m_btnAccept->setObjectName(QStringLiteral("btnBuilderAccept"));
     m_btnAccept->setFocusPolicy(Qt::NoFocus);
@@ -1987,6 +2001,7 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     connect(m_btnInspector, &QToolButton::clicked, this, [this]() {
         emit drawerToggleRequested(m_inspectorPanel, QStringLiteral("⊞ Ejes, Líneas y Puntos"));
     });
+    connect(m_btnCommitNew, &QPushButton::clicked, this, &PlaneBuilderBar::commitAndNewRequested);
     connect(m_btnAccept, &QPushButton::clicked, this, &PlaneBuilderBar::acceptRequested);
     connect(btnCancel, &QPushButton::clicked, this, &PlaneBuilderBar::cancelRequested);
 }
@@ -2256,8 +2271,10 @@ void PlaneBuilderBar::buildAxisTab(QTabWidget* axisTabs, int axisIdx, const QStr
 void PlaneBuilderBar::beginSession(const PlaneItem& initialPlane, bool editMode) {
     m_plane = initialPlane;
     m_editMode = editMode;
+    m_modified = editMode;
     m_targetSpanPt = std::clamp(PlaneRenderer::maxSpanUnits(initialPlane) * initialPlane.pixelsPerUnit, 56.0, 420.0);
     for (int i = 0; i < 3; ++i) m_customTicks[i] = false;
+    if (m_btnCommitNew) m_btnCommitNew->setVisible(!editMode);
     if (m_btnAccept) m_btnAccept->setText(editMode ? QStringLiteral("Guardar cambios") : QStringLiteral("Insertar plano"));
     loadPlaneIntoUi();
     emit planeChanged(m_plane);
@@ -2316,6 +2333,7 @@ void PlaneBuilderBar::loadPlaneIntoUi() {
 
 void PlaneBuilderBar::syncUiToPlane() {
     if (m_updatingUi) return;
+    m_modified = true;
     m_plane.is3D = m_btnMode3D->isChecked();
     m_targetSpanPt = m_spinScale->value();
     m_plane.showGridLines = m_chkGrid->isChecked();

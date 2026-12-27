@@ -2,6 +2,7 @@
 #include "io/NotebookIO.h"
 #include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
+#include "model/TableRenderer.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -903,7 +904,8 @@ void CanvasWidget::recolorSelection(const QColor& c) {
         return;
     }
     if (m_selectedStrokeIds.isEmpty() && m_selectedWordHighlightIds.isEmpty() &&
-        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() && m_selectedPlaneIds.isEmpty()) {
+        m_selectedTextIds.isEmpty() && m_selectedMathIds.isEmpty() &&
+        m_selectedPlaneIds.isEmpty() && m_selectedTableIds.isEmpty()) {
         return;
     }
     Page& pg = m_notebook->pages[m_selectionPage];
@@ -937,6 +939,12 @@ void CanvasWidget::recolorSelection(const QColor& c) {
     for (auto& pl : pg.planes) {
         if (m_selectedPlaneIds.contains(pl.id)) {
             pl.color = c;
+            changed = true;
+        }
+    }
+    for (auto& tbl : pg.tables) {
+        if (m_selectedTableIds.contains(tbl.id)) {
+            tbl.textColor = c;
             changed = true;
         }
     }
@@ -1182,6 +1190,13 @@ bool CanvasWidget::moveSelectionToPage(int dstPage, const QPointF& rawDelta) {
             dst.planes.push_back(std::move(pl));
         }
     }
+    for (int i = src.tables.size() - 1; i >= 0; --i) {
+        if (m_selectedTableIds.contains(src.tables[i].id)) {
+            TableItem tbl = src.tables.takeAt(i);
+            tbl.pos += delta;
+            dst.tables.push_back(std::move(tbl));
+        }
+    }
 
     m_selectionPage = dstPage;
     m_selBoxDirty = true;
@@ -1411,6 +1426,9 @@ void CanvasWidget::scrollToNotebookEnd() {
     }
     for (const auto& pl : pg.planes) {
         bottomY = std::max(bottomY, PlaneRenderer::bounds(pl).bottom());
+    }
+    for (const auto& tbl : pg.tables) {
+        bottomY = std::max(bottomY, TableRenderer::bounds(tbl, pg.width).bottom());
     }
     for (const auto& wh : pg.wordHighlights) {
         bottomY = std::max(bottomY, wh.pos.y() + wh.fontSize * 1.3);
@@ -2199,6 +2217,19 @@ void CanvasWidget::renderPageItems(QPainter& p,
         }
         return true;
     };
+    auto wantTable = [&](const TableItem& tbl) {
+        if (extraSkipIds && extraSkipIds->contains(tbl.id)) {
+            return false;
+        }
+        if (onlySelected || excludeSelected) {
+            const bool sel = m_selectedTableIds.contains(tbl.id);
+            if (onlySelected ? !sel : sel) return false;
+        }
+        if (clipPageRect && !TableRenderer::bounds(tbl, pg.width).intersects(*clipPageRect)) {
+            return false;
+        }
+        return true;
+    };
 
     for (const auto& im : pg.images) {
         if (!im.image.isNull() && wantImage(im)) {
@@ -2245,6 +2276,11 @@ void CanvasWidget::renderPageItems(QPainter& p,
     for (const auto& pl : pg.planes) {
         if (wantPlane(pl)) {
             PlaneRenderer::render(p, pl);
+        }
+    }
+    for (const auto& tbl : pg.tables) {
+        if (wantTable(tbl)) {
+            TableRenderer::render(p, tbl, pg.width);
         }
     }
     for (const auto& s : pg.strokes) {
@@ -2863,6 +2899,12 @@ void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
             return;
         }
     }
+    for (int i = pg.tables.size() - 1; i >= 0; --i) {
+        if (TableRenderer::bounds(pg.tables[i], pg.width).contains(pt)) {
+            emit editTableRequested(pgIdx, pg.tables[i].id);
+            return;
+        }
+    }
     if (m_tool == ToolKind::Text) {
         editOrCreateText(pgIdx, pt);
     }
@@ -3218,11 +3260,11 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
             const bool soloImageSelected =
                 !m_selectedImageIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
                 m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() &&
-                m_selectedMathIds.isEmpty() && m_selectedPlaneIds.isEmpty();
+                m_selectedMathIds.isEmpty() && m_selectedPlaneIds.isEmpty() && m_selectedTableIds.isEmpty();
             const bool soloPlaneSelected =
                 !m_selectedPlaneIds.isEmpty() && m_selectedStrokeIds.isEmpty() &&
                 m_selectedWordHighlightIds.isEmpty() && m_selectedTextIds.isEmpty() &&
-                m_selectedMathIds.isEmpty() && m_selectedImageIds.isEmpty();
+                m_selectedMathIds.isEmpty() && m_selectedImageIds.isEmpty() && m_selectedTableIds.isEmpty();
             for (int i = 0; i < pg.images.size() && i < m_beforeEditSnapshot.images.size(); ++i) {
                 if (m_selectedImageIds.contains(pg.images[i].id)) {
                     const QRectF& origR = m_beforeEditSnapshot.images[i].rect;
@@ -3255,6 +3297,19 @@ void CanvasWidget::movePointer(const QPointF& pagePos, float pressure) {
                     pg.planes[i].originPage = QPointF(
                         anchor.x() + (origPl.originPage.x() - anchor.x()) * actualScale,
                         anchor.y() + (origPl.originPage.y() - anchor.y()) * actualScale);
+                }
+            }
+            for (int i = 0; i < pg.tables.size() && i < m_beforeEditSnapshot.tables.size(); ++i) {
+                if (m_selectedTableIds.contains(pg.tables[i].id)) {
+                    const TableItem& origTbl = m_beforeEditSnapshot.tables[i];
+                    const double uniScale = std::min(sx, sy);
+                    const double newScale = std::clamp(origTbl.userScale * uniScale, 0.5, 2.5);
+                    const double actualScale = newScale / std::max(0.01, origTbl.userScale);
+                    pg.tables[i] = origTbl;
+                    pg.tables[i].userScale = newScale;
+                    pg.tables[i].pos = QPointF(
+                        anchor.x() + (origTbl.pos.x() - anchor.x()) * actualScale,
+                        anchor.y() + (origTbl.pos.y() - anchor.y()) * actualScale);
                 }
             }
             m_cachedSelBox = selectionBounds(m_activePage);
@@ -3415,6 +3470,11 @@ void CanvasWidget::endPointer() {
                 for (auto& pl : pg.planes) {
                     if (m_selectedPlaneIds.contains(pl.id)) {
                         pl.originPage += totalDelta;
+                    }
+                }
+                for (auto& tbl : pg.tables) {
+                    if (m_selectedTableIds.contains(tbl.id)) {
+                        tbl.pos += totalDelta;
                     }
                 }
                 pushPageSnapshot(pgIdx, QStringLiteral("Mover selección"), m_beforeEditSnapshot);
@@ -3961,6 +4021,7 @@ void CanvasWidget::pushPageSnapshot(int pageIdx, const QString& label, const Pag
     for (const auto& t : beforeState.texts) oldIds.insert(t.id);
     for (const auto& m : beforeState.maths) oldIds.insert(m.id);
     for (const auto& pl : beforeState.planes) oldIds.insert(pl.id);
+    for (const auto& tbl : beforeState.tables) oldIds.insert(tbl.id);
 
     for (const auto& s : after.strokes) {
         if (!oldIds.contains(s.id) && !s.isHighlighter) considerRecent(s.boundingBox());
@@ -3973,6 +4034,9 @@ void CanvasWidget::pushPageSnapshot(int pageIdx, const QString& label, const Pag
     }
     for (const auto& pl : after.planes) {
         if (!oldIds.contains(pl.id)) considerRecent(PlaneRenderer::bounds(pl));
+    }
+    for (const auto& tbl : after.tables) {
+        if (!oldIds.contains(tbl.id)) considerRecent(TableRenderer::bounds(tbl, after.width));
     }
     if (!recentRect.isEmpty()) {
         m_lastWrittenPage = pageIdx;
@@ -4025,6 +4089,12 @@ QRectF CanvasWidget::selectionBounds(int pageIdx) const {
         if (m_selectedPlaneIds.contains(pl.id)) {
             const QRectF pb = PlaneRenderer::bounds(pl);
             box = box.isEmpty() ? pb : box.united(pb);
+        }
+    }
+    for (const auto& tbl : pg.tables) {
+        if (m_selectedTableIds.contains(tbl.id)) {
+            const QRectF tb = TableRenderer::bounds(tbl, pg.width);
+            box = box.isEmpty() ? tb : box.united(tb);
         }
     }
     return box;
@@ -5554,6 +5624,25 @@ bool CanvasWidget::selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const
     return false;
 }
 
+bool CanvasWidget::hasSelectedTable() const {
+    return !m_selectedTableIds.isEmpty();
+}
+
+bool CanvasWidget::selectedTableCopy(int& pageIdxOut, TableItem& tableOut) const {
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedTableIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& tbl : pg.tables) {
+        if (m_selectedTableIds.contains(tbl.id)) {
+            pageIdxOut = m_selectionPage;
+            tableOut = tbl;
+            return true;
+        }
+    }
+    return false;
+}
+
 void CanvasWidget::insertCartesian2D() {
     int pgIdx = 0;
     const QPointF origin = suggestedNewPlaneOrigin(pgIdx);
@@ -5605,6 +5694,11 @@ void CanvasWidget::deleteSelection() {
             pg.planes.removeAt(i);
         }
     }
+    for (int i = pg.tables.size() - 1; i >= 0; --i) {
+        if (m_selectedTableIds.contains(pg.tables[i].id)) {
+            pg.tables.removeAt(i);
+        }
+    }
     clearSelection(false);
     pushPageSnapshot(m_selectionPage, QStringLiteral("Eliminar selección"), before);
     emit selectionChanged(false);
@@ -5621,6 +5715,7 @@ void CanvasWidget::copySelection() {
     m_clipboardMaths.clear();
     m_clipboardImages.clear();
     m_clipboardPlanes.clear();
+    m_clipboardTables.clear();
     for (const auto& s : pg.strokes) {
         if (m_selectedStrokeIds.contains(s.id)) {
             m_clipboardStrokes.push_back(s);
@@ -5651,9 +5746,14 @@ void CanvasWidget::copySelection() {
             m_clipboardPlanes.push_back(pl);
         }
     }
+    for (const auto& tbl : pg.tables) {
+        if (m_selectedTableIds.contains(tbl.id)) {
+            m_clipboardTables.push_back(tbl);
+        }
+    }
     if (!m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
         !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
-        !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty()) {
+        !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty() || !m_clipboardTables.isEmpty()) {
         m_clipboardBounds = selectionBounds(m_selectionPage);
         m_clipboardSourcePage = m_selectionPage;
         m_hasTapSinceCopy = false;
@@ -5735,7 +5835,7 @@ void CanvasWidget::insertPastedText(const QString& text) {
 void CanvasWidget::pasteClipboard() {
     const bool hasInternal = !m_clipboardStrokes.isEmpty() || !m_clipboardWordHighlights.isEmpty() ||
                              !m_clipboardTexts.isEmpty() || !m_clipboardMaths.isEmpty() ||
-                             !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty();
+                             !m_clipboardImages.isEmpty() || !m_clipboardPlanes.isEmpty() || !m_clipboardTables.isEmpty();
     if (!m_internalClipboardActive || !hasInternal) {
         if (const auto* cb = QApplication::clipboard()) {
             const QImage clipImg = cb->image();
@@ -5824,6 +5924,12 @@ void CanvasWidget::pasteClipboard() {
         pg.planes.push_back(pl);
         m_selectedPlaneIds.insert(pl.id);
     }
+    for (auto tbl : m_clipboardTables) {
+        tbl.id = nextItemId();
+        tbl.pos += delta;
+        pg.tables.push_back(tbl);
+        m_selectedTableIds.insert(tbl.id);
+    }
     ++m_pasteCascadeCount;
     m_selBoxDirty = true;
     pushPageSnapshot(pgIdx, QStringLiteral("Pegar"), before);
@@ -5857,6 +5963,9 @@ void CanvasWidget::selectAllOnCurrentPage() {
     for (const auto& pl : pg.planes) {
         m_selectedPlaneIds.insert(pl.id);
     }
+    for (const auto& tbl : pg.tables) {
+        m_selectedTableIds.insert(tbl.id);
+    }
     m_selBoxDirty = true;
     setTool(ToolKind::Lasso);
     emit toolChangedExternally(ToolKind::Lasso);
@@ -5867,7 +5976,7 @@ void CanvasWidget::selectAllOnCurrentPage() {
 bool CanvasWidget::hasSelection() const {
     return !m_selectedStrokeIds.isEmpty() || !m_selectedWordHighlightIds.isEmpty() ||
            !m_selectedTextIds.isEmpty() || !m_selectedMathIds.isEmpty() ||
-           !m_selectedImageIds.isEmpty() || !m_selectedPlaneIds.isEmpty();
+           !m_selectedImageIds.isEmpty() || !m_selectedPlaneIds.isEmpty() || !m_selectedTableIds.isEmpty();
 }
 
 void CanvasWidget::clearSelection(bool emitSignal) {
@@ -5878,6 +5987,7 @@ void CanvasWidget::clearSelection(bool emitSignal) {
     m_selectedMathIds.clear();
     m_selectedImageIds.clear();
     m_selectedPlaneIds.clear();
+    m_selectedTableIds.clear();
     m_excludeSelectionFromCache = false;
     m_draggingSelection = false;
     m_scalingSelection = false;
@@ -5947,6 +6057,14 @@ void CanvasWidget::selectItemsByShape(int pageIdx,
             for (int i = pg.planes.size() - 1; i >= 0; --i) {
                 if (PlaneRenderer::bounds(pg.planes[i]).contains(clickPt)) {
                     m_selectedPlaneIds.insert(pg.planes[i].id);
+                    break;
+                }
+            }
+        }
+        if (!hasSelection()) {
+            for (int i = pg.tables.size() - 1; i >= 0; --i) {
+                if (TableRenderer::bounds(pg.tables[i], pg.width).contains(clickPt)) {
+                    m_selectedTableIds.insert(pg.tables[i].id);
                     break;
                 }
             }
@@ -6030,6 +6148,16 @@ void CanvasWidget::selectItemsByShape(int pageIdx,
                                     (rectOverlapFraction(pb, rectShape) >= 0.40 && QPolygonF(pb).intersects(polyShape)));
             if (hit) {
                 m_selectedPlaneIds.insert(pl.id);
+            }
+        }
+        for (const auto& tbl : pg.tables) {
+            const QRectF tb = TableRenderer::bounds(tbl, pg.width);
+            const bool hit = isRectMode
+                                 ? (rectShape.contains(tb.center()) || rectOverlapFraction(tb, rectShape) >= 0.30)
+                                 : (polyShape.containsPoint(tb.center(), Qt::OddEvenFill) ||
+                                    (rectOverlapFraction(tb, rectShape) >= 0.40 && QPolygonF(tb).intersects(polyShape)));
+            if (hit) {
+                m_selectedTableIds.insert(tbl.id);
             }
         }
     }
@@ -6661,6 +6789,8 @@ void CanvasWidget::setBuilderOverlayAnchor(int pageIdx, const QPointF& pagePos) 
         m_builderActivePiece.textItem.pos = clamped;
     } else if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Math) {
         m_builderActivePiece.mathItem.pos = clamped;
+    } else if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Table) {
+        m_builderActivePiece.tableItem.pos = clamped;
     } else {
         m_builderActivePiece.planeItem.originPage = clamped;
     }
@@ -6677,9 +6807,17 @@ void CanvasWidget::setBuilderActivePiece(const BuilderOverlayPiece& piece) {
         m_builderActivePiece.textItem.pos = m_builderOverlayAnchor;
     } else if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Math) {
         m_builderActivePiece.mathItem.pos = m_builderOverlayAnchor;
+    } else if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Table) {
+        m_builderActivePiece.tableItem.pos = m_builderOverlayAnchor;
     } else {
         m_builderActivePiece.planeItem.originPage = m_builderOverlayAnchor;
     }
+    update();
+}
+
+void CanvasWidget::setBuilderActiveTableCell(int row, int col) {
+    m_builderTableActiveRow = row;
+    m_builderTableActiveCol = col;
     update();
 }
 
@@ -6756,6 +6894,10 @@ QRectF CanvasWidget::builderPieceBounds(int pageIdx, const BuilderOverlayPiece& 
         const QRectF b = PlaneRenderer::bounds(tmp);
         return b.isEmpty() ? QRectF(tmp.originPage - QPointF(40, 40), QSizeF(80, 80)) : b;
     }
+    if (piece.kind == BuilderOverlayPiece::Kind::Table) {
+        const QRectF b = TableRenderer::bounds(piece.tableItem, pg.width);
+        return b.isEmpty() ? QRectF(piece.tableItem.pos, QSizeF(120.0, 48.0)) : b;
+    }
     if (!piece.hasContent) {
         const double rawFs = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.fontSize : piece.mathItem.fontSize;
         const double fs = std::clamp(rawFs > 0.0 ? rawFs : (m_preferredFontSize > 0.0 ? m_preferredFontSize : 15.0), 8.0, 36.0);
@@ -6818,7 +6960,9 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
     }
 
     const QRectF b = builderPieceBounds(pageIdx, piece);
-    const double curAnchorX = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.pos.x() : piece.mathItem.pos.x();
+    const double curAnchorX = (piece.kind == BuilderOverlayPiece::Kind::Text)
+                                  ? piece.textItem.pos.x()
+                                  : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.x() : piece.mathItem.pos.x());
     const double w = std::max(24.0, b.width());
     const double maxX = std::max(kLeftBindingMarginPt, pg.width - w - 6.0);
     desiredPos.setX(std::clamp(desiredPos.x(), kLeftBindingMarginPt, maxX));
@@ -6849,6 +6993,11 @@ void CanvasWidget::drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pa
 
         if (piece.kind == BuilderOverlayPiece::Kind::Plane) {
             PlaneRenderer::render(p, piece.planeItem);
+        } else if (piece.kind == BuilderOverlayPiece::Kind::Table) {
+            TableRenderer::render(p, piece.tableItem, pg.width,
+                                  isActive ? m_builderTableActiveRow : -1,
+                                  isActive ? m_builderTableActiveCol : -1,
+                                  isActive);
         } else if (!piece.hasContent) {
             const double rawFs = (piece.kind == BuilderOverlayPiece::Kind::Text) ? piece.textItem.fontSize : piece.mathItem.fontSize;
             const double fs = std::clamp(rawFs > 0.0 ? rawFs : (m_preferredFontSize > 0.0 ? m_preferredFontSize : 15.0), 8.0, 36.0);
@@ -6907,17 +7056,34 @@ bool CanvasWidget::beginBuilderOverlayPointer(int pageIdx, const QPointF& widget
     m_builderPendingPanOrPlace = false;
     m_builderPressedPage = pageIdx;
     m_builderStagedIdx = -1;
+    m_builderPressedTableRow = -1;
+    m_builderPressedTableCol = -1;
     m_builderPressPagePos = pagePos;
     m_builderPressGlobalPos = globalPos;
     m_builderLastPanGlobal = globalPos;
     m_builderDragMoved = false;
 
     if (pageIdx == m_builderOverlayPage) {
-        const QRectF activeHit = builderPieceBounds(pageIdx, m_builderActivePiece).adjusted(-8.0, -6.0, 8.0, 6.0);
+        QRectF activeHit = builderPieceBounds(pageIdx, m_builderActivePiece).adjusted(-8.0, -6.0, 8.0, 6.0);
+        if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Table) {
+            // Include the drag handle pill rendered above the active table top-left corner.
+            activeHit = activeHit.united(QRectF(m_builderActivePiece.tableItem.pos.x() - 4.0,
+                                                m_builderActivePiece.tableItem.pos.y() - 20.0,
+                                                114.0, 22.0));
+        }
         if (activeHit.contains(pagePos)) {
+            if (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Table) {
+                int hr = -1, hc = -1;
+                if (TableRenderer::hitTestCell(m_builderActivePiece.tableItem,
+                                               m_notebook->pages[pageIdx].width,
+                                               pagePos, &hr, &hc)) {
+                    m_builderPressedTableRow = hr;
+                    m_builderPressedTableCol = hc;
+                }
+            }
             m_builderDraggingActive = true;
             m_builderDragOffset = pagePos - m_builderOverlayAnchor;
-            setCursor(Qt::ClosedHandCursor);
+            setCursor(m_builderPressedTableRow >= 0 ? Qt::PointingHandCursor : Qt::ClosedHandCursor);
             return true;
         }
         for (int idx = static_cast<int>(m_builderStaged.size()) - 1; idx >= 0; --idx) {
@@ -6928,7 +7094,11 @@ bool CanvasWidget::beginBuilderOverlayPointer(int pageIdx, const QPointF& widget
                 const auto& sp = m_builderStaged[idx];
                 const QPointF spOrigin = (sp.kind == BuilderOverlayPiece::Kind::Text)
                                              ? sp.textItem.pos
-                                             : (sp.kind == BuilderOverlayPiece::Kind::Math ? sp.mathItem.pos : sp.planeItem.originPage);
+                                             : (sp.kind == BuilderOverlayPiece::Kind::Math
+                                                    ? sp.mathItem.pos
+                                                    : (sp.kind == BuilderOverlayPiece::Kind::Table
+                                                           ? sp.tableItem.pos
+                                                           : sp.planeItem.originPage));
                 m_builderDragOffset = pagePos - spOrigin;
                 return true;
             }
@@ -6947,6 +7117,11 @@ void CanvasWidget::moveBuilderOverlayPointer(const QPointF& widgetPos, const QPo
         m_builderDragMoved = true;
     }
     if (m_builderDraggingActive && m_builderOverlayPage >= 0 && m_builderOverlayPage < m_notebook->pages.size()) {
+        // If user tapped inside a Table cell, wait until drag exceeds threshold before sliding the table.
+        if (m_builderPressedTableRow >= 0 && !m_builderDragMoved) {
+            return;
+        }
+        setCursor(Qt::ClosedHandCursor);
         const QPointF pagePos = widgetToPage(m_builderOverlayPage, widgetPos);
         bool snapped = false;
         const QPointF target = clampBuilderPiecePos(m_builderOverlayPage, m_builderActivePiece, pagePos - m_builderDragOffset, &snapped);
@@ -6966,6 +7141,8 @@ void CanvasWidget::moveBuilderOverlayPointer(const QPointF& widgetPos, const QPo
             sp.textItem.pos = target;
         } else if (sp.kind == BuilderOverlayPiece::Kind::Math) {
             sp.mathItem.pos = target;
+        } else if (sp.kind == BuilderOverlayPiece::Kind::Table) {
+            sp.tableItem.pos = target;
         } else {
             sp.planeItem.originPage = target;
         }
@@ -6991,7 +7168,9 @@ void CanvasWidget::endBuilderOverlayPointer() {
     if (!m_builderPointerDown) {
         return;
     }
-    if (m_builderDraggingStaged && !m_builderDragMoved && m_builderStagedIdx >= 0 && m_builderStagedIdx < m_builderStaged.size()) {
+    if (m_builderDraggingActive && !m_builderDragMoved && m_builderPressedTableRow >= 0 && m_builderPressedTableCol >= 0) {
+        emit builderTableCellClicked(m_builderPressedTableRow, m_builderPressedTableCol);
+    } else if (m_builderDraggingStaged && !m_builderDragMoved && m_builderStagedIdx >= 0 && m_builderStagedIdx < m_builderStaged.size()) {
         emit builderStagedPieceClicked(m_builderStagedIdx);
     } else if (m_builderPendingPanOrPlace && !m_builderDragMoved && m_builderPressedPage >= 0 && m_notebook &&
                m_builderPressedPage < m_notebook->pages.size()) {
@@ -7008,6 +7187,8 @@ void CanvasWidget::endBuilderOverlayPointer() {
     m_builderPendingPanOrPlace = false;
     m_builderSnappedCenter = false;
     m_builderStagedIdx = -1;
+    m_builderPressedTableRow = -1;
+    m_builderPressedTableCol = -1;
     setCursor(Qt::CrossCursor);
     update();
 }
@@ -7093,6 +7274,80 @@ void CanvasWidget::commitBuilderPlane(int pageIdx, const PlaneItem& plane, uint6
     }
     m_pageCache.remove(pageIdx);
     pushPageSnapshot(pageIdx, replaceId != 0 ? QStringLiteral("Editar plano") : QStringLiteral("Insertar plano"), before);
+    emit documentModified();
+    update();
+}
+
+void CanvasWidget::commitBuilderSession(int pageIdx,
+                                        const QVector<TextItem>& texts,
+                                        const QVector<MathItem>& maths,
+                                        const QVector<PlaneItem>& planes,
+                                        const QVector<TableItem>& tables,
+                                        const QSet<uint64_t>& replaceTextIds,
+                                        const QSet<uint64_t>& replaceMathIds,
+                                        const QSet<uint64_t>& replacePlaneIds,
+                                        const QSet<uint64_t>& replaceTableIds) {
+    if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
+        return;
+    }
+    const bool anyAdd = !texts.isEmpty() || !maths.isEmpty() || !planes.isEmpty() || !tables.isEmpty();
+    const bool anyReplace = !replaceTextIds.isEmpty() || !replaceMathIds.isEmpty() ||
+                            !replacePlaneIds.isEmpty() || !replaceTableIds.isEmpty();
+    if (!anyAdd && !anyReplace) {
+        return;
+    }
+    Page& pg = m_notebook->pages[pageIdx];
+    const Page before = pg;
+
+    if (!replaceTextIds.isEmpty()) {
+        pg.texts.erase(std::remove_if(pg.texts.begin(), pg.texts.end(),
+                                      [&](const TextItem& t) { return replaceTextIds.contains(t.id); }),
+                       pg.texts.end());
+    }
+    if (!replaceMathIds.isEmpty()) {
+        pg.maths.erase(std::remove_if(pg.maths.begin(), pg.maths.end(),
+                                      [&](const MathItem& m) { return replaceMathIds.contains(m.id); }),
+                       pg.maths.end());
+    }
+    if (!replacePlaneIds.isEmpty()) {
+        pg.planes.erase(std::remove_if(pg.planes.begin(), pg.planes.end(),
+                                       [&](const PlaneItem& pl) { return replacePlaneIds.contains(pl.id); }),
+                        pg.planes.end());
+    }
+    if (!replaceTableIds.isEmpty()) {
+        pg.tables.erase(std::remove_if(pg.tables.begin(), pg.tables.end(),
+                                       [&](const TableItem& tbl) { return replaceTableIds.contains(tbl.id); }),
+                        pg.tables.end());
+    }
+
+    for (TextItem item : texts) {
+        item.id = nextItemId();
+        if (item.fontFamily.isEmpty()) item.fontFamily = m_textFontFamily;
+        item.pos.setX(std::clamp(item.pos.x(), kLeftBindingMarginPt, std::max(kLeftBindingMarginPt, pg.width - 24.0)));
+        pg.texts.push_back(std::move(item));
+    }
+    for (MathItem item : maths) {
+        item.id = nextItemId();
+        if (item.fontFamily.isEmpty()) item.fontFamily = m_textFontFamily;
+        item.pos.setX(std::clamp(item.pos.x(), kLeftBindingMarginPt, std::max(kLeftBindingMarginPt, pg.width - 24.0)));
+        pg.maths.push_back(std::move(item));
+    }
+    for (PlaneItem pl : planes) {
+        pl.id = nextItemId();
+        if (pl.fontFamily.isEmpty()) pl.fontFamily = m_textFontFamily;
+        pg.planes.push_back(std::move(pl));
+    }
+    for (TableItem tbl : tables) {
+        tbl.id = nextItemId();
+        if (tbl.fontFamily.isEmpty()) tbl.fontFamily = m_textFontFamily;
+        tbl.pos.setX(std::clamp(tbl.pos.x(), kLeftBindingMarginPt, std::max(kLeftBindingMarginPt, pg.width - 48.0)));
+        TableRenderer::ensureGridShape(tbl);
+        pg.tables.push_back(std::move(tbl));
+    }
+
+    const QString label = anyReplace ? QStringLiteral("Editar en constructor") : QStringLiteral("Insertar desde constructor");
+    m_pageCache.remove(pageIdx);
+    pushPageSnapshot(pageIdx, label, before);
     emit documentModified();
     update();
 }

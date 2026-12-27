@@ -3,7 +3,9 @@
 #include "io/NotebookIO.h"
 #include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
+#include "model/TableRenderer.h"
 #include "ui/BuilderModeBar.h"
+#include "ui/TableBuilderBar.h"
 #include "ui/CanvasWidget.h"
 #include "ui/ColorPaletteDialog.h"
 #include "ui/FloatingPinWidget.h"
@@ -267,11 +269,20 @@ void MainWindow::setupUi() {
     });
     connect(m_canvas, &CanvasWidget::toolChangedExternally, this, &MainWindow::syncToolButton);
     connect(m_canvas, &CanvasWidget::editPlaneRequested, this, &MainWindow::openEditPlaneDialog);
+    connect(m_canvas, &CanvasWidget::editTableRequested, this, &MainWindow::openEditTableDialog);
     connect(m_canvas, &CanvasWidget::editMathRequested, this, &MainWindow::openEditMathDialog);
     connect(m_canvas, &CanvasWidget::builderAnchorMoved, this, [this](int pageIdx, QPointF pagePos) {
         m_builderPageIdx = pageIdx;
         if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
             m_planeBuilderBar->setOriginPage(pagePos);
+            m_planeBuilderBar->markModified();
+        } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+            m_tableBuilderBar->setPositionPage(pagePos);
+        }
+    });
+    connect(m_canvas, &CanvasWidget::builderTableCellClicked, this, [this](int row, int col) {
+        if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+            m_tableBuilderBar->selectCell(row, col, true);
         }
     });
     connect(m_canvas, &CanvasWidget::builderStagedPieceClicked, this, &MainWindow::swapStagedBuilderPiece);
@@ -884,59 +895,86 @@ void MainWindow::setupMenuAndToolbars() {
         return act;
     };
 
-    // Unified Writing / Text Builder button (main click opens TextBuilderDialog directly; ▾ has New + Edit Selected).
-    auto* actOpenTextBuilderBtn = new QAction(QStringLiteral("✍ Escritura"), this);
-    actOpenTextBuilderBtn->setObjectName(QStringLiteral("actOpenTextBuilderToolbar"));
-    actOpenTextBuilderBtn->setToolTip(QStringLiteral("Constructor de texto (usa ▾ para editar texto seleccionado)"));
-    connect(actOpenTextBuilderBtn, &QAction::triggered, this, [this]() {
-        openTextBuilderDialog(false);
-    });
-    auto* btnWriting = new QToolButton(this);
-    btnWriting->setObjectName(QStringLiteral("btnWritingMenu"));
-    btnWriting->setDefaultAction(actOpenTextBuilderBtn);
-    btnWriting->setPopupMode(QToolButton::MenuButtonPopup);
-    btnWriting->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto* mWritingMenu = new QMenu(btnWriting);
-    auto* actOpenTextBuilder = mWritingMenu->addAction(
-        QStringLiteral("✎ Constructor de texto (escribir y colores)…"), this, [this]() {
+    // Single unified Constructor button: main click opens Text mode directly; dropdown provides
+    // smart Edit Selected, direct jump to Text/Formula/Table/Plane, individual Edit actions, and patches/snap.
+    auto* actOpenUnified = new QAction(QStringLiteral("✍ Constructor"), this);
+    actOpenUnified->setObjectName(QStringLiteral("actOpenUnifiedConstructor"));
+    actOpenUnified->setToolTip(QStringLiteral(
+        "Abrir Constructor unificado (empieza en Escritura; cambia entre Texto, Fórmula, Tabla y Plano sin perder nada). "
+        "Usa ▾ para editar lo seleccionado o abrir un modo directo."));
+    connect(actOpenUnified, &QAction::triggered, this, [this]() {
+        if (m_builderMode != BuilderMode::None) {
+            switchBuilderMode(BuilderMode::Text);
+        } else {
             openTextBuilderDialog(false);
-        });
-    actOpenTextBuilder->setObjectName(QStringLiteral("actOpenTextBuilder"));
-    auto* actEditSelectedText = mWritingMenu->addAction(
-        QStringLiteral("✎ Editar texto seleccionado…"), this, [this]() {
-            openTextBuilderDialog(true);
-        });
+        }
+    });
+    auto* btnConstructor = new QToolButton(this);
+    btnConstructor->setObjectName(QStringLiteral("btnUnifiedConstructor"));
+    btnConstructor->setDefaultAction(actOpenUnified);
+    btnConstructor->setPopupMode(QToolButton::MenuButtonPopup);
+    btnConstructor->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    btnConstructor->setStyleSheet(QStringLiteral(
+        "QToolButton#btnUnifiedConstructor { background: #1e3a5f; border: 1px solid #3b82f6; color: #eff6ff; font-weight: 600; }"
+        "QToolButton#btnUnifiedConstructor:hover { background: #2563eb; border-color: #93c5fd; }"));
+
+    auto* mCtor = new QMenu(btnConstructor);
+    auto* actEditAny = mCtor->addAction(
+        QStringLiteral("✎ Editar selección (detecta texto, fórmula, tabla o plano)…"),
+        this, &MainWindow::openEditSelectedAny);
+    actEditAny->setObjectName(QStringLiteral("actEditSelectedAny"));
+    mCtor->addSeparator();
+
+    auto* actOpenTextMode = mCtor->addAction(QStringLiteral("✍ Abrir en Texto (Escritura)"), this, [this]() {
+        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Text);
+        else openTextBuilderDialog(false);
+    });
+    actOpenTextMode->setObjectName(QStringLiteral("actOpenTextBuilderToolbar"));
+    auto* actOpenFormulaMode = mCtor->addAction(QStringLiteral("∑ Abrir en Fórmulas y Símbolos"), this, [this]() {
+        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Formula);
+        else openFreeformFormulaDialog();
+    });
+    actOpenFormulaMode->setObjectName(QStringLiteral("actOpenFreeformFormulaToolbar"));
+    auto* actOpenTableMode = mCtor->addAction(QStringLiteral("▦ Abrir en Tablas (texto y fórmulas)"), this, [this]() {
+        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Table);
+        else openCreateTableBuilder();
+    });
+    actOpenTableMode->setObjectName(QStringLiteral("actOpenTableBuilderToolbar"));
+    auto* actOpenPlaneMode = mCtor->addAction(QStringLiteral("❖ Abrir en Planos (2D / 3D)"), this, [this]() {
+        if (m_builderMode != BuilderMode::None) switchBuilderMode(BuilderMode::Plane);
+        else openCreatePlaneDialog(false);
+    });
+    actOpenPlaneMode->setObjectName(QStringLiteral("actOpenPlaneBuilderToolbar"));
+    mCtor->addSeparator();
+
+    auto* actEditSelectedText = mCtor->addAction(
+        QStringLiteral("✎ Editar texto seleccionado…"), this, [this]() { openTextBuilderDialog(true); });
     actEditSelectedText->setObjectName(QStringLiteral("actEditSelectedText"));
-    btnWriting->setMenu(mWritingMenu);
-    installStylusSafeMenuButton(btnWriting);
-    tbTools->addWidget(btnWriting);
-    registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
-                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
-
-    auto* actFormulaBtn = new QAction(QStringLiteral("∑ Fórmulas"), this);
-    actFormulaBtn->setObjectName(QStringLiteral("actOpenFreeformFormulaToolbar"));
-    actFormulaBtn->setToolTip(QStringLiteral("Constructor Libre de Fórmulas y Símbolos (usa ▾ para editar fórmula seleccionada)"));
-    connect(actFormulaBtn, &QAction::triggered, this, [this]() {
-        openFreeformFormulaDialog();
-    });
-
-    auto* btnFormulaMenu = new QToolButton(this);
-    btnFormulaMenu->setObjectName(QStringLiteral("btnFormulaMenu"));
-    btnFormulaMenu->setDefaultAction(actFormulaBtn);
-    btnFormulaMenu->setPopupMode(QToolButton::MenuButtonPopup);
-    btnFormulaMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto* mFormulas = new QMenu(btnFormulaMenu);
-    auto* actFreeformFormula = mFormulas->addAction(QStringLiteral("∞ Constructor libre de fórmulas y símbolos…"));
-    actFreeformFormula->setObjectName(QStringLiteral("actOpenFreeformFormula"));
-    connect(actFreeformFormula, &QAction::triggered, this, [this]() {
-        openFreeformFormulaDialog();
-    });
-    auto* actEditSelectedMath = mFormulas->addAction(
+    auto* actEditSelectedMath = mCtor->addAction(
         QStringLiteral("✎ Editar fórmula seleccionada…"), this, &MainWindow::openEditSelectedMathDialog);
     actEditSelectedMath->setObjectName(QStringLiteral("actEditSelectedMath"));
-    btnFormulaMenu->setMenu(mFormulas);
-    installStylusSafeMenuButton(btnFormulaMenu);
-    tbTools->addWidget(btnFormulaMenu);
+    auto* actEditSelectedTable = mCtor->addAction(
+        QStringLiteral("✎ Editar tabla seleccionada…"), this, &MainWindow::openEditSelectedTableDialog);
+    actEditSelectedTable->setObjectName(QStringLiteral("actEditSelectedTable"));
+    auto* actEditSelectedPlane = mCtor->addAction(
+        QStringLiteral("✎ Editar plano seleccionado…"), this, &MainWindow::openEditSelectedPlaneDialog);
+    actEditSelectedPlane->setObjectName(QStringLiteral("actEditSelectedPlane"));
+    mCtor->addSeparator();
+
+    mCtor->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
+                                        QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
+    mCtor->addAction(registerToolAction(QStringLiteral("⊞ Pedazo Cuadriculado"), ToolKind::GridPatch,
+                                        QStringLiteral("Coloca un pedacito cuadriculado sobre hoja blanca"), {}, false));
+    auto* actSnap = mCtor->addAction(QStringLiteral("Imán a cuadrícula (18 pt)"));
+    actSnap->setCheckable(true);
+    connect(actSnap, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
+
+    btnConstructor->setMenu(mCtor);
+    installStylusSafeMenuButton(btnConstructor);
+    tbTools->addWidget(btnConstructor);
+
+    registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
+                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
 
     tbTools->addSeparator();
     auto* actWordHl = registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
@@ -1055,40 +1093,6 @@ void MainWindow::setupMenuAndToolbars() {
     });
     btnShapes->setMenu(mShapes);
     tbTools->addWidget(btnShapes);
-
-    // Unified Planes builder button (main click opens PlaneEditorDialog directly; ▾ has Edit + Patches + Snap).
-    auto* actOpenPlaneBuilder = new QAction(QStringLiteral("❖ Planos"), this);
-    actOpenPlaneBuilder->setObjectName(QStringLiteral("actOpenPlaneBuilderToolbar"));
-    actOpenPlaneBuilder->setToolTip(QStringLiteral("Constructor de planos cartesianos 2D y 3D (usa ▾ para editar plano seleccionado, pedazos e imán)"));
-    connect(actOpenPlaneBuilder, &QAction::triggered, this, [this]() {
-        openCreatePlaneDialog(false);
-    });
-
-    auto* btnPlanes = new QToolButton(this);
-    btnPlanes->setObjectName(QStringLiteral("btnPlanesMenu"));
-    btnPlanes->setDefaultAction(actOpenPlaneBuilder);
-    btnPlanes->setPopupMode(QToolButton::MenuButtonPopup);
-    btnPlanes->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto* mPlanes = new QMenu(btnPlanes);
-    auto* actCreatePlaneUnified = mPlanes->addAction(QStringLiteral("❖ Constructor de planos (2D / 3D)..."), this, [this]() {
-        openCreatePlaneDialog(false);
-    });
-    actCreatePlaneUnified->setObjectName(QStringLiteral("actCreatePlaneUnified"));
-    auto* actEditPlane = mPlanes->addAction(QStringLiteral("✎ Editar plano seleccionado (líneas, unidades, puntos)..."),
-                                            this, &MainWindow::openEditSelectedPlaneDialog);
-    actEditPlane->setObjectName(QStringLiteral("actEditSelectedPlane"));
-    mPlanes->addSeparator();
-    mPlanes->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
-                                        QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
-    mPlanes->addAction(registerToolAction(QStringLiteral("⊞ Pedazo Cuadriculado"), ToolKind::GridPatch,
-                                        QStringLiteral("Coloca un pedacito cuadriculado sobre hoja blanca"), {}, false));
-    mPlanes->addSeparator();
-    auto* actSnap = mPlanes->addAction(QStringLiteral("Imán a cuadrícula (18 pt)"));
-    actSnap->setCheckable(true);
-    connect(actSnap, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
-    btnPlanes->setMenu(mPlanes);
-    installStylusSafeMenuButton(btnPlanes);
-    tbTools->addWidget(btnPlanes);
 
     tbTools->addSeparator();
 
@@ -1489,6 +1493,11 @@ void MainWindow::selectFontSizePreset(double pointSize) {
         showFooterMessage(QStringLiteral("Tamaño texto: %1 pt").arg(QString::number(pointSize, 'g', 3)), 2000);
         return;
     }
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->selectFontSizePreset(pointSize);
+        showFooterMessage(QStringLiteral("Tamaño tabla: %1 pt").arg(QString::number(pointSize, 'g', 3)), 2000);
+        return;
+    }
     if (m_cmbFontSize) {
         for (int i = 0; i < m_cmbFontSize->count(); ++i) {
             if (std::abs(m_cmbFontSize->itemData(i).toDouble() - pointSize) < 0.25) {
@@ -1527,6 +1536,11 @@ void MainWindow::cycleFontSizeGroup(const QVector<double>& presetsPt) {
         showFooterMessage(QStringLiteral("Tamaño texto: %1 pt").arg(QString::number(m_textBuilderBar->selectedFontSize(), 'g', 3)), 2000);
         return;
     }
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->cycleFontSizeGroup(presetsPt);
+        showFooterMessage(QStringLiteral("Tamaño tabla: %1 pt").arg(QString::number(m_tableBuilderBar->selectedFontSize(), 'g', 3)), 2000);
+        return;
+    }
     const double currentPt = m_cmbFontSize
         ? m_cmbFontSize->currentData().toDouble()
         : (m_canvas ? m_canvas->preferredFontSize() : 0.0);
@@ -1547,6 +1561,10 @@ void MainWindow::openColorPaletteDialog() {
     }
     if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
         m_textBuilderBar->openColorGuideDialog();
+        return;
+    }
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->openColorGuideDialog();
         return;
     }
     QColor picked;
@@ -1570,6 +1588,11 @@ void MainWindow::selectBlackColor() {
         showFooterMessage(QStringLiteral("Color texto: Negro tinta"), 2000);
         return;
     }
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->applyColor(QColor(18, 22, 32));
+        showFooterMessage(QStringLiteral("Color tabla: Negro tinta"), 2000);
+        return;
+    }
     applySelectedColor(QColor(18, 22, 32));
     showFooterMessage(QStringLiteral("Color: Negro tinta"), 2500);
 }
@@ -1581,6 +1604,10 @@ void MainWindow::onPasteAction() {
     }
     if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
         m_textBuilderBar->pasteIntoEditor();
+        return;
+    }
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->pasteIntoActiveCell();
         return;
     }
     QWidget* fw = QApplication::focusWidget();
@@ -2020,6 +2047,7 @@ QString MainWindow::formatTabTooltip(int index) const {
     case BuilderMode::Formula: builderNote = QStringLiteral(" · Borrador: Fórmulas"); break;
     case BuilderMode::Text:    builderNote = QStringLiteral(" · Borrador: Texto"); break;
     case BuilderMode::Plane:   builderNote = QStringLiteral(" · Borrador: Planos"); break;
+    case BuilderMode::Table:   builderNote = QStringLiteral(" · Borrador: Tablas"); break;
     case BuilderMode::None:    break;
     }
     return QStringLiteral("%1\n%2 página(s)%3%4")
@@ -2425,7 +2453,7 @@ void MainWindow::switchToTab(int index) {
     m_switchingTabs = true;
     ++m_tabSwitchEpoch;
     m_thumbRefreshTimer.stop();
-    const bool hadBuilderUi = (m_builderDockHost && m_builderDockHost->isVisible()) ||
+    const bool hadBuilderUi = (m_builderDockContainer && m_builderDockContainer->isVisible()) ||
                               (m_builderDrawer && m_builderDrawer->isVisible());
     if (m_activeTab >= 0 && m_activeTab < m_tabs.size() && m_activeTab != index && !m_tabs[m_activeTab].isLauncher) {
         m_canvas->flushPendingEdits();
@@ -2438,10 +2466,11 @@ void MainWindow::switchToTab(int index) {
     } else if (m_builderMode != BuilderMode::None) {
         // Hide current overlay/dock cleanly without mutating the target tab's saved draft.
         m_builderMode = BuilderMode::None;
-        m_builderReplaceIds.clear();
+        clearBuilderReplaceIds();
         m_builderStagedPieces.clear();
+        syncBuilderSnippetRouting();
         closeBuilderDrawer();
-        if (m_builderDockHost) m_builderDockHost->setVisible(false);
+        if (m_builderDockContainer) m_builderDockContainer->setVisible(false);
         m_canvas->clearBuilderOverlay();
     }
 
@@ -3575,6 +3604,63 @@ void MainWindow::openEditPlaneDialog(int pageIdx, uint64_t planeId) {
     }
 }
 
+void MainWindow::openCreateTableBuilder() {
+    enterTableBuilderMode(false);
+}
+
+void MainWindow::openEditSelectedTableDialog() {
+    if (!m_canvas) return;
+    int pgIdx = -1;
+    TableItem existing;
+    if (!m_canvas->selectedTableCopy(pgIdx, existing)) {
+        Notebook* nb = currentNotebookPtr();
+        const int curPg = std::clamp(m_canvas->currentPageIndex(), 0,
+                                     nb && !nb->pages.isEmpty() ? static_cast<int>(nb->pages.size()) - 1 : 0);
+        if (nb && curPg < nb->pages.size() && nb->pages[curPg].tables.size() == 1) {
+            pgIdx = curPg;
+            existing = nb->pages[curPg].tables.first();
+        } else {
+            showFooterMessage(QStringLiteral("Selecciona una tabla (o haz doble clic sobre ella) para editarla."), 3500);
+            return;
+        }
+    }
+    enterTableBuilderMode(true, pgIdx, existing.id);
+}
+
+void MainWindow::openEditTableDialog(int pageIdx, uint64_t tableId) {
+    Notebook* nb = currentNotebookPtr();
+    if (!m_canvas || !nb || pageIdx < 0 || pageIdx >= nb->pages.size()) {
+        return;
+    }
+    for (const auto& tbl : nb->pages[pageIdx].tables) {
+        if (tbl.id == tableId) {
+            enterTableBuilderMode(true, pageIdx, tableId);
+            return;
+        }
+    }
+}
+
+void MainWindow::openEditSelectedAny() {
+    if (!m_canvas) return;
+    if (m_canvas->hasSelectedTable()) {
+        openEditSelectedTableDialog();
+        return;
+    }
+    if (m_canvas->hasSelectedPlane()) {
+        openEditSelectedPlaneDialog();
+        return;
+    }
+    if (m_canvas->hasSelectedMath()) {
+        openEditSelectedMathDialog();
+        return;
+    }
+    if (m_canvas->hasSelectedText()) {
+        openTextBuilderDialog(true);
+        return;
+    }
+    showFooterMessage(QStringLiteral("Primero selecciona un texto, fórmula, tabla o plano con ⬚ Selec. (o haz doble clic sobre él)."), 4000);
+}
+
 void MainWindow::setupBuilderWorkspace() {
     m_workspaceContainer = new QWidget(this);
     m_workspaceContainer->setObjectName(QStringLiteral("workspaceContainer"));
@@ -3627,14 +3713,75 @@ void MainWindow::setupBuilderWorkspace() {
     m_workspaceSplitter->setStretchFactor(1, 0);
     outerLay->addWidget(m_workspaceSplitter, 1);
 
-    // Bottom docked integrated builder mode bar (tracks active bar height only!)
-    m_builderDockHost = new ActivePageStackedWidget(m_workspaceContainer);
+    // Bottom docked unified builder container: slim 26px mode-switcher strip + active builder bar.
+    m_builderDockContainer = new QWidget(m_workspaceContainer);
+    m_builderDockContainer->setObjectName(QStringLiteral("builderDockContainer"));
+    m_builderDockContainer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* dockContainerLay = new QVBoxLayout(m_builderDockContainer);
+    dockContainerLay->setContentsMargins(0, 0, 0, 0);
+    dockContainerLay->setSpacing(0);
+
+    m_builderModeStrip = new QWidget(m_builderDockContainer);
+    m_builderModeStrip->setObjectName(QStringLiteral("builderModeStrip"));
+    m_builderModeStrip->setFixedHeight(26);
+    m_builderModeStrip->setStyleSheet(QStringLiteral(
+        "QWidget#builderModeStrip { background: #101520; border-top: 2px solid #2d6cdf; border-bottom: 1px solid #263144; }"
+        "QToolButton { background: #1b2434; color: #cbd5e1; border: 1px solid #2e3b52; border-radius: 4px; "
+        "  padding: 1px 10px; font-size: 11px; font-weight: 600; min-height: 19px; }"
+        "QToolButton:hover { background: #26334a; color: #ffffff; border-color: #60a5fa; }"
+        "QToolButton:checked { background: #2563eb; color: #ffffff; border-color: #93c5fd; }"));
+    auto* stripLay = new QHBoxLayout(m_builderModeStrip);
+    stripLay->setContentsMargins(8, 2, 8, 2);
+    stripLay->setSpacing(4);
+
+    auto* lblSwitch = new QLabel(QStringLiteral("Modo:"), m_builderModeStrip);
+    lblSwitch->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px; font-weight: 600; border: none; padding-right: 2px;"));
+    stripLay->addWidget(lblSwitch);
+
+    auto makeModePill = [&](const QString& label, const QString& objName, const QString& tip, BuilderMode mode) {
+        auto* b = new QToolButton(m_builderModeStrip);
+        b->setObjectName(objName);
+        b->setText(label);
+        b->setCheckable(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        connect(b, &QToolButton::clicked, this, [this, mode]() { switchBuilderMode(mode); });
+        stripLay->addWidget(b);
+        return b;
+    };
+    m_btnModeTextTab = makeModePill(
+        QStringLiteral("✍ Texto"), QStringLiteral("btnBuilderModeText"),
+        QStringLiteral("Cambiar a Escritura / Texto (conserva el bloque actual fijado en la hoja)"), BuilderMode::Text);
+    m_btnModeFormulaTab = makeModePill(
+        QStringLiteral("∑ Fórmula"), QStringLiteral("btnBuilderModeFormula"),
+        QStringLiteral("Cambiar a Fórmulas y Símbolos (conserva el bloque actual fijado en la hoja)"), BuilderMode::Formula);
+    m_btnModeTableTab = makeModePill(
+        QStringLiteral("▦ Tabla"), QStringLiteral("btnBuilderModeTable"),
+        QStringLiteral("Cambiar a Constructor de Tablas con texto y fórmulas (conserva el bloque actual)"), BuilderMode::Table);
+    m_btnModePlaneTab = makeModePill(
+        QStringLiteral("❖ Plano"), QStringLiteral("btnBuilderModePlane"),
+        QStringLiteral("Cambiar a Planos 2D / 3D (conserva el bloque actual fijado en la hoja)"), BuilderMode::Plane);
+
+    stripLay->addSpacing(8);
+    m_lblBuilderSessionInfo = new QLabel(QStringLiteral("Cambia de modo sin perder lo escrito"), m_builderModeStrip);
+    m_lblBuilderSessionInfo->setObjectName(QStringLiteral("lblBuilderSessionInfo"));
+    m_lblBuilderSessionInfo->setStyleSheet(QStringLiteral("color: #93c5fd; font-size: 10px; border: none;"));
+    stripLay->addWidget(m_lblBuilderSessionInfo, 1);
+
+    dockContainerLay->addWidget(m_builderModeStrip, 0);
+
+    m_builderDockHost = new ActivePageStackedWidget(m_builderDockContainer);
     m_builderDockHost->setObjectName(QStringLiteral("builderDockHost"));
     m_builderDockHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     m_formulaBuilderBar = new FormulaBuilderBar(&m_recognizer, &m_mathRecognizer, m_builderDockHost);
     m_textBuilderBar = new TextBuilderBar(&m_recognizer, m_builderDockHost);
     m_planeBuilderBar = new PlaneBuilderBar(m_builderDockHost);
+    m_tableBuilderBar = new TableBuilderBar(&m_recognizer, &m_mathRecognizer,
+                                            m_formulaBuilderBar->templatesWidget(),
+                                            m_formulaBuilderBar->symbolsWidget(),
+                                            m_textBuilderBar->symbolsWidget(),
+                                            m_builderDockHost);
 
     m_builderDrawerStack->addWidget(m_formulaBuilderBar->templatesWidget());
     m_builderDrawerStack->addWidget(m_formulaBuilderBar->symbolsWidget());
@@ -3644,8 +3791,11 @@ void MainWindow::setupBuilderWorkspace() {
     m_builderDockHost->addWidget(m_formulaBuilderBar);
     m_builderDockHost->addWidget(m_textBuilderBar);
     m_builderDockHost->addWidget(m_planeBuilderBar);
-    m_builderDockHost->setVisible(false);
-    outerLay->addWidget(m_builderDockHost, 0);
+    m_builderDockHost->addWidget(m_tableBuilderBar);
+    dockContainerLay->addWidget(m_builderDockHost, 0);
+
+    m_builderDockContainer->setVisible(false);
+    outerLay->addWidget(m_builderDockContainer, 0);
 
     // Live overlay wiring
     connect(m_formulaBuilderBar, &FormulaBuilderBar::activeLatexChanged, this,
@@ -3659,6 +3809,7 @@ void MainWindow::setupBuilderWorkspace() {
                 piece.mathItem.fontFamily = fam;
                 piece.mathItem.pos = m_canvas->builderOverlayAnchor();
                 piece.hasContent = !cleanLatex.trimmed().isEmpty();
+                piece.isModified = piece.hasContent;
                 m_canvas->setBuilderActivePiece(piece);
             });
     connect(m_textBuilderBar, &TextBuilderBar::activeTextChanged, this,
@@ -3669,6 +3820,7 @@ void MainWindow::setupBuilderWorkspace() {
                 piece.textItem = item;
                 piece.textItem.pos = m_canvas->builderOverlayAnchor();
                 piece.hasContent = hasContent;
+                piece.isModified = hasContent;
                 m_canvas->setBuilderActivePiece(piece);
             });
     connect(m_planeBuilderBar, &PlaneBuilderBar::planeChanged, this,
@@ -3679,30 +3831,48 @@ void MainWindow::setupBuilderWorkspace() {
                 piece.planeItem = plane;
                 piece.planeItem.originPage = m_canvas->builderOverlayAnchor();
                 piece.hasContent = true;
+                piece.isModified = m_planeBuilderBar->isModified();
+                m_canvas->setBuilderActivePiece(piece);
+            });
+    connect(m_tableBuilderBar, &TableBuilderBar::activeTableChanged, this,
+            [this](const TableItem& table, int activeRow, int activeCol, bool hasContent) {
+                if (m_builderMode != BuilderMode::Table || !m_canvas) return;
+                CanvasWidget::BuilderOverlayPiece piece;
+                piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Table;
+                piece.tableItem = table;
+                piece.tableItem.pos = m_canvas->builderOverlayAnchor();
+                piece.hasContent = true;
+                piece.isModified = hasContent;
+                m_canvas->setBuilderActiveTableCell(activeRow, activeCol);
                 m_canvas->setBuilderActivePiece(piece);
             });
 
-    for (auto* bar : QVector<QWidget*>{m_formulaBuilderBar, m_textBuilderBar, m_planeBuilderBar}) {
-        Q_UNUSED(bar);
-    }
     connect(m_formulaBuilderBar, &FormulaBuilderBar::drawerToggleRequested, this, &MainWindow::toggleBuilderDrawer);
     connect(m_textBuilderBar, &TextBuilderBar::drawerToggleRequested, this, &MainWindow::toggleBuilderDrawer);
     connect(m_planeBuilderBar, &PlaneBuilderBar::drawerToggleRequested, this, &MainWindow::toggleBuilderDrawer);
+    connect(m_tableBuilderBar, &TableBuilderBar::drawerToggleRequested, this, &MainWindow::toggleBuilderDrawer);
 
     connect(m_formulaBuilderBar, &FormulaBuilderBar::commitAndNewRequested, this, &MainWindow::commitAndNewBuilderPiece);
     connect(m_textBuilderBar, &TextBuilderBar::commitAndNewRequested, this, &MainWindow::commitAndNewBuilderPiece);
+    connect(m_planeBuilderBar, &PlaneBuilderBar::commitAndNewRequested, this, &MainWindow::commitAndNewBuilderPiece);
+    connect(m_tableBuilderBar, &TableBuilderBar::commitAndNewRequested, this, &MainWindow::commitAndNewBuilderPiece);
 
     connect(m_formulaBuilderBar, &FormulaBuilderBar::acceptRequested, this, &MainWindow::acceptBuilderMode);
     connect(m_textBuilderBar, &TextBuilderBar::acceptRequested, this, &MainWindow::acceptBuilderMode);
     connect(m_planeBuilderBar, &PlaneBuilderBar::acceptRequested, this, &MainWindow::acceptBuilderMode);
+    connect(m_tableBuilderBar, &TableBuilderBar::acceptRequested, this, &MainWindow::acceptBuilderMode);
 
     connect(m_formulaBuilderBar, &FormulaBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
     connect(m_textBuilderBar, &TextBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
     connect(m_planeBuilderBar, &PlaneBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
+    connect(m_tableBuilderBar, &TableBuilderBar::cancelRequested, this, &MainWindow::exitBuilderMode);
 
     auto relayoutDock = [this](bool) {
         if (m_builderDockHost) {
             m_builderDockHost->updateGeometry();
+        }
+        if (m_builderDockContainer) {
+            m_builderDockContainer->updateGeometry();
         }
         if (m_workspaceContainer && m_workspaceContainer->layout()) {
             m_workspaceContainer->layout()->activate();
@@ -3710,6 +3880,7 @@ void MainWindow::setupBuilderWorkspace() {
     };
     connect(m_formulaBuilderBar, &FormulaBuilderBar::inkPadVisibilityChanged, this, relayoutDock);
     connect(m_textBuilderBar, &TextBuilderBar::inkPadVisibilityChanged, this, relayoutDock);
+    connect(m_tableBuilderBar, &TableBuilderBar::inkPadVisibilityChanged, this, relayoutDock);
 
     auto* escBuilder = new QShortcut(QKeySequence(Qt::Key_Escape), m_workspaceContainer);
     escBuilder->setContext(Qt::WidgetWithChildrenShortcut);
@@ -3726,6 +3897,206 @@ void MainWindow::setupBuilderWorkspace() {
             exitBuilderMode();
         }
     });
+}
+
+void MainWindow::syncBuilderModeStrip() {
+    auto setTab = [](QToolButton* b, bool on) {
+        if (!b) return;
+        const QSignalBlocker blk(b);
+        b->setChecked(on);
+    };
+    setTab(m_btnModeTextTab, m_builderMode == BuilderMode::Text);
+    setTab(m_btnModeFormulaTab, m_builderMode == BuilderMode::Formula);
+    setTab(m_btnModeTableTab, m_builderMode == BuilderMode::Table);
+    setTab(m_btnModePlaneTab, m_builderMode == BuilderMode::Plane);
+
+    if (m_lblBuilderSessionInfo) {
+        const int n = static_cast<int>(m_builderStagedPieces.size());
+        if (n > 0) {
+            m_lblBuilderSessionInfo->setText(
+                QStringLiteral("En sesión: %1 bloque%2 fijado%2 · clic en cualquiera de la hoja para editarlo")
+                    .arg(n)
+                    .arg(n == 1 ? QString() : QStringLiteral("s")));
+        } else {
+            m_lblBuilderSessionInfo->setText(
+                QStringLiteral("Cambia entre Texto / Fórmula / Tabla / Plano sin perder lo escrito"));
+        }
+    }
+}
+
+void MainWindow::syncBuilderSnippetRouting() {
+    if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        if (m_formulaBuilderBar) {
+            m_formulaBuilderBar->setExternalSnippetSink([this](const QString& snip) {
+                if (m_tableBuilderBar) m_tableBuilderBar->insertFormulaSnippet(snip);
+            });
+        }
+        if (m_textBuilderBar) {
+            m_textBuilderBar->setExternalSnippetSink([this](const QString& tok) {
+                if (m_tableBuilderBar) m_tableBuilderBar->insertTextToken(tok);
+            });
+        }
+    } else {
+        if (m_formulaBuilderBar) m_formulaBuilderBar->setExternalSnippetSink({});
+        if (m_textBuilderBar) m_textBuilderBar->setExternalSnippetSink({});
+    }
+}
+
+void MainWindow::clearBuilderReplaceIds() {
+    m_builderReplaceTextIds.clear();
+    m_builderReplaceMathIds.clear();
+    m_builderReplacePlaneIds.clear();
+    m_builderReplaceTableIds.clear();
+}
+
+QSet<uint64_t> MainWindow::combinedBuilderReplaceIds() const {
+    QSet<uint64_t> out;
+    out.unite(m_builderReplaceTextIds);
+    out.unite(m_builderReplaceMathIds);
+    out.unite(m_builderReplacePlaneIds);
+    out.unite(m_builderReplaceTableIds);
+    return out;
+}
+
+bool MainWindow::stageCurrentActiveDraft(QPointF* nextAnchorOut) {
+    if (!m_canvas || m_builderMode == BuilderMode::None) {
+        return false;
+    }
+    const QPointF curAnchor = m_canvas->builderOverlayAnchor();
+    const Notebook* nb = currentNotebookPtr();
+    const double pgW = (nb && m_builderPageIdx >= 0 && m_builderPageIdx < nb->pages.size())
+                           ? nb->pages[m_builderPageIdx].width
+                           : kLetterWidthPt;
+    if (nextAnchorOut) {
+        *nextAnchorOut = curAnchor;
+    }
+    bool staged = false;
+    double stepY = 0.0;
+
+    if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar) {
+        const QString lx = m_formulaBuilderBar->resultLatex();
+        if (!lx.trimmed().isEmpty()) {
+            CanvasWidget::BuilderOverlayPiece piece;
+            piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
+            piece.mathItem.latex = lx;
+            piece.mathItem.color = m_formulaBuilderBar->baseInkColor();
+            piece.mathItem.fontSize = m_formulaBuilderBar->selectedFontSize();
+            piece.mathItem.fontFamily = m_canvas->textFontFamily();
+            piece.mathItem.pos = curAnchor;
+            piece.hasContent = true;
+            piece.isModified = true;
+            m_builderStagedPieces.push_back(piece);
+            stepY = std::max(28.0, MathLayout::bounds(piece.mathItem).height() + 12.0);
+            staged = true;
+        }
+    } else if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
+        const TextItem item = m_textBuilderBar->resultTextItem(curAnchor);
+        if (!item.text.trimmed().isEmpty()) {
+            CanvasWidget::BuilderOverlayPiece piece;
+            piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
+            piece.textItem = item;
+            piece.hasContent = true;
+            piece.isModified = true;
+            m_builderStagedPieces.push_back(piece);
+            stepY = std::max(28.0, item.fontSize * 1.9 + 8.0);
+            staged = true;
+        }
+    } else if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
+        if (m_planeBuilderBar->isModified() || m_planeBuilderBar->isEditMode()) {
+            CanvasWidget::BuilderOverlayPiece piece;
+            piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Plane;
+            piece.planeItem = m_planeBuilderBar->resultPlane();
+            piece.planeItem.originPage = curAnchor;
+            piece.hasContent = true;
+            piece.isModified = true;
+            m_builderStagedPieces.push_back(piece);
+            const QRectF b = PlaneRenderer::bounds(piece.planeItem);
+            stepY = std::max(40.0, b.bottom() - curAnchor.y() + 16.0);
+            staged = true;
+        }
+    } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        if (m_tableBuilderBar->isModified() || m_tableBuilderBar->isEditMode()) {
+            CanvasWidget::BuilderOverlayPiece piece;
+            piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Table;
+            piece.tableItem = m_tableBuilderBar->resultTable();
+            piece.tableItem.pos = curAnchor;
+            piece.hasContent = true;
+            piece.isModified = true;
+            m_builderStagedPieces.push_back(piece);
+            stepY = std::max(40.0, TableRenderer::bounds(piece.tableItem, pgW).height() + 14.0);
+            staged = true;
+        }
+    }
+
+    if (staged) {
+        m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+        if (nextAnchorOut) {
+            const double pgH = (nb && m_builderPageIdx >= 0 && m_builderPageIdx < nb->pages.size())
+                                   ? nb->pages[m_builderPageIdx].height
+                                   : kLetterHeightPt;
+            *nextAnchorOut = QPointF(std::max(kLeftBindingMarginPt, curAnchor.x()),
+                                     std::min(pgH - 60.0, curAnchor.y() + stepY));
+        }
+    }
+    return staged;
+}
+
+void MainWindow::switchBuilderMode(BuilderMode targetMode) {
+    if (!m_canvas || targetMode == BuilderMode::None) {
+        return;
+    }
+    if (m_builderMode == BuilderMode::None) {
+        if (targetMode == BuilderMode::Text) enterTextBuilderMode(false);
+        else if (targetMode == BuilderMode::Formula) enterFormulaBuilderMode();
+        else if (targetMode == BuilderMode::Table) enterTableBuilderMode(false);
+        else if (targetMode == BuilderMode::Plane) enterPlaneBuilderMode(false, false);
+        return;
+    }
+    if (m_builderMode == targetMode) {
+        syncBuilderModeStrip();
+        return;
+    }
+
+    // Preserve any live staged moves from the canvas before staging the current active draft.
+    const auto liveStaged = m_canvas->builderStagedPieces();
+    if (!liveStaged.isEmpty() || !m_builderStagedPieces.isEmpty()) {
+        m_builderStagedPieces = liveStaged;
+    }
+    QPointF nextAnchor = m_canvas->builderOverlayAnchor();
+    stageCurrentActiveDraft(&nextAnchor);
+
+    const double baseFs = (m_canvas->preferredFontSize() > 0.0) ? m_canvas->preferredFontSize() : 15.0;
+    m_builderMode = targetMode;
+    m_canvas->setBuilderActiveTableCell(-1, -1);
+    m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, nextAnchor);
+    syncBuilderSnippetRouting();
+    closeBuilderDrawer();
+
+    if (targetMode == BuilderMode::Formula && m_formulaBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
+        m_formulaBuilderBar->beginSession(m_canvas->textFontFamily(), m_canvas->color(), baseFs, QString(), false);
+    } else if (targetMode == BuilderMode::Text && m_textBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_textBuilderBar);
+        m_textBuilderBar->beginSession(m_canvas->textFontFamily(), m_canvas->color(), baseFs, TextItem{}, false);
+    } else if (targetMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_tableBuilderBar);
+        const TableItem tbl = TableRenderer::makeDefaultTable(
+            2, 2, nextAnchor, m_canvas->color(), std::min(15.0, baseFs), m_canvas->textFontFamily());
+        m_tableBuilderBar->beginSession(tbl, false, 0, 0);
+    } else if (targetMode == BuilderMode::Plane && m_planeBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
+        PlaneItem pl = PlaneRenderer::makeDefaultPlane(
+            false, nextAnchor, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
+        m_planeBuilderBar->beginSession(pl, false);
+        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+    }
+
+    if (m_builderDockHost) m_builderDockHost->updateGeometry();
+    if (m_builderDockContainer) {
+        m_builderDockContainer->setVisible(true);
+        m_builderDockContainer->updateGeometry();
+    }
+    syncBuilderModeStrip();
 }
 
 void MainWindow::showBuilderDrawer(QWidget* content, const QString& title) {
@@ -3752,6 +4123,9 @@ void MainWindow::showBuilderDrawer(QWidget* content, const QString& title) {
     syncBtn(QStringLiteral("btnFbSymbolsDrawer"), m_formulaBuilderBar ? m_formulaBuilderBar->symbolsWidget() : nullptr);
     syncBtn(QStringLiteral("btnTbSymbolsDrawer"), m_textBuilderBar ? m_textBuilderBar->symbolsWidget() : nullptr);
     syncBtn(QStringLiteral("btnPbInspectorDrawer"), m_planeBuilderBar ? m_planeBuilderBar->inspectorWidget() : nullptr);
+    syncBtn(QStringLiteral("btnTbCellTemplates"), m_formulaBuilderBar ? m_formulaBuilderBar->templatesWidget() : nullptr);
+    syncBtn(QStringLiteral("btnTbCellMathSymbols"), m_formulaBuilderBar ? m_formulaBuilderBar->symbolsWidget() : nullptr);
+    syncBtn(QStringLiteral("btnTbCellTextSymbols"), m_textBuilderBar ? m_textBuilderBar->symbolsWidget() : nullptr);
 }
 
 void MainWindow::toggleBuilderDrawer(QWidget* content, const QString& title) {
@@ -3773,7 +4147,10 @@ void MainWindow::captureActiveTabBuilderState(OpenNotebookTab& tab) {
     }
     st.mode = m_builderMode;
     st.pageIdx = m_builderPageIdx;
-    st.replaceIds = m_builderReplaceIds;
+    st.replaceTextIds = m_builderReplaceTextIds;
+    st.replaceMathIds = m_builderReplaceMathIds;
+    st.replacePlaneIds = m_builderReplacePlaneIds;
+    st.replaceTableIds = m_builderReplaceTableIds;
     st.anchor = m_canvas->builderOverlayAnchor();
     const auto liveStaged = m_canvas->builderStagedPieces();
     st.stagedPieces = liveStaged.isEmpty() ? m_builderStagedPieces : liveStaged;
@@ -3806,17 +4183,26 @@ void MainWindow::captureActiveTabBuilderState(OpenNotebookTab& tab) {
         for (int i = 0; i < 3; ++i) {
             st.planeCustomTicks[i] = m_planeBuilderBar->hasCustomTicks(i);
         }
+    } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        st.editMode = m_tableBuilderBar->isEditMode();
+        st.tableDraft = m_tableBuilderBar->resultTable();
+        st.tableDraft.pos = st.anchor;
+        st.tableActiveRow = m_tableBuilderBar->activeRow();
+        st.tableActiveCol = m_tableBuilderBar->activeCol();
+        st.tableCursorPos = m_tableBuilderBar->activeCursorPosition();
+        st.tableInkVisible = m_tableBuilderBar->isInkPadVisible();
     }
 
     tab.builderState = std::move(st);
 
     // Hide live UI & overlay while leaving tab.builderState intact for instant restore.
     m_builderMode = BuilderMode::None;
-    m_builderReplaceIds.clear();
+    clearBuilderReplaceIds();
     m_builderStagedPieces.clear();
+    syncBuilderSnippetRouting();
     closeBuilderDrawer();
-    if (m_builderDockHost) {
-        m_builderDockHost->setVisible(false);
+    if (m_builderDockContainer) {
+        m_builderDockContainer->setVisible(false);
     }
     m_canvas->clearBuilderOverlay();
 }
@@ -3825,11 +4211,12 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool h
     const BuilderSessionState& st = tab.builderState;
     if (st.mode == BuilderMode::None || !m_canvas || !tab.notebook || tab.notebook->pages.isEmpty()) {
         m_builderMode = BuilderMode::None;
-        m_builderReplaceIds.clear();
+        clearBuilderReplaceIds();
         m_builderStagedPieces.clear();
+        syncBuilderSnippetRouting();
         closeBuilderDrawer();
-        if (m_builderDockHost) {
-            m_builderDockHost->setVisible(false);
+        if (m_builderDockContainer) {
+            m_builderDockContainer->setVisible(false);
         }
         if (m_canvas) {
             m_canvas->clearBuilderOverlay();
@@ -3855,17 +4242,21 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool h
     const int maxPg = static_cast<int>(tab.notebook->pages.size()) - 1;
     m_builderMode = st.mode;
     m_builderPageIdx = std::clamp(st.pageIdx, 0, maxPg);
-    m_builderReplaceIds = st.replaceIds;
+    m_builderReplaceTextIds = st.replaceTextIds;
+    m_builderReplaceMathIds = st.replaceMathIds;
+    m_builderReplacePlaneIds = st.replacePlaneIds;
+    m_builderReplaceTableIds = st.replaceTableIds;
     m_builderStagedPieces = st.stagedPieces;
 
     m_canvas->setBuilderOverlayActive(true);
-    m_canvas->setBuilderExcludedItemIds(QSet<uint64_t>(m_builderReplaceIds.begin(), m_builderReplaceIds.end()));
+    m_canvas->setBuilderExcludedItemIds(combinedBuilderReplaceIds());
     m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, st.anchor);
     m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+    syncBuilderSnippetRouting();
 
     if (st.mode == BuilderMode::Formula && m_formulaBuilderBar) {
         m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
-        m_builderDockHost->setVisible(true);
+        m_builderDockContainer->setVisible(true);
         m_builderDockHost->updateGeometry();
         m_formulaBuilderBar->beginSession(
             st.formulaFontFamily.isEmpty() ? m_canvas->textFontFamily() : st.formulaFontFamily,
@@ -3877,7 +4268,7 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool h
         m_formulaBuilderBar->restoreCursorPosition(st.formulaCursorPos);
     } else if (st.mode == BuilderMode::Text && m_textBuilderBar) {
         m_builderDockHost->setCurrentWidget(m_textBuilderBar);
-        m_builderDockHost->setVisible(true);
+        m_builderDockContainer->setVisible(true);
         m_builderDockHost->updateGeometry();
         m_textBuilderBar->beginSession(
             !st.textDraft.fontFamily.isEmpty() ? st.textDraft.fontFamily : m_canvas->textFontFamily(),
@@ -3890,11 +4281,18 @@ void MainWindow::restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool h
         m_textBuilderBar->restoreCursorPosition(st.textCursorPos);
     } else if (st.mode == BuilderMode::Plane && m_planeBuilderBar) {
         m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
-        m_builderDockHost->setVisible(true);
+        m_builderDockContainer->setVisible(true);
         m_builderDockHost->updateGeometry();
         m_planeBuilderBar->beginSession(st.planeDraft, st.editMode);
         m_planeBuilderBar->restoreSessionMeta(st.planeTargetSpanPt, st.planeCustomTicks);
+    } else if (st.mode == BuilderMode::Table && m_tableBuilderBar) {
+        m_builderDockHost->setCurrentWidget(m_tableBuilderBar);
+        m_builderDockContainer->setVisible(true);
+        m_builderDockHost->updateGeometry();
+        m_tableBuilderBar->beginSession(st.tableDraft, st.editMode, st.tableActiveRow, st.tableActiveCol);
+        m_tableBuilderBar->restoreSessionCursor(st.tableActiveRow, st.tableActiveCol, st.tableCursorPos, st.tableInkVisible);
     }
+    syncBuilderModeStrip();
 
     if (st.drawerContent) {
         showBuilderDrawer(st.drawerContent, st.drawerTitle);
@@ -3926,7 +4324,10 @@ void MainWindow::closeBuilderDrawer() {
     for (const QString& obj : {QStringLiteral("btnFbTemplatesDrawer"),
                                QStringLiteral("btnFbSymbolsDrawer"),
                                QStringLiteral("btnTbSymbolsDrawer"),
-                               QStringLiteral("btnPbInspectorDrawer")}) {
+                               QStringLiteral("btnPbInspectorDrawer"),
+                               QStringLiteral("btnTbCellTemplates"),
+                               QStringLiteral("btnTbCellMathSymbols"),
+                               QStringLiteral("btnTbCellTextSymbols")}) {
         if (auto* btn = findChild<QToolButton*>(obj)) {
             const QSignalBlocker blk(btn);
             btn->setChecked(false);
@@ -3982,22 +4383,28 @@ void MainWindow::enterFormulaBuilderMode(const QString& initialLatex,
     }
     m_builderMode = BuilderMode::Formula;
     m_builderPageIdx = pgIdx;
-    m_builderReplaceIds = editMode ? replaceIds : QVector<uint64_t>{};
+    clearBuilderReplaceIds();
+    if (editMode) {
+        m_builderReplaceMathIds = QSet<uint64_t>(replaceIds.begin(), replaceIds.end());
+    }
     m_builderStagedPieces.clear();
 
     m_canvas->setBuilderOverlayActive(true);
-    m_canvas->setBuilderExcludedItemIds(QSet<uint64_t>(m_builderReplaceIds.begin(), m_builderReplaceIds.end()));
+    m_canvas->setBuilderExcludedItemIds(combinedBuilderReplaceIds());
     m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, anchor);
     m_canvas->setBuilderStagedPieces({});
+    m_canvas->setBuilderActiveTableCell(-1, -1);
+    syncBuilderSnippetRouting();
 
     const double fs = (seedFontSize > 0.0) ? seedFontSize
                                            : (m_canvas->preferredFontSize() > 0.0 ? m_canvas->preferredFontSize() : 15.0);
     const QColor col = seedColor.isValid() ? seedColor : m_canvas->color();
 
     m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
-    m_builderDockHost->setVisible(true);
+    m_builderDockContainer->setVisible(true);
     m_builderDockHost->updateGeometry();
     closeBuilderDrawer();
+    syncBuilderModeStrip();
     m_formulaBuilderBar->beginSession(m_canvas->textFontFamily(), col, fs, initialLatex, editMode);
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     scrollCanvasToPagePoint(m_builderPageIdx, m_canvas->builderOverlayAnchor());
@@ -4044,18 +4451,24 @@ void MainWindow::enterTextBuilderMode(bool editSelected) {
 
     m_builderMode = BuilderMode::Text;
     m_builderPageIdx = pgIdx;
-    m_builderReplaceIds = replaceIds;
+    clearBuilderReplaceIds();
+    if (editSelected) {
+        m_builderReplaceTextIds = QSet<uint64_t>(replaceIds.begin(), replaceIds.end());
+    }
     m_builderStagedPieces.clear();
 
     m_canvas->setBuilderOverlayActive(true);
-    m_canvas->setBuilderExcludedItemIds(QSet<uint64_t>(replaceIds.begin(), replaceIds.end()));
+    m_canvas->setBuilderExcludedItemIds(combinedBuilderReplaceIds());
     m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, anchor);
     m_canvas->setBuilderStagedPieces({});
+    m_canvas->setBuilderActiveTableCell(-1, -1);
+    syncBuilderSnippetRouting();
 
     m_builderDockHost->setCurrentWidget(m_textBuilderBar);
-    m_builderDockHost->setVisible(true);
+    m_builderDockContainer->setVisible(true);
     m_builderDockHost->updateGeometry();
     closeBuilderDrawer();
+    syncBuilderModeStrip();
     m_textBuilderBar->beginSession(
         editSelected && !seed.fontFamily.isEmpty() ? seed.fontFamily : m_canvas->textFontFamily(),
         editSelected && seed.color.isValid() ? seed.color : m_canvas->color(),
@@ -4099,61 +4512,117 @@ void MainWindow::enterPlaneBuilderMode(bool is3D, bool editMode, int editPage, u
 
     m_builderMode = BuilderMode::Plane;
     m_builderPageIdx = pgIdx;
-    m_builderReplaceIds = (editMode && replacePlaneId != 0) ? QVector<uint64_t>{replacePlaneId} : QVector<uint64_t>{};
+    clearBuilderReplaceIds();
+    if (editMode && replacePlaneId != 0) {
+        m_builderReplacePlaneIds.insert(replacePlaneId);
+    }
     m_builderStagedPieces.clear();
 
     m_canvas->setBuilderOverlayActive(true);
-    m_canvas->setBuilderExcludedItemIds(QSet<uint64_t>(m_builderReplaceIds.begin(), m_builderReplaceIds.end()));
+    m_canvas->setBuilderExcludedItemIds(combinedBuilderReplaceIds());
     m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, initial.originPage);
     m_canvas->setBuilderStagedPieces({});
+    m_canvas->setBuilderActiveTableCell(-1, -1);
+    syncBuilderSnippetRouting();
 
     m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
-    m_builderDockHost->setVisible(true);
+    m_builderDockContainer->setVisible(true);
     m_builderDockHost->updateGeometry();
     m_planeBuilderBar->beginSession(initial, editMode);
+    syncBuilderModeStrip();
     toggleBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     scrollCanvasToPagePoint(m_builderPageIdx, m_canvas->builderOverlayAnchor());
     showFooterMessage(QStringLiteral("Modo Planos: arrastra el plano en la hoja · edita ejes y puntos a la derecha · Esc cancela"), 5000);
 }
 
+void MainWindow::enterTableBuilderMode(bool editMode, int editPage, uint64_t replaceTableId) {
+    Notebook* nb = currentNotebookPtr();
+    if (!m_canvas || !nb || !m_tableBuilderBar) {
+        return;
+    }
+    if (m_builderMode != BuilderMode::None) {
+        exitBuilderMode();
+    }
+    if (m_centralStack && m_scrollArea && m_centralStack->currentWidget() != m_scrollArea) {
+        m_centralStack->setCurrentWidget(m_scrollArea);
+    }
+
+    int pgIdx = editPage;
+    TableItem initial;
+    if (editMode && pgIdx >= 0 && pgIdx < nb->pages.size() && replaceTableId != 0) {
+        bool found = false;
+        for (const auto& tbl : nb->pages[pgIdx].tables) {
+            if (tbl.id == replaceTableId) {
+                initial = tbl;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return;
+    } else {
+        const QPointF anchor = m_canvas->suggestedBuilderAnchor(pgIdx);
+        const double fs = (m_canvas->preferredFontSize() > 0.0) ? std::min(15.0, m_canvas->preferredFontSize()) : 12.0;
+        initial = TableRenderer::makeDefaultTable(2, 2, anchor, m_canvas->color(), fs, m_canvas->textFontFamily());
+    }
+
+    m_builderMode = BuilderMode::Table;
+    m_builderPageIdx = pgIdx;
+    clearBuilderReplaceIds();
+    if (editMode && replaceTableId != 0) {
+        m_builderReplaceTableIds.insert(replaceTableId);
+    }
+    m_builderStagedPieces.clear();
+
+    m_canvas->setBuilderOverlayActive(true);
+    m_canvas->setBuilderExcludedItemIds(combinedBuilderReplaceIds());
+    m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, initial.pos);
+    m_canvas->setBuilderStagedPieces({});
+    syncBuilderSnippetRouting();
+
+    m_builderDockHost->setCurrentWidget(m_tableBuilderBar);
+    m_builderDockContainer->setVisible(true);
+    m_builderDockHost->updateGeometry();
+    closeBuilderDrawer();
+    m_tableBuilderBar->beginSession(initial, editMode, 0, 0);
+    syncBuilderModeStrip();
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    scrollCanvasToPagePoint(m_builderPageIdx, m_canvas->builderOverlayAnchor());
+    showFooterMessage(QStringLiteral("Modo Tablas: clic en cualquier celda de la hoja para editarla · alterna Texto/Fórmula · cambia de modo arriba sin perder nada"), 5000);
+}
+
 void MainWindow::commitAndNewBuilderPiece() {
     if (!m_canvas || m_builderMode == BuilderMode::None) {
         return;
     }
-    const QPointF curAnchor = m_canvas->builderOverlayAnchor();
+    const auto liveStaged = m_canvas->builderStagedPieces();
+    if (!liveStaged.isEmpty() || !m_builderStagedPieces.isEmpty()) {
+        m_builderStagedPieces = liveStaged;
+    }
+    QPointF nextAnchor = m_canvas->builderOverlayAnchor();
+    if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
+        m_planeBuilderBar->markModified();
+    } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        m_tableBuilderBar->markModified();
+    }
+    if (!stageCurrentActiveDraft(&nextAnchor)) {
+        return;
+    }
+    m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, nextAnchor);
     if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar) {
-        const QString lx = m_formulaBuilderBar->resultLatex();
-        if (lx.trimmed().isEmpty()) {
-            return;
-        }
-        CanvasWidget::BuilderOverlayPiece piece;
-        piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
-        piece.mathItem.latex = lx;
-        piece.mathItem.color = m_canvas->color();
-        piece.mathItem.fontSize = m_formulaBuilderBar->selectedFontSize();
-        piece.mathItem.fontFamily = m_canvas->textFontFamily();
-        piece.mathItem.pos = curAnchor;
-        piece.hasContent = true;
-        m_builderStagedPieces.push_back(piece);
-        m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
-        const QRectF b = MathLayout::bounds(piece.mathItem);
-        m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, QPointF(curAnchor.x(), curAnchor.y() + std::max(28.0, b.height() + 12.0)));
         m_formulaBuilderBar->clearEditor();
     } else if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
-        const TextItem item = m_textBuilderBar->resultTextItem(curAnchor);
-        if (item.text.trimmed().isEmpty()) {
-            return;
-        }
-        CanvasWidget::BuilderOverlayPiece piece;
-        piece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
-        piece.textItem = item;
-        piece.hasContent = true;
-        m_builderStagedPieces.push_back(piece);
-        m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
-        m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, QPointF(curAnchor.x(), curAnchor.y() + std::max(28.0, item.fontSize * 1.9 + 8.0)));
         m_textBuilderBar->clearEditor();
+    } else if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
+        const PlaneItem pl = PlaneRenderer::makeDefaultPlane(
+            false, nextAnchor, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
+        m_planeBuilderBar->beginSession(pl, false);
+    } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        const double fs = (m_canvas->preferredFontSize() > 0.0) ? std::min(15.0, m_canvas->preferredFontSize()) : 12.0;
+        const TableItem tbl = TableRenderer::makeDefaultTable(2, 2, nextAnchor, m_canvas->color(), fs, m_canvas->textFontFamily());
+        m_tableBuilderBar->beginSession(tbl, false, 0, 0);
     }
+    syncBuilderModeStrip();
 }
 
 void MainWindow::swapStagedBuilderPiece(int idx) {
@@ -4165,39 +4634,58 @@ void MainWindow::swapStagedBuilderPiece(int idx) {
         m_builderStagedPieces = liveStaged;
     }
     const CanvasWidget::BuilderOverlayPiece picked = m_builderStagedPieces.takeAt(idx);
-    const QPointF prevAnchor = m_canvas->builderOverlayAnchor();
+    // Stage whatever is currently active (if non-empty / modified), even if it's a DIFFERENT builder kind!
+    stageCurrentActiveDraft(nullptr);
+    m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+    closeBuilderDrawer();
 
-    if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar && picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Math) {
-        const QString activeLx = m_formulaBuilderBar->resultLatex();
-        if (!activeLx.trimmed().isEmpty()) {
-            CanvasWidget::BuilderOverlayPiece cur;
-            cur.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
-            cur.mathItem.latex = activeLx;
-            cur.mathItem.color = m_canvas->color();
-            cur.mathItem.fontSize = m_formulaBuilderBar->selectedFontSize();
-            cur.mathItem.fontFamily = m_canvas->textFontFamily();
-            cur.mathItem.pos = prevAnchor;
-            cur.hasContent = true;
-            m_builderStagedPieces.push_back(cur);
-        }
-        m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+    if (picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Math && m_formulaBuilderBar) {
+        m_builderMode = BuilderMode::Formula;
+        m_canvas->setBuilderActiveTableCell(-1, -1);
+        syncBuilderSnippetRouting();
+        m_builderDockHost->setCurrentWidget(m_formulaBuilderBar);
         m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, picked.mathItem.pos);
-        m_formulaBuilderBar->selectFontSizePreset(picked.mathItem.fontSize);
-        m_formulaBuilderBar->setLatexText(picked.mathItem.latex);
-    } else if (m_builderMode == BuilderMode::Text && m_textBuilderBar && picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Text) {
-        const TextItem activeTxt = m_textBuilderBar->resultTextItem(prevAnchor);
-        if (!activeTxt.text.trimmed().isEmpty()) {
-            CanvasWidget::BuilderOverlayPiece cur;
-            cur.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
-            cur.textItem = activeTxt;
-            cur.hasContent = true;
-            m_builderStagedPieces.push_back(cur);
-        }
-        m_canvas->setBuilderStagedPieces(m_builderStagedPieces);
+        m_formulaBuilderBar->beginSession(
+            picked.mathItem.fontFamily.isEmpty() ? m_canvas->textFontFamily() : picked.mathItem.fontFamily,
+            picked.mathItem.color.isValid() ? picked.mathItem.color : m_canvas->color(),
+            picked.mathItem.fontSize > 0.0 ? picked.mathItem.fontSize : 15.0,
+            picked.mathItem.latex,
+            false);
+    } else if (picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Text && m_textBuilderBar) {
+        m_builderMode = BuilderMode::Text;
+        m_canvas->setBuilderActiveTableCell(-1, -1);
+        syncBuilderSnippetRouting();
+        m_builderDockHost->setCurrentWidget(m_textBuilderBar);
         m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, picked.textItem.pos);
-        m_textBuilderBar->selectFontSizePreset(picked.textItem.fontSize);
-        m_textBuilderBar->setFromTextItem(picked.textItem);
+        m_textBuilderBar->beginSession(
+            picked.textItem.fontFamily.isEmpty() ? m_canvas->textFontFamily() : picked.textItem.fontFamily,
+            picked.textItem.color.isValid() ? picked.textItem.color : m_canvas->color(),
+            picked.textItem.fontSize > 0.0 ? picked.textItem.fontSize : 15.0,
+            picked.textItem,
+            false);
+    } else if (picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Plane && m_planeBuilderBar) {
+        m_builderMode = BuilderMode::Plane;
+        m_canvas->setBuilderActiveTableCell(-1, -1);
+        syncBuilderSnippetRouting();
+        m_builderDockHost->setCurrentWidget(m_planeBuilderBar);
+        m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, picked.planeItem.originPage);
+        m_planeBuilderBar->beginSession(picked.planeItem, false);
+        m_planeBuilderBar->markModified();
+        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+    } else if (picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Table && m_tableBuilderBar) {
+        m_builderMode = BuilderMode::Table;
+        syncBuilderSnippetRouting();
+        m_builderDockHost->setCurrentWidget(m_tableBuilderBar);
+        m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, picked.tableItem.pos);
+        m_tableBuilderBar->beginSession(picked.tableItem, false, 0, 0);
+        m_tableBuilderBar->markModified();
     }
+    if (m_builderDockHost) m_builderDockHost->updateGeometry();
+    if (m_builderDockContainer) {
+        m_builderDockContainer->setVisible(true);
+        m_builderDockContainer->updateGeometry();
+    }
+    syncBuilderModeStrip();
 }
 
 void MainWindow::acceptBuilderMode() {
@@ -4205,77 +4693,87 @@ void MainWindow::acceptBuilderMode() {
         return;
     }
     const auto liveStaged = m_canvas->builderStagedPieces();
-    if (!liveStaged.isEmpty()) {
+    if (!liveStaged.isEmpty() || !m_builderStagedPieces.isEmpty()) {
         m_builderStagedPieces = liveStaged;
     }
     const int pg = m_builderPageIdx;
     const QPointF anchor = m_canvas->builderOverlayAnchor();
-    const QVector<uint64_t> replaceIds = m_builderReplaceIds;
+    const QSet<uint64_t> repTexts = m_builderReplaceTextIds;
+    const QSet<uint64_t> repMaths = m_builderReplaceMathIds;
+    const QSet<uint64_t> repPlanes = m_builderReplacePlaneIds;
+    const QSet<uint64_t> repTables = m_builderReplaceTableIds;
 
-    if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar) {
-        QVector<MathItem> items;
-        for (const auto& sp : m_builderStagedPieces) {
-            if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Math && !sp.mathItem.latex.trimmed().isEmpty()) {
-                items.push_back(sp.mathItem);
-            }
+    QVector<TextItem> texts;
+    QVector<MathItem> maths;
+    QVector<PlaneItem> planes;
+    QVector<TableItem> tables;
+
+    auto collectPiece = [&](const CanvasWidget::BuilderOverlayPiece& sp) {
+        if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Text && !sp.textItem.text.trimmed().isEmpty()) {
+            texts.push_back(sp.textItem);
+        } else if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Math && !sp.mathItem.latex.trimmed().isEmpty()) {
+            maths.push_back(sp.mathItem);
+        } else if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Plane) {
+            planes.push_back(sp.planeItem);
+        } else if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Table) {
+            tables.push_back(sp.tableItem);
         }
+    };
+    for (const auto& sp : m_builderStagedPieces) {
+        collectPiece(sp);
+    }
+
+    double syncFs = -1.0;
+    if (m_builderMode == BuilderMode::Formula && m_formulaBuilderBar) {
+        syncFs = m_formulaBuilderBar->selectedFontSize();
         const QString activeLx = m_formulaBuilderBar->resultLatex();
         if (!activeLx.trimmed().isEmpty()) {
             MathItem active;
             active.latex = activeLx;
-            active.color = m_canvas->color();
-            active.fontSize = m_formulaBuilderBar->selectedFontSize();
+            active.color = m_formulaBuilderBar->baseInkColor();
+            active.fontSize = syncFs;
             active.fontFamily = m_canvas->textFontFamily();
             active.pos = anchor;
-            items.push_back(active);
+            maths.push_back(active);
         }
-        const double chosenSz = m_formulaBuilderBar->selectedFontSize();
-        syncToolbarFontSizeCombo(chosenSz);
-        exitBuilderMode();
-        if (!items.isEmpty()) {
-            m_canvas->commitBuilderMaths(pg, items, replaceIds);
-            showFooterMessage(
-                items.size() > 1
-                    ? QStringLiteral("%1 fórmulas insertadas (%2 pt).").arg(items.size()).arg(QString::number(chosenSz, 'g', 3))
-                    : QStringLiteral("Fórmula aplicada (%1 pt).").arg(QString::number(chosenSz, 'g', 3)),
-                3500);
-        }
-        return;
-    }
-    if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
-        QVector<TextItem> items;
-        for (const auto& sp : m_builderStagedPieces) {
-            if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Text && !sp.textItem.text.trimmed().isEmpty()) {
-                items.push_back(sp.textItem);
-            }
-        }
+    } else if (m_builderMode == BuilderMode::Text && m_textBuilderBar) {
+        syncFs = m_textBuilderBar->selectedFontSize();
         const TextItem active = m_textBuilderBar->resultTextItem(anchor);
         if (!active.text.trimmed().isEmpty()) {
-            items.push_back(active);
+            texts.push_back(active);
         }
-        const double chosenSz = m_textBuilderBar->selectedFontSize();
-        syncToolbarFontSizeCombo(chosenSz);
-        exitBuilderMode();
-        if (!items.isEmpty()) {
-            m_canvas->commitBuilderTexts(pg, items, replaceIds);
-            showFooterMessage(
-                items.size() > 1
-                    ? QStringLiteral("%1 textos insertados (%2 pt).").arg(items.size()).arg(QString::number(chosenSz, 'g', 3))
-                    : QStringLiteral("Texto aplicado (%1 pt).").arg(QString::number(chosenSz, 'g', 3)),
-                3500);
+    } else if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
+        if (m_planeBuilderBar->isModified() || m_planeBuilderBar->isEditMode() || m_builderStagedPieces.isEmpty()) {
+            PlaneItem plane = m_planeBuilderBar->resultPlane();
+            plane.originPage = anchor;
+            planes.push_back(plane);
         }
-        return;
+    } else if (m_builderMode == BuilderMode::Table && m_tableBuilderBar) {
+        syncFs = m_tableBuilderBar->selectedFontSize();
+        if (m_tableBuilderBar->isModified() || m_tableBuilderBar->isEditMode() || m_builderStagedPieces.isEmpty()) {
+            TableItem tbl = m_tableBuilderBar->resultTable();
+            tbl.pos = anchor;
+            tables.push_back(tbl);
+        }
     }
-    if (m_builderMode == BuilderMode::Plane && m_planeBuilderBar) {
-        PlaneItem plane = m_planeBuilderBar->resultPlane();
-        plane.originPage = anchor;
-        const uint64_t replaceId = replaceIds.isEmpty() ? 0 : replaceIds.first();
-        exitBuilderMode();
-        m_canvas->commitBuilderPlane(pg, plane, replaceId);
-        showFooterMessage(replaceId != 0 ? QStringLiteral("Plano actualizado.") : QStringLiteral("Plano insertado."), 3000);
-        return;
+
+    if (syncFs > 0.0) {
+        syncToolbarFontSizeCombo(syncFs);
     }
+    const int totalItems = static_cast<int>(texts.size() + maths.size() + planes.size() + tables.size());
     exitBuilderMode();
+    if (totalItems > 0 || !repTexts.isEmpty() || !repMaths.isEmpty() || !repPlanes.isEmpty() || !repTables.isEmpty()) {
+        m_canvas->commitBuilderSession(pg, texts, maths, planes, tables, repTexts, repMaths, repPlanes, repTables);
+        showFooterMessage(
+            totalItems > 1
+                ? QStringLiteral("%1 bloques aplicados en un solo paso (Ctrl+Z deshace todo).").arg(totalItems)
+                : (!tables.isEmpty()
+                       ? QStringLiteral("Tabla aplicada.")
+                       : (!planes.isEmpty()
+                              ? QStringLiteral("Plano aplicado.")
+                              : (!maths.isEmpty() ? QStringLiteral("Fórmula aplicada.") : QStringLiteral("Texto aplicado.")))),
+            3500);
+    }
 }
 
 void MainWindow::exitBuilderMode() {
@@ -4283,13 +4781,15 @@ void MainWindow::exitBuilderMode() {
         tab->builderState = BuilderSessionState{};
     }
     m_builderMode = BuilderMode::None;
-    m_builderReplaceIds.clear();
+    clearBuilderReplaceIds();
     m_builderStagedPieces.clear();
+    syncBuilderSnippetRouting();
     closeBuilderDrawer();
-    if (m_builderDockHost) {
-        m_builderDockHost->setVisible(false);
+    if (m_builderDockContainer) {
+        m_builderDockContainer->setVisible(false);
     }
     if (m_canvas) {
+        m_canvas->setBuilderActiveTableCell(-1, -1);
         m_canvas->clearBuilderOverlay();
         m_canvas->setTool(ToolKind::Lasso);
     }

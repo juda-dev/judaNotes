@@ -42,6 +42,7 @@ namespace judanotes {
 class FloatingPinWidget;
 class FormulaBuilderBar;
 class PlaneBuilderBar;
+class TableBuilderBar;
 class TextBuilderBar;
 
 class MainWindow : public QMainWindow {
@@ -66,6 +67,7 @@ public:
     FormulaBuilderBar* formulaBuilderBar() const { return m_formulaBuilderBar; }
     TextBuilderBar* textBuilderBar() const { return m_textBuilderBar; }
     PlaneBuilderBar* planeBuilderBar() const { return m_planeBuilderBar; }
+    TableBuilderBar* tableBuilderBar() const { return m_tableBuilderBar; }
     QWidget* builderDrawerWidget() const { return m_builderDrawer; }
     const QVector<FloatingPinWidget*>& floatingPins() const { return m_floatingPins; }
     void startPinRegionCapture();
@@ -102,12 +104,15 @@ private slots:
     void onScrollBarMoved();
 
 private:
-    enum class BuilderMode { None = 0, Formula = 1, Text = 2, Plane = 3 };
+    enum class BuilderMode { None = 0, Formula = 1, Text = 2, Plane = 3, Table = 4 };
 
     struct BuilderSessionState {
         BuilderMode mode = BuilderMode::None;
         int pageIdx = 0;
-        QVector<uint64_t> replaceIds;
+        QSet<uint64_t> replaceTextIds;
+        QSet<uint64_t> replaceMathIds;
+        QSet<uint64_t> replacePlaneIds;
+        QSet<uint64_t> replaceTableIds;
         QPointF anchor;
         QVector<CanvasWidget::BuilderOverlayPiece> stagedPieces;
         bool editMode = false;
@@ -136,6 +141,13 @@ private:
         PlaneItem planeDraft;
         double planeTargetSpanPt = 104.0;
         bool planeCustomTicks[3] = {false, false, false};
+
+        // Table Builder draft
+        TableItem tableDraft;
+        int tableActiveRow = 0;
+        int tableActiveCol = 0;
+        int tableCursorPos = 0;
+        bool tableInkVisible = false;
     };
 
     struct OpenNotebookTab {
@@ -204,11 +216,21 @@ private:
     void openCreatePlaneDialog(bool is3D);
     void openEditSelectedPlaneDialog();
     void openEditPlaneDialog(int pageIdx, uint64_t planeId);
+    void openCreateTableBuilder();
+    void openEditSelectedTableDialog();
+    void openEditTableDialog(int pageIdx, uint64_t tableId);
+    void openEditSelectedAny();
 
     void setupBuilderWorkspace();
     void captureActiveTabBuilderState(OpenNotebookTab& tab);
     void restoreActiveTabBuilderState(const OpenNotebookTab& tab, bool hadBuilderUi);
     void showBuilderDrawer(QWidget* content, const QString& title);
+    void syncBuilderModeStrip();
+    void syncBuilderSnippetRouting();
+    void clearBuilderReplaceIds();
+    QSet<uint64_t> combinedBuilderReplaceIds() const;
+    bool stageCurrentActiveDraft(QPointF* nextAnchorOut = nullptr);
+    void switchBuilderMode(BuilderMode targetMode);
     void enterFormulaBuilderMode(const QString& initialLatex = QString(),
                                  bool editMode = false,
                                  int editPage = -1,
@@ -221,6 +243,9 @@ private:
                                bool editMode = false,
                                int editPage = -1,
                                uint64_t replacePlaneId = 0);
+    void enterTableBuilderMode(bool editMode = false,
+                               int editPage = -1,
+                               uint64_t replaceTableId = 0);
     void toggleBuilderDrawer(QWidget* content, const QString& title);
     void closeBuilderDrawer();
     void commitAndNewBuilderPiece();
@@ -248,13 +273,24 @@ private:
     QWidget* m_builderDrawer = nullptr;
     QLabel* m_lblBuilderDrawerTitle = nullptr;
     QStackedWidget* m_builderDrawerStack = nullptr;
+    QWidget* m_builderDockContainer = nullptr;
+    QWidget* m_builderModeStrip = nullptr;
+    QToolButton* m_btnModeTextTab = nullptr;
+    QToolButton* m_btnModeFormulaTab = nullptr;
+    QToolButton* m_btnModeTableTab = nullptr;
+    QToolButton* m_btnModePlaneTab = nullptr;
+    QLabel* m_lblBuilderSessionInfo = nullptr;
     QStackedWidget* m_builderDockHost = nullptr;
     FormulaBuilderBar* m_formulaBuilderBar = nullptr;
     TextBuilderBar* m_textBuilderBar = nullptr;
     PlaneBuilderBar* m_planeBuilderBar = nullptr;
+    TableBuilderBar* m_tableBuilderBar = nullptr;
     BuilderMode m_builderMode = BuilderMode::None;
     int m_builderPageIdx = 0;
-    QVector<uint64_t> m_builderReplaceIds;
+    QSet<uint64_t> m_builderReplaceTextIds;
+    QSet<uint64_t> m_builderReplaceMathIds;
+    QSet<uint64_t> m_builderReplacePlaneIds;
+    QSet<uint64_t> m_builderReplaceTableIds;
     QVector<CanvasWidget::BuilderOverlayPiece> m_builderStagedPieces;
     QPointer<QWidget> m_activeDrawerContent;
     QWidget* m_newTabHub = nullptr;

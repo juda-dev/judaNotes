@@ -8,6 +8,7 @@
 #include <QString>
 #include <QVector>
 #include <QWidget>
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -75,6 +76,7 @@ public:
     QWidget* symbolsWidget() const { return m_symbolsPanel; }
     QPlainTextEdit* latexEdit() const { return m_latexEdit; }
     MiniInkPadWidget* inkPad() const { return m_inkPad; }
+    void setExternalSnippetSink(std::function<void(const QString&)> sink) { m_externalSnippetSink = std::move(sink); }
 
 signals:
     void activeLatexChanged(const QString& cleanLatex, const QColor& baseColor, double fontSizePt, const QString& fontFamily);
@@ -128,6 +130,7 @@ private:
     QSpinBox* m_spinMatRows = nullptr;
     QSpinBox* m_spinMatCols = nullptr;
     QPointer<QDialog> m_activeColorDlg;
+    std::function<void(const QString&)> m_externalSnippetSink;
 };
 
 /// Reusable compact in-window Text Builder bar docked at the bottom of MainWindow.
@@ -170,6 +173,7 @@ public:
     QWidget* symbolsWidget() const { return m_symbolsPanel; }
     QTextEdit* textEdit() const { return m_textEdit; }
     MiniInkPadWidget* inkPad() const { return m_inkPad; }
+    void setExternalSnippetSink(std::function<void(const QString&)> sink) { m_externalSnippetSink = std::move(sink); }
 
 signals:
     void activeTextChanged(const TextItem& item, bool hasContent);
@@ -217,6 +221,7 @@ private:
     QSyntaxHighlighter* m_spellHighlighter = nullptr;
     QWidget* m_symbolsPanel = nullptr;
     QPointer<QDialog> m_activeColorDlg;
+    std::function<void(const QString&)> m_externalSnippetSink;
 };
 
 /// Compact single-row in-window Plane Builder bar docked at the bottom of MainWindow
@@ -230,6 +235,8 @@ public:
     void setOriginPage(const QPointF& originPage);
     PlaneItem resultPlane() const { return m_plane; }
     bool isEditMode() const { return m_editMode; }
+    bool isModified() const { return m_modified; }
+    void markModified() { m_modified = true; }
     double targetSpanPt() const { return m_targetSpanPt; }
     bool hasCustomTicks(int axisIdx) const { return (axisIdx >= 0 && axisIdx < 3) ? m_customTicks[axisIdx] : false; }
     void restoreSessionMeta(double targetSpanPt, const bool customTicks[3]);
@@ -244,6 +251,7 @@ public:
 
 signals:
     void planeChanged(const PlaneItem& plane);
+    void commitAndNewRequested();
     void acceptRequested();
     void cancelRequested();
     void drawerToggleRequested(QWidget* content, const QString& title);
@@ -275,6 +283,7 @@ private:
     bool m_customTicks[3] = {false, false, false};
     bool m_updatingUi = false;
     bool m_editMode = false;
+    bool m_modified = false;
 
     QToolButton* m_btnMode2D = nullptr;
     QToolButton* m_btnMode3D = nullptr;
@@ -288,6 +297,7 @@ private:
     QCheckBox* m_chkPosZ = nullptr;
     QCheckBox* m_chkNegZ = nullptr;
     QToolButton* m_btnInspector = nullptr;
+    QPushButton* m_btnCommitNew = nullptr;
     QPushButton* m_btnAccept = nullptr;
 
     QWidget* m_inspectorPanel = nullptr;

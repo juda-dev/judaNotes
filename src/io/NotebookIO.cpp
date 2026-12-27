@@ -2,6 +2,7 @@
 #include "model/Beautifier.h"
 #include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
+#include "model/TableRenderer.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -597,6 +598,60 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
             planesArr.append(plObj);
         }
         pObj[QStringLiteral("planes")] = planesArr;
+
+        QJsonArray tablesArr;
+        for (const auto& tbl : pg.tables) {
+            QJsonObject tObj;
+            tObj[QStringLiteral("x")] = tbl.pos.x();
+            tObj[QStringLiteral("y")] = tbl.pos.y();
+            tObj[QStringLiteral("rows")] = tbl.rows;
+            tObj[QStringLiteral("cols")] = tbl.cols;
+            tObj[QStringLiteral("headerRow")] = tbl.headerRow;
+            tObj[QStringLiteral("showOuterBorder")] = tbl.showOuterBorder;
+            tObj[QStringLiteral("showInnerGrid")] = tbl.showInnerGrid;
+            tObj[QStringLiteral("zebraRows")] = tbl.zebraRows;
+            tObj[QStringLiteral("borderColor")] = tbl.borderColor.name(QColor::HexArgb);
+            tObj[QStringLiteral("headerFillColor")] = tbl.headerFillColor.name(QColor::HexArgb);
+            tObj[QStringLiteral("textColor")] = tbl.textColor.name(QColor::HexArgb);
+            tObj[QStringLiteral("borderWidth")] = tbl.borderWidth;
+            tObj[QStringLiteral("fontSize")] = tbl.fontSize;
+            tObj[QStringLiteral("fontFamily")] = tbl.fontFamily;
+            tObj[QStringLiteral("maxWidthPt")] = tbl.maxWidthPt;
+            tObj[QStringLiteral("cellPadX")] = tbl.cellPadX;
+            tObj[QStringLiteral("cellPadY")] = tbl.cellPadY;
+            tObj[QStringLiteral("userScale")] = tbl.userScale;
+
+            QJsonArray cellsArr;
+            for (const auto& cell : tbl.cells) {
+                QJsonObject co;
+                co[QStringLiteral("kind")] = static_cast<int>(cell.kind);
+                co[QStringLiteral("text")] = cell.text;
+                if (cell.color.isValid()) {
+                    co[QStringLiteral("color")] = cell.color.name(QColor::HexArgb);
+                }
+                if (cell.fontSize > 0.0) {
+                    co[QStringLiteral("fontSize")] = cell.fontSize;
+                }
+                if (cell.hAlign != Qt::AlignLeft) {
+                    co[QStringLiteral("hAlign")] = cell.hAlign;
+                }
+                if (!cell.colorSpans.isEmpty()) {
+                    QJsonArray spArr;
+                    for (const auto& sp : cell.colorSpans) {
+                        QJsonObject so;
+                        so[QStringLiteral("s")] = sp.start;
+                        so[QStringLiteral("l")] = sp.length;
+                        so[QStringLiteral("c")] = sp.color.name(QColor::HexArgb);
+                        spArr.append(so);
+                    }
+                    co[QStringLiteral("spans")] = spArr;
+                }
+                cellsArr.append(co);
+            }
+            tObj[QStringLiteral("cells")] = cellsArr;
+            tablesArr.append(tObj);
+        }
+        pObj[QStringLiteral("tables")] = tablesArr;
         pagesArr.append(pObj);
     }
     root[QStringLiteral("pages")] = pagesArr;
@@ -846,6 +901,55 @@ static bool parseNotebookJson(const QJsonObject& root,
             }
             pg.planes.push_back(std::move(pl));
         }
+
+        for (const auto& tblVal : pObj.value(QStringLiteral("tables")).toArray()) {
+            const QJsonObject tObj = tblVal.toObject();
+            TableItem tbl;
+            tbl.id = nextItemId();
+            tbl.pos = QPointF(tObj.value(QStringLiteral("x")).toDouble(kLeftBindingMarginPt + 12.0),
+                              tObj.value(QStringLiteral("y")).toDouble(96.0));
+            tbl.rows = std::clamp(tObj.value(QStringLiteral("rows")).toInt(2), 1, 40);
+            tbl.cols = std::clamp(tObj.value(QStringLiteral("cols")).toInt(2), 1, 16);
+            tbl.headerRow = tObj.value(QStringLiteral("headerRow")).toBool(true);
+            tbl.showOuterBorder = tObj.value(QStringLiteral("showOuterBorder")).toBool(true);
+            tbl.showInnerGrid = tObj.value(QStringLiteral("showInnerGrid")).toBool(true);
+            tbl.zebraRows = tObj.value(QStringLiteral("zebraRows")).toBool(false);
+            tbl.borderColor = QColor(tObj.value(QStringLiteral("borderColor")).toString(QStringLiteral("#ff334155")));
+            tbl.headerFillColor = QColor(tObj.value(QStringLiteral("headerFillColor")).toString(QStringLiteral("#ffe2e8f0")));
+            tbl.textColor = QColor(tObj.value(QStringLiteral("textColor")).toString(QStringLiteral("#ff121620")));
+            tbl.borderWidth = tObj.value(QStringLiteral("borderWidth")).toDouble(0.9);
+            tbl.fontSize = tObj.value(QStringLiteral("fontSize")).toDouble(12.0);
+            tbl.fontFamily = tObj.value(QStringLiteral("fontFamily")).toString(QStringLiteral("Coming Soon"));
+            tbl.maxWidthPt = tObj.value(QStringLiteral("maxWidthPt")).toDouble(0.0);
+            tbl.cellPadX = tObj.value(QStringLiteral("cellPadX")).toDouble(6.5);
+            tbl.cellPadY = tObj.value(QStringLiteral("cellPadY")).toDouble(4.5);
+            tbl.userScale = std::clamp(tObj.value(QStringLiteral("userScale")).toDouble(1.0), 0.45, 2.8);
+
+            for (const auto& cellVal : tObj.value(QStringLiteral("cells")).toArray()) {
+                const QJsonObject co = cellVal.toObject();
+                TableCell cell;
+                cell.kind = (co.value(QStringLiteral("kind")).toInt(0) == 1) ? TableCellKind::Math : TableCellKind::Text;
+                cell.text = co.value(QStringLiteral("text")).toString();
+                if (co.contains(QStringLiteral("color"))) {
+                    cell.color = QColor(co.value(QStringLiteral("color")).toString());
+                }
+                cell.fontSize = co.value(QStringLiteral("fontSize")).toDouble(0.0);
+                cell.hAlign = co.value(QStringLiteral("hAlign")).toInt(Qt::AlignLeft);
+                for (const auto& spVal : co.value(QStringLiteral("spans")).toArray()) {
+                    const QJsonObject so = spVal.toObject();
+                    TextColorSpan sp;
+                    sp.start = so.value(QStringLiteral("s")).toInt();
+                    sp.length = so.value(QStringLiteral("l")).toInt();
+                    sp.color = QColor(so.value(QStringLiteral("c")).toString());
+                    if (sp.length > 0 && sp.color.isValid()) {
+                        cell.colorSpans.push_back(sp);
+                    }
+                }
+                tbl.cells.push_back(std::move(cell));
+            }
+            TableRenderer::ensureGridShape(tbl);
+            pg.tables.push_back(std::move(tbl));
+        }
         nb.pages.push_back(std::move(pg));
     }
 
@@ -951,6 +1055,9 @@ bool NotebookIO::exportPdf(const QString& pdfPath, const Notebook& nb, QString* 
         }
         for (const auto& pl : pg.planes) {
             PlaneRenderer::render(painter, pl);
+        }
+        for (const auto& tbl : pg.tables) {
+            TableRenderer::render(painter, tbl, pg.width);
         }
         for (const auto& s : pg.strokes) {
             if (s.layer == 0) {
@@ -1207,6 +1314,24 @@ QVector<SearchMatch> NotebookIO::searchNotebooks(
                     m.matchPos = pl.originPage;
                     m.hasMatchPos = true;
                     m.matchKind = QStringLiteral("Plano");
+                    matches.push_back(std::move(m));
+                    addedPageItem = true;
+                }
+            }
+            for (const auto& tbl : pg.tables) {
+                const QString plain = TableRenderer::searchableText(tbl);
+                if (!plain.isEmpty() && foldForSearch(plain).contains(q)) {
+                    SearchMatch m;
+                    m.filePath = path;
+                    m.notebookTitle = nb.title;
+                    m.pageIndex = i;
+                    m.bookmarked = pg.bookmarked;
+                    m.bookmarkTitle = pg.bookmarkTitle;
+                    m.tags = pg.tags;
+                    m.snippet = plain.simplified().left(85);
+                    m.matchPos = tbl.pos;
+                    m.hasMatchPos = true;
+                    m.matchKind = QStringLiteral("Tabla");
                     matches.push_back(std::move(m));
                     addedPageItem = true;
                 }

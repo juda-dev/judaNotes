@@ -183,6 +183,44 @@ struct PlaneItem {
     QVector<PlanePoint> points;
 };
 
+enum class TableCellKind {
+    Text = 0,
+    Math = 1
+};
+
+struct TableCell {
+    TableCellKind kind = TableCellKind::Text;
+    QString text;                         // Plain text (Text) or raw LaTeX (Math)
+    QVector<TextColorSpan> colorSpans;    // Rich color spans (Text)
+    QColor color;                         // Invalid => inherit TableItem::textColor
+    double fontSize = 0.0;                // <= 0 => inherit TableItem::fontSize
+    int hAlign = Qt::AlignLeft;           // Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight
+};
+
+struct TableItem {
+    uint64_t id = 0;
+    QPointF pos;                          // Top-left anchor in 72 DPI page coords
+    int rows = 2;
+    int cols = 2;
+    QVector<TableCell> cells;             // Row-major: rows * cols
+
+    bool headerRow = true;
+    bool showOuterBorder = true;
+    bool showInnerGrid = true;
+    bool zebraRows = false;
+
+    QColor borderColor = QColor(51, 65, 85);
+    QColor headerFillColor = QColor(226, 232, 240);
+    QColor textColor = QColor(18, 22, 32);
+    double borderWidth = 0.9;
+    double fontSize = 12.0;               // Base cell font size in 72 DPI pt
+    QString fontFamily = QStringLiteral("Coming Soon");
+    double maxWidthPt = 0.0;              // <= 0 => fit remaining printable page width
+    double cellPadX = 6.0;
+    double cellPadY = 4.5;
+    double userScale = 1.0;               // Uniform Lasso resize factor (0.5..2.5)
+};
+
 struct Page {
     BackgroundKind background = BackgroundKind::Blank;
     double width = kLetterWidthPt;
@@ -190,6 +228,7 @@ struct Page {
     double gridSize = kDefaultGridPt;
     QVector<ImageItem> images;
     QVector<PlaneItem> planes;
+    QVector<TableItem> tables;
     QVector<Stroke> strokes;
     QVector<WordHighlight> wordHighlights;
     QVector<TextItem> texts;

@@ -1047,8 +1047,20 @@ void MainWindow::setupMenuAndToolbars() {
     });
     btnSelect->setMenu(mSelectMenu);
     tbTools->addWidget(btnSelect);
-    registerToolAction(QStringLiteral("✋ Mover"), ToolKind::Hand,
-                       QStringLiteral("Mover hoja (7)"), QStringLiteral("7"));
+    const QString moveIconPath = findBundledIcon(QStringLiteral("move-hand.png"));
+    auto* actHand = registerToolAction(moveIconPath.isEmpty() ? QStringLiteral("✋ Mover") : QStringLiteral("Mover"),
+                                       ToolKind::Hand,
+                                       QStringLiteral("Mover hoja (7)"), QStringLiteral("7"), false);
+    actHand->setObjectName(QStringLiteral("actMoveTool"));
+    if (!moveIconPath.isEmpty()) {
+        actHand->setIcon(QIcon(moveIconPath));
+    }
+    auto* btnMove = new QToolButton(this);
+    btnMove->setObjectName(QStringLiteral("btnMoveTool"));
+    btnMove->setDefaultAction(actHand);
+    btnMove->setToolButtonStyle(moveIconPath.isEmpty() ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
+    btnMove->setIconSize(QSize(22, 22));
+    tbTools->addWidget(btnMove);
     registerToolAction(QStringLiteral("T Texto"), ToolKind::Text,
                        QStringLiteral("Escribir o editar texto por teclado (8)"), QStringLiteral("8"));
 

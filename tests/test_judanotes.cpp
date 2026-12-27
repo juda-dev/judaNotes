@@ -3088,6 +3088,8 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     REQUIRE(btnCtor != nullptr && btnCtor->isVisible() && btnCtor->menu() != nullptr);
     REQUIRE(btnCtor->popupMode() == QToolButton::MenuButtonPopup);
     REQUIRE(!btnCtor->icon().isNull());
+    auto* btnMove = tbTools->findChild<QToolButton*>(QStringLiteral("btnMoveTool"));
+    REQUIRE(btnMove != nullptr && btnMove->isVisible() && !btnMove->icon().isNull());
     REQUIRE(btnCtor->geometry().right() <= tbTools->rect().right());
     REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnWritingMenu")) == nullptr);
     REQUIRE(win.findChild<QToolButton*>(QStringLiteral("btnFormulaMenu")) == nullptr);

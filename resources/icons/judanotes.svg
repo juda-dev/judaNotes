@@ -1,13 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
+    <!-- Background squircle -->
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1E293B"/>
       <stop offset="100%" stop-color="#0B1120"/>
     </linearGradient>
-    <radialGradient id="glow" cx="25%" cy="20%" r="70%">
-      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.22"/>
+    <radialGradient id="glow" cx="25%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
     </radialGradient>
+
+    <!-- Notebook cover & spine -->
     <linearGradient id="coverGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#E2E8F0"/>
@@ -16,86 +19,308 @@
       <stop offset="0%" stop-color="#3B82F6"/>
       <stop offset="100%" stop-color="#1D4ED8"/>
     </linearGradient>
-    <linearGradient id="stylusGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#0EA5E9"/>
-      <stop offset="45%" stop-color="#F8FAFC"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
+
+    <!-- HP 14 silver-grey anodized chassis -->
+    <linearGradient id="hpLidGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E6ECF2"/>
+      <stop offset="100%" stop-color="#9AA8BA"/>
     </linearGradient>
+    <linearGradient id="hpDeckGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="60%" stop-color="#9AA8BA"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="hpLipGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="50%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="hpScreenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+
+    <!-- Huion Inspiroy H640P matte charcoal tablet (balanced lift vs dark squircle) -->
+    <linearGradient id="huionBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#313D52"/>
+      <stop offset="52%" stop-color="#1C2535"/>
+      <stop offset="100%" stop-color="#111722"/>
+    </linearGradient>
+    <linearGradient id="huionAreaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#222C3D"/>
+      <stop offset="100%" stop-color="#141B27"/>
+    </linearGradient>
+
+    <!-- Huion PW100 battery-free stylus -->
+    <linearGradient id="pwBarrelGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="22%" stop-color="#334155"/>
+      <stop offset="56%" stop-color="#151D2B"/>
+      <stop offset="100%" stop-color="#080C14"/>
+    </linearGradient>
+    <linearGradient id="pwGripGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="26%" stop-color="#1E2736"/>
+      <stop offset="70%" stop-color="#0E141E"/>
+      <stop offset="100%" stop-color="#05080D"/>
+    </linearGradient>
+    <linearGradient id="pwBtnGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E2E8F0"/>
+      <stop offset="55%" stop-color="#94A3B8"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+
+    <!-- Ink stroke glow on tablet -->
+    <linearGradient id="inkWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="65%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+
+    <!-- Drop shadows -->
     <filter id="drop" x="-15%" y="-15%" width="135%" height="135%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020617" flood-opacity="0.50"/>
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020617" flood-opacity="0.52"/>
     </filter>
-    <filter id="penDrop" x="-25%" y="-25%" width="150%" height="150%">
-      <feDropShadow dx="-2" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.38"/>
+    <filter id="laptopDrop" x="-15%" y="-15%" width="135%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#0F172A" flood-opacity="0.22"/>
+    </filter>
+    <filter id="tabletDrop" x="-18%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#020617" flood-opacity="0.60"/>
+    </filter>
+    <filter id="penDrop" x="-30%" y="-25%" width="170%" height="150%">
+      <feDropShadow dx="-2" dy="6" stdDeviation="5.5" flood-color="#020617" flood-opacity="0.48"/>
+    </filter>
+    <filter id="nibGlow" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="3.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
     </filter>
   </defs>
 
   <!-- App Squircle Background -->
   <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#bgGrad)"/>
   <rect x="24" y="24" width="464" height="464" rx="106" ry="106" fill="url(#glow)"/>
-  <rect x="25.5" y="25.5" width="461" height="461" rx="104.5" ry="104.5" fill="none" stroke="#60A5FA" stroke-opacity="0.28" stroke-width="3"/>
+  <rect x="25.5" y="25.5" width="461" height="461" rx="104.5" ry="104.5" fill="none" stroke="#60A5FA" stroke-opacity="0.30" stroke-width="3"/>
 
   <!-- Sleek Hardcover Notebook -->
   <g filter="url(#drop)">
-    <!-- Back cover & stacked paper pages depth edge on right -->
-    <rect x="114" y="88" width="298" height="352" rx="24" fill="#94A3B8"/>
-    <rect x="110" y="82" width="296" height="352" rx="22" fill="#CBD5E1"/>
+    <!-- Back cover & stacked paper edge -->
+    <rect x="98" y="72" width="308" height="352" rx="22" fill="#94A3B8"/>
+    <rect x="92" y="66" width="308" height="352" rx="22" fill="#CBD5E1"/>
 
     <!-- Front Hardcover -->
-    <rect x="100" y="76" width="296" height="352" rx="22" fill="url(#coverGrad)"/>
+    <rect x="82" y="60" width="308" height="352" rx="22" fill="url(#coverGrad)"/>
 
     <!-- Left Royal Blue Binding Spine -->
-    <path d="M122 76 H156 V428 H122 C110 428 100 418 100 406 V98 C100 86 110 76 122 76 Z" fill="url(#spineGrad)"/>
-    <!-- Subtle stitched spine groove -->
-    <line x1="156" y1="76" x2="156" y2="428" stroke="#1E3A8A" stroke-opacity="0.28" stroke-width="2"/>
-    <line x1="164" y1="84" x2="164" y2="420" stroke="#93C5FD" stroke-opacity="0.55" stroke-width="1.5"/>
+    <path d="M104 60 H134 V412 H104 C91.8 412 82 402.2 82 390 V82 C82 69.8 91.8 60 104 60 Z" fill="url(#spineGrad)"/>
+    <line x1="134" y1="60" x2="134" y2="412" stroke="#1E3A8A" stroke-opacity="0.28" stroke-width="2"/>
+    <line x1="142" y1="68" x2="142" y2="404" stroke="#93C5FD" stroke-opacity="0.52" stroke-width="1.5"/>
 
     <!-- Bookmark ribbon peeking at top -->
-    <polygon points="328,76 352,76 352,118 340,108 328,118" fill="#EF4444"/>
+    <polygon points="322,60 346,60 346,101 334,91 322,101" fill="#EF4444"/>
 
-    <!-- Tasteful Small Monochrome Black Cover Emblem: Minimalist Head + Durag + Cap -->
-    <g transform="translate(274, 186)">
-      <!-- Subtle circular stamp border -->
-      <circle cx="0" cy="0" r="56" fill="none" stroke="#0F172A" stroke-opacity="0.14" stroke-width="2"/>
-      <circle cx="0" cy="0" r="49" fill="#0F172A" fill-opacity="0.04"/>
+    <!-- Minimalist Cover Stamp: Slim Head Profile with Snug Back-Tied Durag (no cap, no long tail) -->
+    <g transform="translate(261, 146)">
+      <circle cx="0" cy="0" r="53" fill="none" stroke="#0F172A" stroke-opacity="0.14" stroke-width="2"/>
+      <circle cx="0" cy="0" r="46" fill="#0F172A" fill-opacity="0.045"/>
 
-      <!-- Pure Black Minimalist Emblem Silhouette (face + durag + cap) -->
-      <!-- Neck & Jaw Profile -->
-      <path d="M-12 18 L-12 37 C-6 39 5 39 10 34 L12 20 Z" fill="#0F172A"/>
-      <path d="M-20 -4 C-20 12 -10 26 7 26 C18 26 24 18 26 11 C28 8 30 6 30 3 C30 0 27 -2 26 -6 L-20 -6 Z" fill="#0F172A"/>
+      <!-- Slender upright neck + natural curved nape/occiput flowing into slim jawline -->
+      <path d="M-19 -9
+               C-20 1 -17 9 -13.5 14.5
+               C-11.5 17.8 -10.5 22 -11 29
+               L-11.5 36.5
+               C-6.5 38.5 1 38.5 6 34.5
+               L7.2 26
+               C7.5 23.8 8.8 22.8 11 22.4
+               C15.5 21.6 18.8 19.6 20 16.6
+               C20.8 14.8 20.6 13.4 20.8 12.2
+               C22.4 11.4 23 10 22.5 8.8
+               C21.8 7.8 22.4 6.6 23.5 5.4
+               C24.5 4.2 24.3 2.5 23.2 1.7
+               C25.2 0.1 27.6 -2.4 27.2 -4.8
+               C26.8 -6.6 24.2 -8.8 22.8 -11.5
+               C22 -13.3 21.6 -15.5 20.6 -17.5
+               L-19 -17.5 Z" fill="#0F172A"/>
 
-      <!-- Durag Wrap & Flowing Tails (black with crisp negative cut lines so durag reads clearly) -->
-      <path d="M-26 -8 C-34 5 -38 22 -36 39 C-30 39 -24 33 -20 24 C-18 16 -17 6 -17 -4 Z" fill="#0F172A"/>
-      <path d="M-24 -6 C-26 -20 -15 -30 4 -30 C18 -30 27 -22 28 -11
-               C18 -12 8 -10 -1 -6 C-10 -2 -16 7 -18 14 C-22 12 -24 4 -24 -6 Z" fill="#0F172A"/>
-      <!-- Clean ivory negative line separating durag tie band & knot -->
-      <path d="M-27 -7 C-16 -4 -4 -6 14 -11" fill="none" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round"/>
-      <ellipse cx="-25" cy="-4" rx="4.5" ry="3.2" transform="rotate(-18 -25 -4)" fill="#0F172A" stroke="#F8FAFC" stroke-width="1.6"/>
+      <!-- Snug fitted durag dome hugging skull & forehead (NO cap/visor) -->
+      <path d="M-23.5 -6
+               C-26 -20.5 -17.5 -33.5 -2 -36.8
+               C12 -39.5 22.6 -30.5 24 -16.2
+               C24 -12.6 23 -10.8 21.6 -9.8
+               C10 -11 -4 -10.8 -23.5 -6 Z" fill="#0F172A"/>
 
-      <!-- Structured Cap over Durag + Forward Visor (negative gap separating cap & visor cleanly) -->
-      <path d="M-24 -15 C-23 -32 -10 -41 8 -40 C22 -39 31 -29 31 -15 Z" fill="#0F172A"/>
-      <circle cx="5" cy="-41" r="2.6" fill="#0F172A"/>
-      <!-- Clean negative rim line between crown & visor -->
-      <path d="M-24 -14 C-10 -16 6 -16 28 -14" fill="none" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round"/>
-      <!-- Crisp forward visor -->
-      <path d="M-2 -14 C14 -18 33 -17 44 -10 C46 -8 44 -5 40 -5 C26 -8 10 -10 -4 -9 Z" fill="#0F172A"/>
+      <!-- Compact back-tied knot + two short tidy ribbon ends (NOT draped down long) -->
+      <path d="M-21 -11.8
+               C-25.8 -13 -30 -11.4 -31.8 -8
+               C-32.8 -5.6 -30.8 -3.4 -27.8 -4
+               C-25.2 -4.4 -22.8 -5.6 -20.8 -7 Z" fill="#0F172A"/>
+      <path d="M-28.8 -4.5
+               C-32.8 -1.8 -35.2 2.4 -33.5 5.8
+               C-30.5 5.2 -27.4 1.6 -25.8 -3 Z" fill="#0F172A"/>
+      <path d="M-30.8 -8.2
+               C-35.5 -8.8 -38.4 -6.6 -38 -3.8
+               C-34.8 -3.0 -31.4 -4.4 -29.0 -6.4 Z" fill="#0F172A"/>
+
+      <!-- Crisp forehead compression headband clearly visible across the forehead -->
+      <path d="M-22 -10 C-9.5 -9.4 5 -11.6 23.6 -13.8"
+            fill="none" stroke="#F8FAFC" stroke-width="2.6" stroke-linecap="round"/>
+      <!-- Clean subtle upper hem fold defining the durag forehead band -->
+      <path d="M-19.5 -15.2 C-7.5 -14.8 6.5 -16.6 23.0 -18.6"
+            fill="none" stroke="#F8FAFC" stroke-width="1.35" stroke-linecap="round" opacity="0.86"/>
+      <!-- Subtle vertical front durag center-seam hint -->
+      <path d="M-16.5 -24.5 C-6 -29.8 6 -30.8 14.5 -27.5"
+            fill="none" stroke="#F8FAFC" stroke-width="1.0" stroke-linecap="round" opacity="0.28"/>
+      <!-- Knot highlight ring -->
+      <ellipse cx="-25.6" cy="-7.6" rx="4.2" ry="3.0" transform="rotate(-18 -25.6 -7.6)"
+               fill="none" stroke="#F8FAFC" stroke-width="1.85"/>
+      <!-- Natural tucked ear contour beneath wrapped durag edge -->
+      <path d="M-7.8 -3.6 C-10.8 -3.2 -12 0.2 -10.4 3.4 C-9.2 5.6 -6.8 5.6 -5.8 4.0"
+            fill="none" stroke="#F8FAFC" stroke-width="1.65" stroke-linecap="round"/>
     </g>
 
-    <!-- Clean Notebook Label & Handwriting Accent Lines below Emblem -->
-    <rect x="210" y="268" width="128" height="7" rx="3.5" fill="#94A3B8" fill-opacity="0.55"/>
-    <rect x="226" y="286" width="96" height="5" rx="2.5" fill="#CBD5E1"/>
-    <!-- Elegant thin ink signature wave on cover -->
-    <path d="M214 334 C228 318 240 344 256 326 C268 313 280 336 296 324 L318 318"
-          fill="none" stroke="#2563EB" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="202" y1="358" x2="346" y2="358" stroke="#CBD5E1" stroke-width="2.5" stroke-linecap="round"/>
-    <line x1="202" y1="382" x2="310" y2="382" stroke="#CBD5E1" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- Subtle decorative divider line beneath cover emblem -->
+    <rect x="205" y="207" width="112" height="4.2" rx="2.1" fill="#CBD5E1"/>
+
+    <!-- Silver / Grey HP 14 Laptop (clean front-facing mini workspace) -->
+    <g filter="url(#laptopDrop)">
+      <!-- Lid Outer Anodized Silver-Grey Shell -->
+      <rect x="142" y="226" width="184" height="106" rx="9" fill="url(#hpLidGrad)" stroke="#64748B" stroke-width="1.2"/>
+      <!-- Micro-edge matte black display bezel -->
+      <rect x="147.5" y="231.5" width="173" height="95" rx="5" fill="#0F172A"/>
+      <!-- Webcam dot -->
+      <circle cx="234" cy="235.5" r="1.4" fill="#475569"/>
+
+      <!-- Display area showing miniature JuDa Notes workspace -->
+      <rect x="152.5" y="239.5" width="163" height="79" rx="2" fill="url(#hpScreenGrad)"/>
+      <!-- Mini dark toolbar -->
+      <rect x="152.5" y="239.5" width="163" height="11" rx="2" fill="#273449"/>
+      <rect x="157" y="243" width="22" height="4.2" rx="1.8" fill="#3B82F6"/>
+      <rect x="183" y="243.5" width="13" height="3.2" rx="1.4" fill="#64748B"/>
+      <rect x="200" y="243.5" width="13" height="3.2" rx="1.4" fill="#64748B"/>
+      <circle cx="302" cy="245" r="1.6" fill="#60A5FA"/>
+      <circle cx="308.5" cy="245" r="1.6" fill="#F87171"/>
+      <!-- Mini US Letter page inside laptop screen -->
+      <rect x="187" y="255" width="94" height="60" rx="2" fill="#FFFFFF"/>
+      <rect x="187" y="255" width="4" height="60" fill="#2563EB"/>
+      <line x1="199" y1="265" x2="269" y2="265" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+      <path d="M200 280 C210 271 220 287 232 276 C242 267 252 283 266 274"
+            fill="none" stroke="#2563EB" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="199" y1="296" x2="262" y2="296" stroke="#CBD5E1" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="199" y1="305" x2="246" y2="305" stroke="#E2E8F0" stroke-width="1.8" stroke-linecap="round"/>
+
+      <!-- Subtle HP-style silver circular chin badge -->
+      <circle cx="234" cy="322.5" r="2.6" fill="#CBD5E1" opacity="0.92"/>
+      <line x1="232.9" y1="320.9" x2="232.4" y2="324.1" stroke="#0F172A" stroke-width="0.6" stroke-linecap="round"/>
+      <line x1="234.7" y1="321.1" x2="234.1" y2="324.1" stroke="#0F172A" stroke-width="0.6" stroke-linecap="round"/>
+
+      <!-- Hinge strip -->
+      <rect x="160" y="330.5" width="148" height="3.2" rx="1.2" fill="#475569"/>
+
+      <!-- Silver-Grey Keyboard Deck Wedge -->
+      <polygon points="142,333 326,333 342,358 126,358" fill="url(#hpDeckGrad)" stroke="#64748B" stroke-width="0.8"/>
+      <!-- Recessed low-profile dark key rows -->
+      <g opacity="0.72">
+        <polygon points="158,336.5 310,336.5 314,340.5 154,340.5" fill="#334155"/>
+        <polygon points="153,342 315,342 319,346 149,346" fill="#334155"/>
+        <polygon points="149,347.5 319,347.5 323,351.2 145,351.2" fill="#334155"/>
+      </g>
+      <!-- Centered trackpad outline (cleanly unobstructed left of H640P!) -->
+      <polygon points="200,352.4 232,352.4 233,356.8 199,356.8" fill="#B6C2D1" stroke="#64748B" stroke-width="0.6"/>
+      <!-- Front metallic chassis lip -->
+      <rect x="126" y="357.5" width="216" height="6.5" rx="3" fill="url(#hpLipGrad)"/>
+      <rect x="204" y="357.5" width="24" height="2.2" rx="1.1" fill="#475569" opacity="0.58"/>
+    </g>
   </g>
 
-  <!-- Sleek Minimalist Stylus Pen along right edge -->
-  <g filter="url(#penDrop)" transform="translate(384, 344) rotate(26)">
-    <rect x="-11" y="-175" width="22" height="148" rx="8" fill="url(#stylusGrad)"/>
-    <rect x="-11" y="-175" width="22" height="22" rx="6" fill="#1E293B"/>
-    <rect x="-11" y="-52" width="22" height="18" fill="#0F172A"/>
-    <polygon points="-10,-28 10,-28 0,10" fill="#F8FAFC"/>
-    <polygon points="-3.2,-2 3.2,-2 0,12" fill="#2563EB"/>
+  <!-- Huion Inspiroy H640P Compact Graphics Tablet (front right) -->
+  <g filter="url(#tabletDrop)">
+    <!-- Outer matte charcoal slab (exact H640P ~1.76:1 proportion, crisp rim for dark-panel legibility) -->
+    <rect x="226" y="344" width="194" height="110" rx="13" fill="url(#huionBodyGrad)" stroke="#64748B" stroke-opacity="0.72" stroke-width="1.6"/>
+    <!-- Subtle top rim highlight -->
+    <path d="M239 345.4 H407" stroke="#CBD5E1" stroke-opacity="0.32" stroke-width="1.2" stroke-linecap="round"/>
+
+    <!-- Vertical separator between Express Key strip & active drawing surface -->
+    <line x1="258" y1="355" x2="258" y2="443" stroke="#475569" stroke-opacity="0.75" stroke-width="1.1"/>
+
+    <!-- Exact H640P layout: 6 vertical rounded express keys along the left side -->
+    <g fill="#263245" stroke="#64748B" stroke-width="1.0">
+      <rect x="237" y="357" width="12.5" height="9.2" rx="2.8"/>
+      <rect x="237" y="370.5" width="12.5" height="9.2" rx="2.8"/>
+      <rect x="237" y="384" width="12.5" height="9.2" rx="2.8"/>
+      <rect x="237" y="401.5" width="12.5" height="9.2" rx="2.8"/>
+      <rect x="237" y="415" width="12.5" height="9.2" rx="2.8"/>
+      <rect x="237" y="428.5" width="12.5" height="9.2" rx="2.8"/>
+    </g>
+    <!-- Crisp micro-glints on express keys -->
+    <g stroke="#94A3B8" stroke-width="0.7" stroke-linecap="round" opacity="0.68">
+      <line x1="240" y1="359.5" x2="246.5" y2="359.5"/>
+      <line x1="240" y1="373" x2="246.5" y2="373"/>
+      <line x1="240" y1="386.5" x2="246.5" y2="386.5"/>
+      <line x1="240" y1="404" x2="246.5" y2="404"/>
+      <line x1="240" y1="417.5" x2="246.5" y2="417.5"/>
+      <line x1="240" y1="431" x2="246.5" y2="431"/>
+    </g>
+
+    <!-- Smooth active drawing area -->
+    <rect x="268" y="356" width="140" height="86" rx="5" fill="url(#huionAreaGrad)"/>
+
+    <!-- 4 printed corner markers delineating active drawing bounds -->
+    <g fill="none" stroke="#94A3B8" stroke-opacity="0.70" stroke-width="1.6" stroke-linecap="round">
+      <path d="M269 366 V357 H278"/>
+      <path d="M398 357 H407 V366"/>
+      <path d="M269 432 V441 H278"/>
+      <path d="M398 441 H407 V432"/>
+    </g>
+    <!-- Tiny minimal blue power LED -->
+    <circle cx="263" cy="353" r="1.6" fill="#60A5FA" opacity="0.95"/>
+
+    <!-- Minimal subtle brand mark at lower edge -->
+    <text x="338" y="449.8" text-anchor="middle"
+          font-family="'DejaVu Sans', 'Noto Sans', sans-serif"
+          font-size="5.6" font-weight="700" letter-spacing="1.8"
+          fill="#94A3B8" opacity="0.80">HUION</text>
+
+    <!-- Glowing digital blue handwriting stroke drawn on the H640P active area -->
+    <path d="M284 418 C296 402 308 424 324 406 C336 392 348 412 362 400"
+          fill="none" stroke="url(#inkWaveGrad)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Authentic Huion PW100 Battery-Free Stylus angled onto the active stroke -->
+  <g filter="url(#penDrop)" transform="translate(364, 399) rotate(28)">
+    <!-- Subtle glowing contact dot at nib tip -->
+    <circle cx="0" cy="1.5" r="3.4" fill="#60A5FA" filter="url(#nibGlow)"/>
+
+    <!-- Fine matte graphite nib -->
+    <path d="M-2.2 -10 L2.2 -10 L0.9 1.6 C0.5 2.4 -0.5 2.4 -0.9 1.6 Z" fill="#1E293B"/>
+    <path d="M-0.8 -4 L0.8 -4 L0.4 1.2 L-0.4 1.2 Z" fill="#60A5FA" opacity="0.92"/>
+
+    <!-- Tapered matte charcoal nose cone -->
+    <polygon points="-10.5,-34 10.5,-34 2.8,-9.5 -2.8,-9.5" fill="url(#pwGripGrad)"/>
+    <!-- Crisp cone bevel ring -->
+    <rect x="-11" y="-36.5" width="22" height="3.2" rx="1.2" fill="#64748B"/>
+
+    <!-- Ergonomic rubberized silicone grip zone -->
+    <path d="M-11.8 -100 L11.8 -100 L11 -36 L-11 -36 Z" fill="url(#pwGripGrad)"/>
+
+    <!-- Elongated dual side-rocker buttons (signature PW100 metallic switch) -->
+    <rect x="-13.1" y="-92" width="5.0" height="40" rx="2.3" fill="url(#pwBtnGrad)" stroke="#334155" stroke-width="0.6"/>
+    <line x1="-13.1" y1="-72" x2="-8.1" y2="-72" stroke="#0F172A" stroke-width="1.9"/>
+
+    <!-- Slight ergonomic collar lip above grip -->
+    <rect x="-12.1" y="-102.5" width="24.2" height="3.2" rx="1.4" fill="#475569"/>
+
+    <!-- Tapered matte charcoal upper barrel -->
+    <path d="M-8.8 -188
+             C-8.8 -197 8.8 -197 8.8 -188
+             L11.8 -102
+             L-11.8 -102 Z" fill="url(#pwBarrelGrad)" stroke="#475569" stroke-opacity="0.55" stroke-width="0.9"/>
+
+    <!-- Signature subtle metallic accent ring near rounded tail -->
+    <rect x="-9.1" y="-180" width="18.2" height="3.0" rx="1.2" fill="#94A3B8" opacity="0.88"/>
+    <!-- Subtle specular sheen along left flank of stylus -->
+    <line x1="-4.9" y1="-173" x2="-6.6" y2="-108" stroke="#CBD5E1" stroke-opacity="0.38" stroke-width="2.0" stroke-linecap="round"/>
+    <line x1="-5.2" y1="-94" x2="-4.8" y2="-42" stroke="#94A3B8" stroke-opacity="0.28" stroke-width="1.6" stroke-linecap="round"/>
   </g>
 </svg>

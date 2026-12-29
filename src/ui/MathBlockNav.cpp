@@ -323,6 +323,34 @@ bool stripOuterColorWrapper(QString& text) {
     return false;
 }
 
+bool stripOuterBoldWrapper(QString& text) {
+    static const QRegularExpression reOuterBold(
+        QStringLiteral("^\\\\(?:boldsymbol|mathbf|textbf|bm)\\{([\\s\\S]*)\\}$"));
+    const QString t = text.trimmed();
+    if (!reOuterBold.match(t).hasMatch()) {
+        return false;
+    }
+    const int bodyOpen = t.indexOf(QLatin1Char('{'));
+    if (bodyOpen < 0) {
+        return false;
+    }
+    int depth = 0;
+    for (int i = bodyOpen; i < t.size(); ++i) {
+        if (t.at(i) == QLatin1Char('{') && (i == 0 || t.at(i - 1) != QLatin1Char('\\'))) ++depth;
+        else if (t.at(i) == QLatin1Char('}') && (i == 0 || t.at(i - 1) != QLatin1Char('\\'))) {
+            --depth;
+            if (depth == 0) {
+                if (i == t.size() - 1) {
+                    text = t.mid(bodyOpen + 1, i - bodyOpen - 1);
+                    return true;
+                }
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
 int safePreviewInsertionIndex(const QString& raw, int cursorPos) {
     int pos = std::clamp(cursorPos, 0, static_cast<int>(raw.size()));
     int back = pos;
@@ -339,7 +367,8 @@ int safePreviewInsertionIndex(const QString& raw, int cursorPos) {
             QStringLiteral("sqrt"), QStringLiteral("vec"), QStringLiteral("hat"),
             QStringLiteral("bar"), QStringLiteral("tilde"), QStringLiteral("dot"),
             QStringLiteral("ddot"), QStringLiteral("overline"), QStringLiteral("underline"),
-            QStringLiteral("mathbf"), QStringLiteral("mathrm"), QStringLiteral("text")
+            QStringLiteral("mathbf"), QStringLiteral("boldsymbol"), QStringLiteral("textbf"),
+            QStringLiteral("bm"), QStringLiteral("mathrm"), QStringLiteral("text")
         };
         if (kPrefixArgCmds.contains(cmd)) {
             int nextNonWs = pos;
@@ -474,6 +503,13 @@ QString describeCursorLocation(const QString& raw, int selStart, int selEnd) {
                     continue;
                 }
             }
+            if ((cmd == QStringLiteral("boldsymbol") || cmd == QStringLiteral("mathbf") ||
+                 cmd == QStringLiteral("textbf") || cmd == QStringLiteral("bm")) &&
+                j < pos && raw.at(j) == QLatin1Char('{')) {
+                stack.push_back(QStringLiteral("En negrilla"));
+                i = j + 1;
+                continue;
+            }
             if ((cmd == QStringLiteral("color") || cmd == QStringLiteral("textcolor")) &&
                 j < pos && raw.at(j) == QLatin1Char('{')) {
                 const int c1 = raw.indexOf(QLatin1Char('}'), j);
@@ -548,7 +584,11 @@ void snapSpanToBalancedLatex(const QString& s, int& startPos, int& endPos) {
                         const int pfx = expandPrefixBackwardPastCommand(s, openIdx);
                         const QString pfxSlice = (pfx >= 0 && pfx < openIdx) ? s.mid(pfx, openIdx - pfx) : QString();
                         const bool isColorWrap = pfxSlice.startsWith(QStringLiteral("\\color{")) ||
-                                                 pfxSlice.startsWith(QStringLiteral("\\textcolor{"));
+                                                 pfxSlice.startsWith(QStringLiteral("\\textcolor{")) ||
+                                                 pfxSlice == QStringLiteral("\\boldsymbol") ||
+                                                 pfxSlice == QStringLiteral("\\mathbf") ||
+                                                 pfxSlice == QStringLiteral("\\textbf") ||
+                                                 pfxSlice == QStringLiteral("\\bm");
                         // If user selected just the interior of \color{#hex}{...} plus its trailing '}', trim '}' instead of swallowing \color!
                         if (isColorWrap && endPos == i + 1) {
                             endPos = i;
@@ -771,6 +811,12 @@ QVector<QPair<int, int>> findNavigableEditRanges(const QString& raw) {
             int j = i + 1;
             while (j < n && raw.at(j).isLetter()) ++j;
             const QString cmd = raw.mid(i + 1, j - i - 1);
+            if ((cmd == QStringLiteral("boldsymbol") || cmd == QStringLiteral("mathbf") ||
+                 cmd == QStringLiteral("textbf") || cmd == QStringLiteral("bm")) &&
+                j < n && raw.at(j) == QLatin1Char('{')) {
+                i = j + 1;
+                continue;
+            }
             if ((cmd == QStringLiteral("color") || cmd == QStringLiteral("textcolor")) && j < n && raw.at(j) == QLatin1Char('{')) {
                 const int c1 = findMatchingBraceClose(raw, j);
                 if (c1 > j) {
@@ -1584,6 +1630,30 @@ void applyPartColor(QPlainTextEdit* edit, const QColor& baseInkColor, const QCol
         return;
     }
     insertSnippet(edit, QStringLiteral("\\color{%1}{\\slot} ").arg(color.name()));
+}
+
+void toggleBoldOnSelectionOrCursor(QPlainTextEdit* edit) {
+    if (!edit) {
+        return;
+    }
+    QTextCursor cur = edit->textCursor();
+    QString sel = cur.selectedText();
+    if (!sel.isEmpty() && sel != QStringLiteral("\\slot")) {
+        if (stripOuterBoldWrapper(sel)) {
+            cur.insertText(sel);
+        } else {
+            cur.insertText(QStringLiteral("\\boldsymbol{%1}").arg(sel));
+        }
+        edit->setFocus();
+        return;
+    }
+    if (describeCursorLocation(edit->toPlainText(), cur.selectionStart(), cur.selectionEnd())
+            .contains(QStringLiteral("En negrilla"))) {
+        exitCurrentBlock(edit);
+        edit->setFocus();
+        return;
+    }
+    insertSnippet(edit, QStringLiteral("\\boldsymbol{\\slot} "));
 }
 
 void jumpCursorFromPreviewHit(QPlainTextEdit* edit, const QString& cleanLatex,

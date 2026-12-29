@@ -428,6 +428,9 @@ bool eraseTextCharacters(const TextItem& t, double pageWidth, QPointF center, do
                 piece.colorSpans = (firstFullIdx >= 0)
                                        ? Beautifier::sliceColorSpans(t.colorSpans, firstFullIdx, runText.size())
                                        : QVector<TextColorSpan>{};
+                piece.boldSpans = (firstFullIdx >= 0)
+                                      ? Beautifier::sliceTextRanges(t.boldSpans, firstFullIdx, runText.size())
+                                      : QVector<TextRange>{};
                 outRemaining.push_back(std::move(piece));
             }
             i = endIdx;
@@ -2002,7 +2005,15 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
         }
     }
 
-    if (newWordHighlights.isEmpty()) {
+    Page before = pg;
+    bool tableHighlighted = false;
+    for (auto& tbl : pg.tables) {
+        if (TableRenderer::applyWordHighlightToTable(tbl, pg.width, dragRect, hlColor)) {
+            tableHighlighted = true;
+        }
+    }
+
+    if (newWordHighlights.isEmpty() && !tableHighlighted) {
         // Highlight handwritten strokes along each stroke's actual contour (never a solid block).
         for (const auto& s : pg.strokes) {
             if (s.layer == 0 || s.isHighlighter || s.points.isEmpty()) {
@@ -2037,11 +2048,10 @@ void CanvasWidget::applyWordHighlight(int pageIdx, QPointF startPos, QPointF end
         }
     }
 
-    if (newWordHighlights.isEmpty() && newStrokeHighlights.isEmpty()) {
+    if (newWordHighlights.isEmpty() && newStrokeHighlights.isEmpty() && !tableHighlighted) {
         return;
     }
 
-    Page before = pg;
     // Replace any pre-existing highlights covering the exact same words or strokes instead of stacking two colors.
     for (const auto& nw : newWordHighlights) {
         const QRectF nwBox = Beautifier::wordHighlightBounds(nw);
@@ -2116,6 +2126,11 @@ void CanvasWidget::removeHighlightsInRect(int pageIdx, QPointF startPos, QPointF
         if (Beautifier::wordHighlightBounds(pg.wordHighlights[wi]).intersects(dragRect)) {
             m_selectedWordHighlightIds.remove(pg.wordHighlights[wi].id);
             pg.wordHighlights.removeAt(wi);
+            removed = true;
+        }
+    }
+    for (auto& tbl : pg.tables) {
+        if (TableRenderer::removeHighlightsInTable(tbl, pg.width, dragRect)) {
             removed = true;
         }
     }

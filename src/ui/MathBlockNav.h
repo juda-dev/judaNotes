@@ -11,6 +11,9 @@ namespace judanotes::mathnav {
 /// Strips an outer `\color{#hex}{...}` wrapper if it encloses the entire string.
 bool stripOuterColorWrapper(QString& text);
 
+/// Strips an outer `\boldsymbol{...}` / `\mathbf{...}` / `\textbf{...}` / `\bm{...}` wrapper if it encloses the entire string.
+bool stripOuterBoldWrapper(QString& text);
+
 /// Returns a safe cursor index for injecting the visual `\caret` marker in live previews.
 int safePreviewInsertionIndex(const QString& raw, int cursorPos);
 
@@ -54,6 +57,9 @@ void wrapSelectionOrAllInDelimiters(QPlainTextEdit* edit, const QString& openDel
 
 /// Applies a per-part color to selection or inserts a `\color{#hex}{\slot}` block.
 void applyPartColor(QPlainTextEdit* edit, const QColor& baseInkColor, const QColor& color);
+
+/// Toggles bold (`\boldsymbol{...}`) on selection or inserts/exits a `\boldsymbol{\slot}` block.
+void toggleBoldOnSelectionOrCursor(QPlainTextEdit* edit);
 
 /// Jumps editor cursor based on a hit-test inside MathPreviewWidget.
 void jumpCursorFromPreviewHit(QPlainTextEdit* edit, const QString& cleanLatex,

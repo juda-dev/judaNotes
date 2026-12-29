@@ -515,6 +515,21 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
                     tObj[QStringLiteral("spans")] = spArr;
                 }
             }
+            if (!t.boldSpans.isEmpty()) {
+                QJsonArray bArr;
+                for (const auto& br : t.boldSpans) {
+                    if (br.length <= 0) {
+                        continue;
+                    }
+                    QJsonObject bObj;
+                    bObj[QStringLiteral("s")] = br.start;
+                    bObj[QStringLiteral("l")] = br.length;
+                    bArr.append(bObj);
+                }
+                if (!bArr.isEmpty()) {
+                    tObj[QStringLiteral("boldSpans")] = bArr;
+                }
+            }
             textsArr.append(tObj);
         }
         pObj[QStringLiteral("texts")] = textsArr;
@@ -645,6 +660,36 @@ bool NotebookIO::saveNotebook(const QString& filePath, const Notebook& nb, QStri
                         spArr.append(so);
                     }
                     co[QStringLiteral("spans")] = spArr;
+                }
+                if (!cell.boldSpans.isEmpty()) {
+                    QJsonArray bArr;
+                    for (const auto& br : cell.boldSpans) {
+                        if (br.length <= 0) continue;
+                        QJsonObject bo;
+                        bo[QStringLiteral("s")] = br.start;
+                        bo[QStringLiteral("l")] = br.length;
+                        bArr.append(bo);
+                    }
+                    if (!bArr.isEmpty()) {
+                        co[QStringLiteral("boldSpans")] = bArr;
+                    }
+                }
+                if (!cell.highlightSpans.isEmpty()) {
+                    QJsonArray hlArr;
+                    for (const auto& hp : cell.highlightSpans) {
+                        if (hp.length <= 0 || !hp.color.isValid()) continue;
+                        QJsonObject ho;
+                        ho[QStringLiteral("s")] = hp.start;
+                        ho[QStringLiteral("l")] = hp.length;
+                        ho[QStringLiteral("c")] = hp.color.name(QColor::HexArgb);
+                        hlArr.append(ho);
+                    }
+                    if (!hlArr.isEmpty()) {
+                        co[QStringLiteral("hlSpans")] = hlArr;
+                    }
+                }
+                if (cell.mathHighlightColor.isValid()) {
+                    co[QStringLiteral("mathHl")] = cell.mathHighlightColor.name(QColor::HexArgb);
                 }
                 cellsArr.append(co);
             }
@@ -821,6 +866,15 @@ static bool parseNotebookJson(const QJsonObject& root,
                     ti.colorSpans.push_back(sp);
                 }
             }
+            for (const auto& bVal : tObj.value(QStringLiteral("boldSpans")).toArray()) {
+                const QJsonObject bObj = bVal.toObject();
+                TextRange br;
+                br.start = bObj.value(QStringLiteral("s")).toInt();
+                br.length = bObj.value(QStringLiteral("l")).toInt();
+                if (br.length > 0) {
+                    ti.boldSpans.push_back(br);
+                }
+            }
             if (!ti.text.isEmpty()) {
                 pg.texts.push_back(std::move(ti));
             }
@@ -915,7 +969,7 @@ static bool parseNotebookJson(const QJsonObject& root,
             tbl.showInnerGrid = tObj.value(QStringLiteral("showInnerGrid")).toBool(true);
             tbl.zebraRows = tObj.value(QStringLiteral("zebraRows")).toBool(false);
             tbl.borderColor = QColor(tObj.value(QStringLiteral("borderColor")).toString(QStringLiteral("#ff334155")));
-            tbl.headerFillColor = QColor(tObj.value(QStringLiteral("headerFillColor")).toString(QStringLiteral("#ffe2e8f0")));
+            tbl.headerFillColor = QColor(tObj.value(QStringLiteral("headerFillColor")).toString(QStringLiteral("#ffbcd8c8")));
             tbl.textColor = QColor(tObj.value(QStringLiteral("textColor")).toString(QStringLiteral("#ff121620")));
             tbl.borderWidth = tObj.value(QStringLiteral("borderWidth")).toDouble(0.9);
             tbl.fontSize = tObj.value(QStringLiteral("fontSize")).toDouble(12.0);
@@ -943,6 +997,31 @@ static bool parseNotebookJson(const QJsonObject& root,
                     sp.color = QColor(so.value(QStringLiteral("c")).toString());
                     if (sp.length > 0 && sp.color.isValid()) {
                         cell.colorSpans.push_back(sp);
+                    }
+                }
+                for (const auto& bVal : co.value(QStringLiteral("boldSpans")).toArray()) {
+                    const QJsonObject bo = bVal.toObject();
+                    TextRange br;
+                    br.start = bo.value(QStringLiteral("s")).toInt();
+                    br.length = bo.value(QStringLiteral("l")).toInt();
+                    if (br.length > 0) {
+                        cell.boldSpans.push_back(br);
+                    }
+                }
+                for (const auto& hVal : co.value(QStringLiteral("hlSpans")).toArray()) {
+                    const QJsonObject ho = hVal.toObject();
+                    TextColorSpan hp;
+                    hp.start = ho.value(QStringLiteral("s")).toInt();
+                    hp.length = ho.value(QStringLiteral("l")).toInt();
+                    hp.color = QColor(ho.value(QStringLiteral("c")).toString());
+                    if (hp.length > 0 && hp.color.isValid()) {
+                        cell.highlightSpans.push_back(hp);
+                    }
+                }
+                if (co.contains(QStringLiteral("mathHl"))) {
+                    const QColor mc(co.value(QStringLiteral("mathHl")).toString());
+                    if (mc.isValid()) {
+                        cell.mathHighlightColor = mc;
                     }
                 }
                 tbl.cells.push_back(std::move(cell));

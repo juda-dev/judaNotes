@@ -28,6 +28,11 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QDockWidget>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemModel>
@@ -40,6 +45,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -111,6 +117,136 @@ protected:
 
 private:
     std::function<void(int)> m_onMiddleClose;
+};
+
+class PageThumbnailListWidget final : public QListWidget {
+public:
+    explicit PageThumbnailListWidget(QWidget* parent = nullptr,
+                                     std::function<void(int, int)> onPageMoved = {})
+        : QListWidget(parent), m_onPageMoved(std::move(onPageMoved)) {
+        setDragEnabled(true);
+        setAcceptDrops(true);
+        setDropIndicatorShown(false);
+        setDragDropMode(QAbstractItemView::DragDrop);
+        setDefaultDropAction(Qt::MoveAction);
+        setSelectionMode(QAbstractItemView::SingleSelection);
+    }
+
+protected:
+    static constexpr const char* kPageMimeType = "application/x-judanotes-page-idx";
+
+    void startDrag(Qt::DropActions /*supportedActions*/) override {
+        QListWidgetItem* item = currentItem();
+        if (!item || count() <= 1) {
+            return;
+        }
+        const int fromIdx = item->data(Qt::UserRole).toInt();
+        auto* mime = new QMimeData();
+        mime->setData(QLatin1String(kPageMimeType), QByteArray::number(fromIdx));
+        auto* drag = new QDrag(this);
+        drag->setMimeData(mime);
+        const QPixmap pm = item->icon().pixmap(QSize(72, 93));
+        if (!pm.isNull()) {
+            drag->setPixmap(pm);
+            drag->setHotSpot(pm.rect().center());
+        }
+        m_dragFromIdx = fromIdx;
+        drag->exec(Qt::MoveAction);
+        m_dragFromIdx = -1;
+        m_dropTargetIdx = -1;
+        viewport()->update();
+    }
+
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (event && event->mimeData() && event->mimeData()->hasFormat(QLatin1String(kPageMimeType))) {
+            event->acceptProposedAction();
+            return;
+        }
+        event->ignore();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        if (!event || !event->mimeData() || !event->mimeData()->hasFormat(QLatin1String(kPageMimeType))) {
+            if (event) event->ignore();
+            return;
+        }
+        const int target = resolveDropIndex(event->position().toPoint());
+        if (target != m_dropTargetIdx) {
+            m_dropTargetIdx = target;
+            viewport()->update();
+        }
+        event->acceptProposedAction();
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent* event) override {
+        m_dropTargetIdx = -1;
+        viewport()->update();
+        QListWidget::dragLeaveEvent(event);
+    }
+
+    void dropEvent(QDropEvent* event) override {
+        const int prevDrop = m_dropTargetIdx;
+        m_dropTargetIdx = -1;
+        viewport()->update();
+        if (!event || !event->mimeData() || !event->mimeData()->hasFormat(QLatin1String(kPageMimeType))) {
+            if (event) event->ignore();
+            return;
+        }
+        bool ok = false;
+        const int fromIdx = event->mimeData()->data(QLatin1String(kPageMimeType)).toInt(&ok);
+        const int toIdx = (prevDrop >= 0) ? prevDrop : resolveDropIndex(event->position().toPoint());
+        event->acceptProposedAction();
+        if (ok && m_onPageMoved && fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+            m_onPageMoved(fromIdx, toIdx);
+        }
+    }
+
+    void paintEvent(QPaintEvent* event) override {
+        QListWidget::paintEvent(event);
+        if (m_dropTargetIdx >= 0 && m_dropTargetIdx < count()) {
+            const QRect r = visualRect(model()->index(m_dropTargetIdx, 0));
+            if (r.isValid()) {
+                QPainter p(viewport());
+                p.setRenderHint(QPainter::Antialiasing, true);
+                const bool after = (m_dragFromIdx >= 0 && m_dropTargetIdx > m_dragFromIdx);
+                const int barX = after ? (r.right() + 2) : (r.left() - 2);
+                p.setPen(QPen(QColor(56, 189, 248), 3.0, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPoint(barX, r.top() + 4), QPoint(barX, r.bottom() - 4));
+                p.setBrush(QColor(56, 189, 248));
+                p.setPen(Qt::NoPen);
+                p.drawEllipse(QPoint(barX, r.top() + 4), 3, 3);
+                p.drawEllipse(QPoint(barX, r.bottom() - 4), 3, 3);
+            }
+        }
+    }
+
+private:
+    int resolveDropIndex(const QPoint& pos) const {
+        if (count() <= 0) {
+            return -1;
+        }
+        const QModelIndex hit = indexAt(pos);
+        if (hit.isValid()) {
+            return hit.row();
+        }
+        // Pick nearest item center when hovering in spacing between thumbnails.
+        int bestIdx = count() - 1;
+        int bestDist = INT_MAX;
+        for (int i = 0; i < count(); ++i) {
+            const QRect r = visualRect(model()->index(i, 0));
+            if (!r.isValid()) continue;
+            const int d = (r.center() - pos).manhattanLength();
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    std::function<void(int, int)> m_onPageMoved;
+    int m_dragFromIdx = -1;
+    int m_dropTargetIdx = -1;
 };
 
 QString normalizeTabPath(const QString& path) {
@@ -922,8 +1058,22 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addWidget(m_cmbFontSize);
 
     tbMain->addSeparator();
-    auto* actAddPg = tbMain->addAction(toolbarIcon(QStringLiteral("page-add"), 16), QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
-    actAddPg->setToolTip(QStringLiteral("Añadir nueva hoja al final del cuaderno"));
+    auto* actAddPg = new QAction(toolbarIcon(QStringLiteral("page-add"), 16), QStringLiteral("+ Hoja"), this);
+    actAddPg->setToolTip(QStringLiteral("Añadir nueva hoja al final (usa ▾ para insertar antes o después de la actual)"));
+    connect(actAddPg, &QAction::triggered, this, &MainWindow::onAddPage);
+    auto* mAddPageOpts = new QMenu(this);
+    mAddPageOpts->addAction(toolbarIcon(QStringLiteral("page-add"), 14), QStringLiteral("Insertar hoja antes de la actual"), this, &MainWindow::onAddPageBefore);
+    mAddPageOpts->addAction(toolbarIcon(QStringLiteral("page-add"), 14), QStringLiteral("Insertar hoja después de la actual"), this, &MainWindow::onAddPageAfter);
+    mAddPageOpts->addSeparator();
+    mAddPageOpts->addAction(toolbarIcon(QStringLiteral("page-add"), 14), QStringLiteral("Añadir hoja al final"), this, &MainWindow::onAddPage);
+    auto* btnAddPgTop = new QToolButton(this);
+    btnAddPgTop->setDefaultAction(actAddPg);
+    btnAddPgTop->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnAddPgTop->setIconSize(QSize(16, 16));
+    btnAddPgTop->setPopupMode(QToolButton::MenuButtonPopup);
+    btnAddPgTop->setMenu(mAddPageOpts);
+    installStylusSafeMenuButton(btnAddPgTop);
+    tbMain->addWidget(btnAddPgTop);
     auto* actDelPg = tbMain->addAction(toolbarIcon(QStringLiteral("page-remove"), 16), QStringLiteral("− Hoja"), this, &MainWindow::onDeletePage);
     actDelPg->setToolTip(QStringLiteral("Eliminar hoja actual"));
 
@@ -2026,26 +2176,91 @@ void MainWindow::setupSidebar() {
 
     auto* rowPgBtns = new QHBoxLayout();
     rowPgBtns->setSpacing(4);
-    auto* btnAddPg = new QPushButton(loadToolbarIcon(QStringLiteral("page-add"), 15), QStringLiteral("Nueva hoja"), tabPages);
+    auto* btnAddPg = new QToolButton(tabPages);
+    btnAddPg->setObjectName(QStringLiteral("btnInsertPageSide"));
+    btnAddPg->setIcon(loadToolbarIcon(QStringLiteral("page-add"), 15));
     btnAddPg->setIconSize(QSize(15, 15));
+    btnAddPg->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnAddPg->setText(QStringLiteral("Insertar"));
+    btnAddPg->setToolTip(QStringLiteral("Insertar nueva hoja después de la actual (usa ▾ para elegir Antes / Después / Final)"));
+    btnAddPg->setPopupMode(QToolButton::MenuButtonPopup);
+    btnAddPg->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* mSideAdd = new QMenu(btnAddPg);
+    mSideAdd->addAction(QStringLiteral("Insertar hoja antes de la actual"), this, &MainWindow::onAddPageBefore);
+    mSideAdd->addAction(QStringLiteral("Insertar hoja después de la actual"), this, &MainWindow::onAddPageAfter);
+    mSideAdd->addSeparator();
+    mSideAdd->addAction(QStringLiteral("Añadir hoja al final"), this, &MainWindow::onAddPage);
+    btnAddPg->setMenu(mSideAdd);
+    installStylusSafeMenuButton(btnAddPg);
+    connect(btnAddPg, &QToolButton::clicked, this, &MainWindow::onAddPageAfter);
+
     auto* btnDelPg = new QPushButton(loadToolbarIcon(QStringLiteral("page-remove"), 15), QStringLiteral("Eliminar"), tabPages);
     btnDelPg->setObjectName(QStringLiteral("btnDeletePageSide"));
     btnDelPg->setIconSize(QSize(15, 15));
-    connect(btnAddPg, &QPushButton::clicked, this, &MainWindow::onAddPage);
     connect(btnDelPg, &QPushButton::clicked, this, &MainWindow::onDeletePage);
     rowPgBtns->addWidget(btnAddPg, 1);
     rowPgBtns->addWidget(btnDelPg, 1);
     pgLayout->addLayout(rowPgBtns);
 
-    m_thumbList = new QListWidget(tabPages);
+    auto* rowPgMove = new QHBoxLayout();
+    rowPgMove->setSpacing(4);
+    m_btnMovePageUp = new QPushButton(QStringLiteral("↑ Subir"), tabPages);
+    m_btnMovePageUp->setObjectName(QStringLiteral("btnMovePageUp"));
+    m_btnMovePageUp->setToolTip(QStringLiteral("Mover la hoja actual una posición antes en el cuaderno"));
+    m_btnMovePageDown = new QPushButton(QStringLiteral("↓ Bajar"), tabPages);
+    m_btnMovePageDown->setObjectName(QStringLiteral("btnMovePageDown"));
+    m_btnMovePageDown->setToolTip(QStringLiteral("Mover la hoja actual una posición después en el cuaderno"));
+    connect(m_btnMovePageUp, &QPushButton::clicked, this, &MainWindow::onMovePageUp);
+    connect(m_btnMovePageDown, &QPushButton::clicked, this, &MainWindow::onMovePageDown);
+    rowPgMove->addWidget(m_btnMovePageUp, 1);
+    rowPgMove->addWidget(m_btnMovePageDown, 1);
+    pgLayout->addLayout(rowPgMove);
+
+    m_thumbList = new PageThumbnailListWidget(tabPages, [this](int fromIdx, int toIdx) {
+        movePage(fromIdx, toIdx);
+    });
+    m_thumbList->setObjectName(QStringLiteral("pageThumbnailList"));
     m_thumbList->setIconSize(QSize(130, 168));
     m_thumbList->setViewMode(QListView::IconMode);
     m_thumbList->setResizeMode(QListView::Adjust);
-    m_thumbList->setMovement(QListView::Static);
     m_thumbList->setSpacing(8);
+    m_thumbList->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_thumbList->setToolTip(QStringLiteral("Arrastra una hoja para reordenarla o haz clic derecho para insertar en medio"));
     connect(m_thumbList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const int idx = item->data(Qt::UserRole).toInt();
         m_canvas->jumpToPage(idx);
+    });
+    connect(m_thumbList, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        Notebook* nb = currentNotebookPtr();
+        if (!nb) return;
+        QListWidgetItem* item = m_thumbList->itemAt(pos);
+        const int targetIdx = item ? item->data(Qt::UserRole).toInt() : m_canvas->currentPageIndex();
+        const int count = nb->pages.size();
+        QMenu ctx(m_thumbList);
+        ctx.addAction(loadToolbarIcon(QStringLiteral("page-add"), 14),
+                      QStringLiteral("Insertar hoja antes de Pág %1").arg(targetIdx + 1),
+                      this, [this, targetIdx]() { insertPageAt(targetIdx); });
+        ctx.addAction(loadToolbarIcon(QStringLiteral("page-add"), 14),
+                      QStringLiteral("Insertar hoja después de Pág %1").arg(targetIdx + 1),
+                      this, [this, targetIdx]() { insertPageAt(targetIdx + 1); });
+        ctx.addAction(loadToolbarIcon(QStringLiteral("page-add"), 14),
+                      QStringLiteral("Añadir hoja al final"),
+                      this, &MainWindow::onAddPage);
+        ctx.addSeparator();
+        auto* actUp = ctx.addAction(QStringLiteral("↑ Mover arriba"), this, [this, targetIdx]() {
+            movePage(targetIdx, targetIdx - 1);
+        });
+        actUp->setEnabled(targetIdx > 0);
+        auto* actDn = ctx.addAction(QStringLiteral("↓ Mover abajo"), this, [this, targetIdx]() {
+            movePage(targetIdx, targetIdx + 1);
+        });
+        actDn->setEnabled(targetIdx < count - 1);
+        ctx.addSeparator();
+        auto* actDel = ctx.addAction(loadToolbarIcon(QStringLiteral("page-remove"), 14),
+                                     QStringLiteral("Eliminar Pág %1").arg(targetIdx + 1),
+                                     this, [this, targetIdx]() { deletePageAt(targetIdx); });
+        actDel->setEnabled(count > 1);
+        ctx.exec(m_thumbList->viewport()->mapToGlobal(pos));
     });
     pgLayout->addWidget(m_thumbList, 1);
     const int idxTabPg = m_sidebarTabs->addTab(tabPages, loadToolbarIcon(QStringLiteral("pages-tab"), 14), QStringLiteral("Páginas"));
@@ -3391,25 +3606,44 @@ void MainWindow::onExportPdf() {
     }
 }
 
-void MainWindow::onAddPage() {
+void MainWindow::insertPageAt(int insertIndex) {
     m_canvas->commitInlineTextEdit();
     Notebook* nb = currentNotebookPtr();
     if (!nb) {
         return;
     }
+    const int oldCount = nb->pages.size();
+    const int clamped = std::clamp(insertIndex, 0, oldCount);
     Page pg;
     pg.background = BackgroundKind::Blank;
-    if (!nb->pages.isEmpty()) {
-        const int cur = std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(nb->pages.size()) - 1);
-        pg.background = nb->pages[cur].background;
+    if (oldCount > 0) {
+        const int refIdx = std::clamp(clamped > 0 ? clamped - 1 : 0, 0, oldCount - 1);
+        pg.background = nb->pages[refIdx].background;
     }
-    nb->pages.push_back(std::move(pg));
+    if (m_builderMode != BuilderMode::None && m_builderPageIdx >= clamped) {
+        ++m_builderPageIdx;
+    }
+    nb->pages.insert(clamped, std::move(pg));
+    if (clamped < oldCount) {
+        if (auto* tab = activeTab(); tab && tab->undoStack) {
+            tab->undoStack->clear();
+        }
+    }
+    if (auto* tab = activeTab(); tab && tab->notebook.get() == nb && tab->thumbsValid &&
+        tab->cachedThumbnails.size() == oldCount) {
+        tab->cachedThumbnails.insert(clamped, m_canvas->renderThumbnail(clamped, QSize(128, 165)));
+    } else if (auto* tab = activeTab()) {
+        tab->thumbsValid = false;
+    }
     markActiveTabModified();
     m_canvas->refreshAllPages();
-    m_canvas->jumpToPage(nb->pages.size() - 1);
+    m_canvas->jumpToPage(clamped);
+    refreshThumbnails();
+    syncPageInspector();
+    showFooterMessage(QStringLiteral("Nueva hoja insertada en Pág %1.").arg(clamped + 1), 2600);
 }
 
-void MainWindow::onDeletePage() {
+void MainWindow::deletePageAt(int index) {
     m_canvas->commitInlineTextEdit();
     Notebook* nb = currentNotebookPtr();
     if (!nb) {
@@ -3419,14 +3653,114 @@ void MainWindow::onDeletePage() {
         QMessageBox::information(this, QStringLiteral("Aviso"), QStringLiteral("El cuaderno debe tener al menos una hoja."));
         return;
     }
-    const int idx = m_canvas->currentPageIndex();
-    if (idx < 0 || idx >= nb->pages.size()) {
+    if (index < 0 || index >= nb->pages.size()) {
         return;
     }
-    nb->pages.removeAt(idx);
+    if (m_builderMode != BuilderMode::None && m_builderPageIdx > index) {
+        --m_builderPageIdx;
+    } else if (m_builderMode != BuilderMode::None && m_builderPageIdx == index) {
+        exitBuilderMode();
+    }
+    nb->pages.removeAt(index);
+    if (auto* tab = activeTab(); tab && tab->undoStack) {
+        tab->undoStack->clear();
+    }
+    if (auto* tab = activeTab(); tab && tab->notebook.get() == nb && tab->thumbsValid &&
+        index < tab->cachedThumbnails.size()) {
+        tab->cachedThumbnails.removeAt(index);
+    } else if (auto* tab = activeTab()) {
+        tab->thumbsValid = false;
+    }
     markActiveTabModified();
     m_canvas->refreshAllPages();
-    m_canvas->jumpToPage(std::min(idx, static_cast<int>(nb->pages.size()) - 1));
+    m_canvas->jumpToPage(std::min(index, static_cast<int>(nb->pages.size()) - 1));
+    refreshThumbnails();
+    syncPageInspector();
+}
+
+void MainWindow::movePage(int fromIndex, int toIndex) {
+    m_canvas->commitInlineTextEdit();
+    Notebook* nb = currentNotebookPtr();
+    if (!nb || nb->pages.size() <= 1) {
+        return;
+    }
+    const int n = nb->pages.size();
+    if (fromIndex < 0 || fromIndex >= n || toIndex < 0 || toIndex >= n || fromIndex == toIndex) {
+        return;
+    }
+    nb->pages.move(fromIndex, toIndex);
+    if (m_builderMode != BuilderMode::None) {
+        if (m_builderPageIdx == fromIndex) {
+            m_builderPageIdx = toIndex;
+        } else if (fromIndex < m_builderPageIdx && toIndex >= m_builderPageIdx) {
+            --m_builderPageIdx;
+        } else if (fromIndex > m_builderPageIdx && toIndex <= m_builderPageIdx) {
+            ++m_builderPageIdx;
+        }
+    }
+    if (auto* tab = activeTab(); tab && tab->undoStack) {
+        tab->undoStack->clear();
+    }
+    if (auto* tab = activeTab(); tab && tab->notebook.get() == nb && tab->thumbsValid &&
+        tab->cachedThumbnails.size() == n) {
+        tab->cachedThumbnails.move(fromIndex, toIndex);
+    } else if (auto* tab = activeTab()) {
+        tab->thumbsValid = false;
+    }
+    markActiveTabModified();
+    m_canvas->refreshAllPages();
+    m_canvas->jumpToPage(toIndex);
+    refreshThumbnails();
+    syncPageInspector();
+    showFooterMessage(QStringLiteral("Hoja movida a posición %1 de %2.").arg(toIndex + 1).arg(n), 2600);
+}
+
+void MainWindow::onAddPage() {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    insertPageAt(nb->pages.size());
+}
+
+void MainWindow::onAddPageBefore() {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    const int cur = std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(nb->pages.size()));
+    insertPageAt(cur);
+}
+
+void MainWindow::onAddPageAfter() {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) {
+        return;
+    }
+    const int cur = nb->pages.isEmpty()
+                        ? 0
+                        : std::clamp(m_canvas->currentPageIndex(), 0, static_cast<int>(nb->pages.size()) - 1) + 1;
+    insertPageAt(cur);
+}
+
+void MainWindow::onMovePageUp() {
+    const int cur = m_canvas->currentPageIndex();
+    if (cur > 0) {
+        movePage(cur, cur - 1);
+    }
+}
+
+void MainWindow::onMovePageDown() {
+    Notebook* nb = currentNotebookPtr();
+    if (!nb) return;
+    const int cur = m_canvas->currentPageIndex();
+    if (cur >= 0 && cur < nb->pages.size() - 1) {
+        movePage(cur, cur + 1);
+    }
+}
+
+void MainWindow::onDeletePage() {
+    deletePageAt(m_canvas->currentPageIndex());
 }
 
 void MainWindow::onChangePageBackground(int idx) {
@@ -3677,6 +4011,12 @@ void MainWindow::syncPageInspector() {
     if (m_thumbList && cur >= 0 && cur < m_thumbList->count() && m_thumbList->currentRow() != cur) {
         const QSignalBlocker blocker(m_thumbList);
         m_thumbList->setCurrentRow(cur);
+    }
+    if (m_btnMovePageUp) {
+        m_btnMovePageUp->setEnabled(nb && cur > 0);
+    }
+    if (m_btnMovePageDown) {
+        m_btnMovePageDown->setEnabled(nb && cur < total - 1);
     }
     m_updatingUi = false;
 }

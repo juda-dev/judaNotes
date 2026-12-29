@@ -843,8 +843,27 @@ QVector<TextColorSpan> Beautifier::sliceColorSpans(const QVector<TextColorSpan>&
     return out;
 }
 
+QVector<TextRange> Beautifier::sliceTextRanges(const QVector<TextRange>& spans, int start, int length) {
+    QVector<TextRange> out;
+    if (length <= 0 || spans.isEmpty()) {
+        return out;
+    }
+    const int end = start + length;
+    for (const auto& sp : spans) {
+        if (sp.length <= 0) {
+            continue;
+        }
+        const int s0 = std::max(start, sp.start);
+        const int s1 = std::min(end, sp.start + sp.length);
+        if (s1 > s0) {
+            out.push_back({s0 - start, s1 - s0});
+        }
+    }
+    return out;
+}
+
 void Beautifier::renderRichTextItem(QPainter& p, const TextItem& t, const QFont& font, double maxW) {
-    if (t.colorSpans.isEmpty()) {
+    if (t.colorSpans.isEmpty() && t.boldSpans.isEmpty()) {
         p.setPen(t.color);
         p.setFont(font);
         p.drawText(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
@@ -883,6 +902,20 @@ void Beautifier::renderRichTextItem(QPainter& p, const TextItem& t, const QFont&
                     formats.push_back(fr);
                 }
             }
+            for (const auto& br : t.boldSpans) {
+                if (br.length <= 0) {
+                    continue;
+                }
+                const int s0 = std::max(offset, br.start);
+                const int s1 = std::min(offset + paraLen, br.start + br.length);
+                if (s1 > s0) {
+                    QTextLayout::FormatRange fr;
+                    fr.start = s0 - offset;
+                    fr.length = s1 - s0;
+                    fr.format.setFontWeight(QFont::Bold);
+                    formats.push_back(fr);
+                }
+            }
             if (!formats.isEmpty()) {
                 layout.setFormats(formats);
             }
@@ -895,7 +928,7 @@ void Beautifier::renderRichTextItem(QPainter& p, const TextItem& t, const QFont&
                 }
                 line.setLineWidth(maxW);
                 line.setPosition(QPointF(0.0, curY - t.pos.y()));
-                curY += lineSpacing;
+                curY += std::max(lineSpacing, line.height());
             }
             layout.endLayout();
             layout.draw(&p, t.pos);
@@ -908,6 +941,52 @@ void Beautifier::renderRichTextItem(QPainter& p, const TextItem& t, const QFont&
 }
 
 QRectF Beautifier::richTextItemBounds(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW) {
+    if (!t.boldSpans.isEmpty()) {
+        double totalH = 0.0;
+        double maxLineW = 0.0;
+        const QFontMetricsF fm(font, device);
+        const double lineSpacing = fm.lineSpacing();
+        QTextOption opt;
+        opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        int offset = 0;
+        for (const QString& para : t.text.split(QLatin1Char('\n'))) {
+            const int paraLen = para.size();
+            if (paraLen > 0) {
+                QTextLayout layout(para, font, device);
+                layout.setTextOption(opt);
+                QList<QTextLayout::FormatRange> formats;
+                for (const auto& br : t.boldSpans) {
+                    if (br.length <= 0) continue;
+                    const int s0 = std::max(offset, br.start);
+                    const int s1 = std::min(offset + paraLen, br.start + br.length);
+                    if (s1 > s0) {
+                        QTextLayout::FormatRange fr;
+                        fr.start = s0 - offset;
+                        fr.length = s1 - s0;
+                        fr.format.setFontWeight(QFont::Bold);
+                        formats.push_back(fr);
+                    }
+                }
+                if (!formats.isEmpty()) {
+                    layout.setFormats(formats);
+                }
+                layout.beginLayout();
+                while (true) {
+                    QTextLine line = layout.createLine();
+                    if (!line.isValid()) break;
+                    line.setLineWidth(maxW);
+                    line.setPosition(QPointF(0.0, totalH));
+                    maxLineW = std::max(maxLineW, line.naturalTextWidth());
+                    totalH += std::max(lineSpacing, line.height());
+                }
+                layout.endLayout();
+            } else {
+                totalH += lineSpacing;
+            }
+            offset += paraLen + 1;
+        }
+        return QRectF(t.pos.x(), t.pos.y(), std::max(8.0, maxLineW), std::max(fm.height(), totalH));
+    }
     const QFontMetricsF fm(font, device);
     QRectF br = fm.boundingRect(QRectF(t.pos.x(), t.pos.y(), maxW, 600.0), Qt::TextWordWrap, t.text);
     if (br.width() < 4.0) {

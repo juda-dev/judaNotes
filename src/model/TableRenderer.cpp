@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QPen>
+#include <QRegularExpression>
 #include <QTextLayout>
 #include <QTextOption>
 #include <algorithm>
@@ -35,7 +36,29 @@ QFont makeTableFont(const QString& family, double ptSize, bool isHeader, const Q
     return f;
 }
 
-double measureWrappedTextHeight(const QString& text, const QFont& font, double maxInnerW) {
+QList<QTextLayout::FormatRange> buildParaBoldFormats(const QVector<TextRange>& boldSpans,
+                                                    int offset,
+                                                    int paraLen) {
+    QList<QTextLayout::FormatRange> formats;
+    for (const auto& br : boldSpans) {
+        if (br.length <= 0) continue;
+        const int s0 = std::max(offset, br.start);
+        const int s1 = std::min(offset + paraLen, br.start + br.length);
+        if (s1 > s0) {
+            QTextLayout::FormatRange fr;
+            fr.start = s0 - offset;
+            fr.length = s1 - s0;
+            fr.format.setFontWeight(QFont::Bold);
+            formats.push_back(fr);
+        }
+    }
+    return formats;
+}
+
+double measureWrappedTextHeight(const QString& text,
+                                const QFont& font,
+                                double maxInnerW,
+                                const QVector<TextRange>& boldSpans = {}) {
     const QFontMetricsF fm(font, &dpi72RefDevice());
     const double lineH = std::max(9.0, fm.lineSpacing());
     if (text.isEmpty()) {
@@ -45,14 +68,23 @@ double measureWrappedTextHeight(const QString& text, const QFont& font, double m
     QTextOption opt;
     opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     double totalH = 0.0;
+    int offset = 0;
     const QStringList paras = text.split(QLatin1Char('\n'));
     for (const QString& para : paras) {
-        if (para.isEmpty()) {
+        const int paraLen = para.size();
+        if (paraLen == 0) {
             totalH += lineH;
+            ++offset;
             continue;
         }
         QTextLayout layout(para, font, &dpi72RefDevice());
         layout.setTextOption(opt);
+        if (!boldSpans.isEmpty()) {
+            const auto fmts = buildParaBoldFormats(boldSpans, offset, paraLen);
+            if (!fmts.isEmpty()) {
+                layout.setFormats(fmts);
+            }
+        }
         layout.beginLayout();
         while (true) {
             QTextLine line = layout.createLine();
@@ -62,13 +94,37 @@ double measureWrappedTextHeight(const QString& text, const QFont& font, double m
             totalH += std::max(lineH, line.height());
         }
         layout.endLayout();
+        offset += paraLen + 1;
     }
     return std::max(lineH, totalH);
 }
 
-double measureNaturalTextWidth(const QString& text, const QFont& font) {
+double measureNaturalTextWidth(const QString& text,
+                               const QFont& font,
+                               const QVector<TextRange>& boldSpans = {}) {
     if (text.isEmpty()) {
         return 0.0;
+    }
+    if (!boldSpans.isEmpty()) {
+        double maxW = 0.0;
+        int offset = 0;
+        for (const QString& para : text.split(QLatin1Char('\n'))) {
+            const int paraLen = para.size();
+            if (paraLen > 0) {
+                QTextLayout layout(para, font, &dpi72RefDevice());
+                const auto fmts = buildParaBoldFormats(boldSpans, offset, paraLen);
+                if (!fmts.isEmpty()) layout.setFormats(fmts);
+                layout.beginLayout();
+                QTextLine line = layout.createLine();
+                if (line.isValid()) {
+                    line.setLineWidth(100000.0);
+                    maxW = std::max(maxW, line.naturalTextWidth());
+                }
+                layout.endLayout();
+            }
+            offset += paraLen + 1;
+        }
+        return maxW;
     }
     const QFontMetricsF fm(font, &dpi72RefDevice());
     double maxW = 0.0;
@@ -78,16 +134,37 @@ double measureNaturalTextWidth(const QString& text, const QFont& font) {
     return maxW;
 }
 
-double measureMinWordWidth(const QString& text, const QFont& font) {
+double measureMinWordWidth(const QString& text,
+                           const QFont& font,
+                           const QVector<TextRange>& boldSpans = {}) {
     if (text.isEmpty()) {
         return 0.0;
     }
     const QFontMetricsF fm(font, &dpi72RefDevice());
+    QFont boldFont = font;
+    boldFont.setWeight(QFont::Bold);
+    const QFontMetricsF fmBold(boldFont, &dpi72RefDevice());
     double maxWordW = 0.0;
+    int offset = 0;
     for (const QString& para : text.split(QLatin1Char('\n'))) {
-        for (const QString& word : para.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-            maxWordW = std::max(maxWordW, fm.horizontalAdvance(word));
+        int i = 0;
+        while (i < para.size()) {
+            while (i < para.size() && para.at(i).isSpace()) ++i;
+            const int ws = i;
+            while (i < para.size() && !para.at(i).isSpace()) ++i;
+            if (i > ws) {
+                bool anyBold = false;
+                for (const auto& br : boldSpans) {
+                    if (br.length > 0 && br.start < offset + i && br.start + br.length > offset + ws) {
+                        anyBold = true;
+                        break;
+                    }
+                }
+                const QString word = para.mid(ws, i - ws);
+                maxWordW = std::max(maxWordW, (anyBold ? fmBold : fm).horizontalAdvance(word));
+            }
         }
+        offset += para.size() + 1;
     }
     return maxWordW;
 }
@@ -106,6 +183,8 @@ void drawRichTextInRect(QPainter& p,
                         const QRectF& innerRect,
                         const QString& text,
                         const QVector<TextColorSpan>& spans,
+                        const QVector<TextRange>& boldSpans,
+                        const QVector<TextColorSpan>& highlightSpans,
                         const QColor& baseColor,
                         const QFont& devFont,
                         Qt::AlignmentFlag hAlign,
@@ -115,6 +194,8 @@ void drawRichTextInRect(QPainter& p,
     }
     const QFontMetricsF fm(devFont, p.device());
     const double lineH = std::max(8.0, fm.lineSpacing());
+    const double glyphTopOff = std::max(0.0, fm.ascent() - fm.capHeight() * 1.15);
+    const double glyphBotOff = fm.ascent() + fm.descent() * 0.55;
     QTextOption opt;
     opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     opt.setAlignment(hAlign);
@@ -123,7 +204,7 @@ void drawRichTextInRect(QPainter& p,
     double curY = innerRect.top() + std::max(0.0, (innerRect.height() - contentHeight) * 0.5);
 
     p.save();
-    p.setClipRect(innerRect.adjusted(-1.0, -1.0, 1.0, 1.0), Qt::IntersectClip);
+    p.setClipRect(innerRect.adjusted(-2.5, -2.0, 2.5, 2.0), Qt::IntersectClip);
     p.setFont(devFont);
     p.setPen(baseColor);
 
@@ -152,6 +233,18 @@ void drawRichTextInRect(QPainter& p,
                 formats.push_back(fr);
             }
         }
+        for (const auto& br : boldSpans) {
+            if (br.length <= 0) continue;
+            const int s0 = std::max(offset, br.start);
+            const int s1 = std::min(offset + paraLen, br.start + br.length);
+            if (s1 > s0) {
+                QTextLayout::FormatRange fr;
+                fr.start = s0 - offset;
+                fr.length = s1 - s0;
+                fr.format.setFontWeight(QFont::Bold);
+                formats.push_back(fr);
+            }
+        }
         if (!formats.isEmpty()) {
             layout.setFormats(formats);
         }
@@ -166,6 +259,35 @@ void drawRichTextInRect(QPainter& p,
             localY += std::max(lineH, line.height());
         }
         layout.endLayout();
+
+        // Draw soft highlighter bands directly behind highlighted words/letters before drawing glyphs.
+        if (!highlightSpans.isEmpty()) {
+            p.save();
+            p.setPen(Qt::NoPen);
+            for (int li = 0; li < layout.lineCount(); ++li) {
+                const QTextLine line = layout.lineAt(li);
+                const int ls = offset + line.textStart();
+                const int le = ls + line.textLength();
+                const double lineTopY = curY + line.position().y();
+                for (const auto& hp : highlightSpans) {
+                    if (!hp.color.isValid() || hp.length <= 0) continue;
+                    const int s0 = std::max(ls, hp.start);
+                    const int s1 = std::min(le, hp.start + hp.length);
+                    if (s1 <= s0) continue;
+                    const double x0 = innerRect.left() + line.cursorToX(s0 - offset);
+                    const double x1 = innerRect.left() + line.cursorToX(s1 - offset);
+                    QColor hc = hp.color;
+                    hc.setAlpha(156);
+                    p.setBrush(hc);
+                    const QRectF hr(std::min(x0, x1) - 1.5,
+                                    lineTopY + glyphTopOff - 1.0,
+                                    std::max(4.0, std::abs(x1 - x0) + 3.0),
+                                    std::max(8.0, glyphBotOff - glyphTopOff + 2.0));
+                    p.drawRoundedRect(hr, 2.8, 2.8);
+                }
+            }
+            p.restore();
+        }
 
         layout.draw(&p, QPointF(innerRect.left(), curY));
         curY += localY;
@@ -194,7 +316,7 @@ TableItem TableRenderer::makeDefaultTable(int rows,
     t.showInnerGrid = true;
     t.zebraRows = false;
     t.borderColor = QColor(51, 65, 85);
-    t.headerFillColor = QColor(226, 232, 240);
+    t.headerFillColor = QColor(188, 216, 200);  // Soft Salvia fresca green
     t.borderWidth = 0.9;
     t.cellPadX = 6.5;
     t.cellPadY = 4.5;
@@ -345,8 +467,8 @@ TableLayout TableRenderer::computeLayout(const TableItem& table, double pageWidt
                 colMin = std::max(colMin, std::min(cw, std::max(hardMinColW, 38.0)));
             } else {
                 const QFont f = makeTableFont(fam, cfs, isHdr, &dpi72RefDevice());
-                const double w = measureNaturalTextWidth(cell.text, f) + 2.0 * padX + 6.0;
-                const double mw = std::min(w, std::max(hardMinColW, measureMinWordWidth(cell.text, f) + 2.0 * padX + 4.0));
+                const double w = measureNaturalTextWidth(cell.text, f, cell.boldSpans) + 2.0 * padX + 6.0;
+                const double mw = std::min(w, std::max(hardMinColW, measureMinWordWidth(cell.text, f, cell.boldSpans) + 2.0 * padX + 4.0));
                 if (!cell.text.isEmpty()) {
                     colNat = std::max(colNat, w);
                     colMin = std::max(colMin, mw);
@@ -449,7 +571,7 @@ TableLayout TableRenderer::computeLayout(const TableItem& table, double pageWidt
                 rh = std::max(rh, mb.height() * ms + 2.0 * padY + 2.0);
             } else {
                 const QFont f = makeTableFont(fam, cfs, isHdr, &dpi72RefDevice());
-                const double th = measureWrappedTextHeight(cell.text, f, innerW);
+                const double th = measureWrappedTextHeight(cell.text, f, innerW, cell.boldSpans);
                 rh = std::max(rh, th + 2.0 * padY);
             }
         }
@@ -526,7 +648,7 @@ void TableRenderer::render(QPainter& p,
     for (int r = 0; r < lay.rows; ++r) {
         const QRectF rowRect(0.0, lay.rowOffsets[r], unscaledW, lay.rowHeights[r]);
         if (table.headerRow && r == 0) {
-            const QColor hf = table.headerFillColor.isValid() ? table.headerFillColor : QColor(226, 232, 240);
+            const QColor hf = table.headerFillColor.isValid() ? table.headerFillColor : QColor(188, 216, 200);
             p.fillRect(rowRect, hf);
         } else if (table.zebraRows && (r % 2 == 0)) {
             p.fillRect(rowRect, QColor(241, 245, 249, 190));
@@ -577,7 +699,14 @@ void TableRenderer::render(QPainter& p,
                 const double dy = inner.top() + (inner.height() - drawH) * 0.5;
 
                 p.save();
-                p.setClipRect(inner.adjusted(-2.0, -2.0, 2.0, 2.0), Qt::IntersectClip);
+                p.setClipRect(inner.adjusted(-2.5, -2.0, 2.5, 2.0), Qt::IntersectClip);
+                if (cell.mathHighlightColor.isValid()) {
+                    QColor hc = cell.mathHighlightColor;
+                    hc.setAlpha(156);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(hc);
+                    p.drawRoundedRect(QRectF(dx - 2.0, dy - 1.5, drawW + 4.0, drawH + 3.0), 3.0, 3.0);
+                }
                 p.translate(dx, dy);
                 p.scale(ms, ms);
                 p.translate(-mb.topLeft());
@@ -585,11 +714,11 @@ void TableRenderer::render(QPainter& p,
                 p.restore();
             } else {
                 const QFont refFont = makeTableFont(fam, cfs, isHdr, &dpi72RefDevice());
-                const double ch = measureWrappedTextHeight(cell.text, refFont, inner.width());
+                const double ch = measureWrappedTextHeight(cell.text, refFont, inner.width(), cell.boldSpans);
                 const QFont devFont = makeTableFont(fam, cfs, isHdr, p.device());
                 const Qt::AlignmentFlag ha = static_cast<Qt::AlignmentFlag>(
                     (cell.hAlign == Qt::AlignHCenter || cell.hAlign == Qt::AlignRight) ? cell.hAlign : Qt::AlignLeft);
-                drawRichTextInRect(p, inner, cell.text, cell.colorSpans, baseCol, devFont, ha, ch);
+                drawRichTextInRect(p, inner, cell.text, cell.colorSpans, cell.boldSpans, cell.highlightSpans, baseCol, devFont, ha, ch);
             }
         }
     }
@@ -641,6 +770,259 @@ void TableRenderer::render(QPainter& p,
     }
 
     p.restore();
+}
+
+bool TableRenderer::applyWordHighlightToTable(TableItem& table,
+                                              double pageWidth,
+                                              const QRectF& dragRect,
+                                              const QColor& hlColor) {
+    if (!hlColor.isValid()) {
+        return false;
+    }
+    const TableLayout lay = computeLayout(table, pageWidth);
+    if (lay.rows <= 0 || lay.cols <= 0) {
+        return false;
+    }
+    const QRectF tblBox(table.pos.x(), table.pos.y(), lay.totalWidth, lay.totalHeight);
+    if (!tblBox.intersects(dragRect)) {
+        return false;
+    }
+
+    const double baseFs = std::clamp(table.fontSize > 0.0 ? table.fontSize : 12.0, 6.0, 36.0);
+    const double padX = std::clamp(table.cellPadX, 2.0, 18.0);
+    const double padY = std::clamp(table.cellPadY, 2.0, 16.0);
+    const QString fam = table.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : table.fontFamily;
+    bool changed = false;
+
+    for (int r = 0; r < lay.rows; ++r) {
+        const bool isHdr = table.headerRow && (r == 0);
+        for (int c = 0; c < lay.cols; ++c) {
+            const QRectF scaledCellRect = lay.cellRects[r * lay.cols + c];
+            if (!scaledCellRect.intersects(dragRect)) {
+                continue;
+            }
+            TableCell& cell = cellAt(table, r, c);
+            if (cell.text.trimmed().isEmpty()) {
+                continue;
+            }
+            const double cfs = (cell.fontSize > 0.0) ? cell.fontSize : baseFs;
+            const QRectF localCell(lay.colOffsets[c], lay.rowOffsets[r], lay.colWidths[c], lay.rowHeights[r]);
+            const QRectF inner = localCell.adjusted(padX, padY, -padX, -padY);
+            if (inner.width() <= 2.0 || inner.height() <= 2.0) {
+                continue;
+            }
+            if (cell.kind == TableCellKind::Math) {
+                const MathItem mi = makeCellMathItem(table, cell, cfs);
+                const QRectF mb = MathLayout::bounds(mi);
+                const double ms = lay.cellMathScale[r * lay.cols + c];
+                const double drawW = mb.width() * ms;
+                const double drawH = mb.height() * ms;
+                double dx = inner.left();
+                if (cell.hAlign == Qt::AlignHCenter) dx = inner.left() + (inner.width() - drawW) * 0.5;
+                else if (cell.hAlign == Qt::AlignRight) dx = inner.right() - drawW;
+                const double dy = inner.top() + (inner.height() - drawH) * 0.5;
+                const QRectF mathPageRect(table.pos.x() + (dx - 2.0) * lay.scale,
+                                          table.pos.y() + (dy - 1.5) * lay.scale,
+                                          (drawW + 4.0) * lay.scale,
+                                          (drawH + 3.0) * lay.scale);
+                if (mathPageRect.intersects(dragRect) || scaledCellRect.contains(dragRect.center())) {
+                    cell.mathHighlightColor = hlColor;
+                    changed = true;
+                }
+                continue;
+            }
+
+            // Text cell: hit-test words with the exact same QTextLayout geometry used for rendering.
+            const QFont refFont = makeTableFont(fam, cfs, isHdr, &dpi72RefDevice());
+            const double ch = measureWrappedTextHeight(cell.text, refFont, inner.width(), cell.boldSpans);
+            const QFontMetricsF fm(refFont, &dpi72RefDevice());
+            const double lineH = std::max(8.0, fm.lineSpacing());
+            const double glyphTopOff = std::max(0.0, fm.ascent() - fm.capHeight() * 1.15);
+            const double glyphBotOff = fm.ascent() + fm.descent() * 0.55;
+            const Qt::AlignmentFlag ha = static_cast<Qt::AlignmentFlag>(
+                (cell.hAlign == Qt::AlignHCenter || cell.hAlign == Qt::AlignRight) ? cell.hAlign : Qt::AlignLeft);
+            QTextOption opt;
+            opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            opt.setAlignment(ha);
+            double curY = inner.top() + std::max(0.0, (inner.height() - ch) * 0.5);
+            int offset = 0;
+            static const QRegularExpression wordRe(QStringLiteral("\\S+"));
+            for (const QString& para : cell.text.split(QLatin1Char('\n'))) {
+                const int paraLen = para.size();
+                if (paraLen == 0) {
+                    curY += lineH;
+                    ++offset;
+                    continue;
+                }
+                QTextLayout layout(para, refFont, &dpi72RefDevice());
+                layout.setTextOption(opt);
+                if (!cell.boldSpans.isEmpty()) {
+                    const auto fmts = buildParaBoldFormats(cell.boldSpans, offset, paraLen);
+                    if (!fmts.isEmpty()) layout.setFormats(fmts);
+                }
+                layout.beginLayout();
+                double localY = 0.0;
+                while (true) {
+                    QTextLine line = layout.createLine();
+                    if (!line.isValid()) break;
+                    line.setLineWidth(std::max(8.0, inner.width()));
+                    line.setPosition(QPointF(0.0, localY));
+                    localY += std::max(lineH, line.height());
+                }
+                layout.endLayout();
+
+                for (int li = 0; li < layout.lineCount(); ++li) {
+                    const QTextLine line = layout.lineAt(li);
+                    const double lineTopY = curY + line.position().y();
+                    const QString lineTxt = para.mid(line.textStart(), line.textLength());
+                    auto it = wordRe.globalMatch(lineTxt);
+                    while (it.hasNext()) {
+                        const auto m = it.next();
+                        const int localS = line.textStart() + m.capturedStart();
+                        const int localE = localS + m.capturedLength();
+                        const double wx0 = inner.left() + line.cursorToX(localS);
+                        const double wx1 = inner.left() + line.cursorToX(localE);
+                        const QRectF wordPageRect(
+                            table.pos.x() + std::min(wx0, wx1) * lay.scale,
+                            table.pos.y() + (lineTopY + glyphTopOff) * lay.scale,
+                            std::max(4.0, std::abs(wx1 - wx0) * lay.scale),
+                            std::max(8.0, (glyphBotOff - glyphTopOff) * lay.scale));
+                        if (!wordPageRect.intersects(dragRect)) {
+                            continue;
+                        }
+                        const int absS = offset + localS;
+                        const int absLen = localE - localS;
+                        // Replace any pre-existing highlight overlapping this word so colors never stack darkly.
+                        for (int hi = cell.highlightSpans.size() - 1; hi >= 0; --hi) {
+                            const auto& ex = cell.highlightSpans[hi];
+                            if (ex.start < absS + absLen && ex.start + ex.length > absS) {
+                                cell.highlightSpans.removeAt(hi);
+                            }
+                        }
+                        cell.highlightSpans.push_back({absS, absLen, hlColor});
+                        changed = true;
+                    }
+                }
+                curY += localY;
+                offset += paraLen + 1;
+            }
+        }
+    }
+    return changed;
+}
+
+bool TableRenderer::removeHighlightsInTable(TableItem& table,
+                                            double pageWidth,
+                                            const QRectF& dragRect) {
+    const TableLayout lay = computeLayout(table, pageWidth);
+    if (lay.rows <= 0 || lay.cols <= 0) {
+        return false;
+    }
+    const QRectF tblBox(table.pos.x(), table.pos.y(), lay.totalWidth, lay.totalHeight);
+    if (!tblBox.intersects(dragRect)) {
+        return false;
+    }
+
+    const double baseFs = std::clamp(table.fontSize > 0.0 ? table.fontSize : 12.0, 6.0, 36.0);
+    const double padX = std::clamp(table.cellPadX, 2.0, 18.0);
+    const double padY = std::clamp(table.cellPadY, 2.0, 16.0);
+    const QString fam = table.fontFamily.isEmpty() ? QStringLiteral("Coming Soon") : table.fontFamily;
+    bool changed = false;
+
+    for (int r = 0; r < lay.rows; ++r) {
+        const bool isHdr = table.headerRow && (r == 0);
+        for (int c = 0; c < lay.cols; ++c) {
+            const QRectF scaledCellRect = lay.cellRects[r * lay.cols + c];
+            if (!scaledCellRect.intersects(dragRect)) {
+                continue;
+            }
+            TableCell& cell = cellAt(table, r, c);
+            if (cell.kind == TableCellKind::Math) {
+                if (cell.mathHighlightColor.isValid()) {
+                    cell.mathHighlightColor = QColor();
+                    changed = true;
+                }
+                continue;
+            }
+            if (cell.highlightSpans.isEmpty()) {
+                continue;
+            }
+            const double cfs = (cell.fontSize > 0.0) ? cell.fontSize : baseFs;
+            const QRectF localCell(lay.colOffsets[c], lay.rowOffsets[r], lay.colWidths[c], lay.rowHeights[r]);
+            const QRectF inner = localCell.adjusted(padX, padY, -padX, -padY);
+            const QFont refFont = makeTableFont(fam, cfs, isHdr, &dpi72RefDevice());
+            const double ch = measureWrappedTextHeight(cell.text, refFont, inner.width(), cell.boldSpans);
+            const QFontMetricsF fm(refFont, &dpi72RefDevice());
+            const double lineH = std::max(8.0, fm.lineSpacing());
+            const double glyphTopOff = std::max(0.0, fm.ascent() - fm.capHeight() * 1.15);
+            const double glyphBotOff = fm.ascent() + fm.descent() * 0.55;
+            const Qt::AlignmentFlag ha = static_cast<Qt::AlignmentFlag>(
+                (cell.hAlign == Qt::AlignHCenter || cell.hAlign == Qt::AlignRight) ? cell.hAlign : Qt::AlignLeft);
+            QTextOption opt;
+            opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            opt.setAlignment(ha);
+            double curY = inner.top() + std::max(0.0, (inner.height() - ch) * 0.5);
+            int offset = 0;
+            QSet<int> toRemove;
+            for (const QString& para : cell.text.split(QLatin1Char('\n'))) {
+                const int paraLen = para.size();
+                if (paraLen == 0) {
+                    curY += lineH;
+                    ++offset;
+                    continue;
+                }
+                QTextLayout layout(para, refFont, &dpi72RefDevice());
+                layout.setTextOption(opt);
+                if (!cell.boldSpans.isEmpty()) {
+                    const auto fmts = buildParaBoldFormats(cell.boldSpans, offset, paraLen);
+                    if (!fmts.isEmpty()) layout.setFormats(fmts);
+                }
+                layout.beginLayout();
+                double localY = 0.0;
+                while (true) {
+                    QTextLine line = layout.createLine();
+                    if (!line.isValid()) break;
+                    line.setLineWidth(std::max(8.0, inner.width()));
+                    line.setPosition(QPointF(0.0, localY));
+                    localY += std::max(lineH, line.height());
+                }
+                layout.endLayout();
+                for (int li = 0; li < layout.lineCount(); ++li) {
+                    const QTextLine line = layout.lineAt(li);
+                    const int ls = offset + line.textStart();
+                    const int le = ls + line.textLength();
+                    const double lineTopY = curY + line.position().y();
+                    for (int hi = 0; hi < cell.highlightSpans.size(); ++hi) {
+                        const auto& hp = cell.highlightSpans[hi];
+                        const int s0 = std::max(ls, hp.start);
+                        const int s1 = std::min(le, hp.start + hp.length);
+                        if (s1 <= s0) continue;
+                        const double x0 = inner.left() + line.cursorToX(s0 - offset);
+                        const double x1 = inner.left() + line.cursorToX(s1 - offset);
+                        const QRectF hPageRect(
+                            table.pos.x() + (std::min(x0, x1) - 1.5) * lay.scale,
+                            table.pos.y() + (lineTopY + glyphTopOff - 1.0) * lay.scale,
+                            std::max(4.0, (std::abs(x1 - x0) + 3.0) * lay.scale),
+                            std::max(8.0, (glyphBotOff - glyphTopOff + 2.0) * lay.scale));
+                        if (hPageRect.intersects(dragRect)) {
+                            toRemove.insert(hi);
+                        }
+                    }
+                }
+                curY += localY;
+                offset += paraLen + 1;
+            }
+            if (!toRemove.isEmpty()) {
+                QVector<TextColorSpan> kept;
+                for (int hi = 0; hi < cell.highlightSpans.size(); ++hi) {
+                    if (!toRemove.contains(hi)) kept.push_back(cell.highlightSpans[hi]);
+                }
+                cell.highlightSpans = std::move(kept);
+                changed = true;
+            }
+        }
+    }
+    return changed;
 }
 
 QString TableRenderer::searchableText(const TableItem& table) {

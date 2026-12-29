@@ -68,6 +68,10 @@ void populateTableSizeCombo(QComboBox* cmb, double initialPt) {
     cmb->setCurrentIndex(sel);
 }
 
+constexpr int kPropInkColor = QTextFormat::UserProperty + 10;
+
+const QColor kEditorDisplayWhite(248, 250, 252);
+
 void appendColorRunTable(QVector<TextColorSpan>& spans, int start, int length, const QColor& color) {
     if (length <= 0 || !color.isValid()) return;
     if (!spans.isEmpty() && spans.last().start + spans.last().length == start &&
@@ -76,6 +80,38 @@ void appendColorRunTable(QVector<TextColorSpan>& spans, int start, int length, c
         return;
     }
     spans.push_back({start, length, color});
+}
+
+void appendRangeRunTable(QVector<TextRange>& ranges, int start, int length) {
+    if (length <= 0) return;
+    if (!ranges.isEmpty() && ranges.last().start + ranges.last().length == start) {
+        ranges.last().length += length;
+        return;
+    }
+    ranges.push_back({start, length});
+}
+
+QColor readInkColorFromFormat(const QTextCharFormat& fmt, const QColor& fallback) {
+    const QVariant v = fmt.property(kPropInkColor);
+    if (v.isValid() && v.canConvert<QColor>()) {
+        const QColor c = v.value<QColor>();
+        if (c.isValid()) return c;
+    }
+    return fallback.isValid() ? fallback : QColor(18, 22, 32);
+}
+
+QVector<TextColorSpan> clampHighlightSpans(const QVector<TextColorSpan>& orig, int newLen) {
+    QVector<TextColorSpan> out;
+    if (newLen <= 0) return out;
+    for (const auto& hp : orig) {
+        if (!hp.color.isValid() || hp.length <= 0 || hp.start >= newLen) continue;
+        const int s = std::max(0, hp.start);
+        const int len = std::min(newLen - s, hp.length);
+        if (len > 0) {
+            out.push_back({s, len, hp.color});
+        }
+    }
+    return out;
 }
 
 QString tableBarStyleSheet() {
@@ -196,11 +232,12 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     mAlign->addAction(QStringLiteral("⟹ Derecha"), this, [this]() { setActiveCellAlignment(Qt::AlignRight); });
     auto* mHdrCol = menuMore->addMenu(QStringLiteral("Color de encabezado"));
     const QList<QPair<QString, QColor>> hdrPresets = {
-        {QStringLiteral("Gris pizarra suave"), QColor(226, 232, 240)},
-        {QStringLiteral("Azul cielo suave"), QColor(219, 234, 254)},
+        {QStringLiteral("Salvia fresca (predeterminado)"), QColor(188, 216, 200)},
         {QStringLiteral("Verde salvia suave"), QColor(220, 252, 231)},
         {QStringLiteral("Ámbar suave"), QColor(254, 243, 199)},
         {QStringLiteral("Rosa terracota suave"), QColor(254, 226, 226)},
+        {QStringLiteral("Azul cielo suave"), QColor(219, 234, 254)},
+        {QStringLiteral("Gris pizarra suave"), QColor(226, 232, 240)},
         {QStringLiteral("Blanco (sin relleno)"), QColor(255, 255, 255)},
     };
     for (const auto& hp : hdrPresets) {
@@ -355,6 +392,19 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
     connect(btnGuide, &QPushButton::clicked, this, &TableBuilderBar::openColorGuideDialog);
     cellRow->addWidget(btnGuide);
+
+    m_btnBold = new QToolButton(this);
+    m_btnBold->setObjectName(QStringLiteral("btnTbCellBold"));
+    m_btnBold->setText(QStringLiteral("N"));
+    m_btnBold->setCheckable(true);
+    m_btnBold->setFixedSize(22, 20);
+    m_btnBold->setFocusPolicy(Qt::NoFocus);
+    m_btnBold->setToolTip(QStringLiteral("Negrilla en la celda o selección (Ctrl+B)"));
+    m_btnBold->setStyleSheet(QStringLiteral(
+        "QToolButton { font-weight: 800; font-size: 10.5px; padding: 0; }"
+        "QToolButton:checked { background: #1e40af; color: #ffffff; border-color: #60a5fa; }"));
+    connect(m_btnBold, &QToolButton::clicked, this, &TableBuilderBar::toggleBoldOnActiveCell);
+    cellRow->addWidget(m_btnBold);
 
     m_lblActiveColorChip = new QLabel(this);
     m_lblActiveColorChip->setFixedSize(12, 16);
@@ -613,13 +663,19 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
         flushActiveEditorToCell();
         emitTableChanged();
     });
+    connect(m_textEdit, &QTextEdit::cursorPositionChanged, this, &TableBuilderBar::syncBoldButtonState);
+    connect(m_textEdit, &QTextEdit::selectionChanged, this, &TableBuilderBar::syncBoldButtonState);
     connect(m_mathEdit, &QPlainTextEdit::textChanged, this, [this]() {
         if (m_loadingCell) return;
         flushActiveEditorToCell();
         updateMathPreview();
         emitTableChanged();
     });
-    connect(m_mathEdit, &QPlainTextEdit::cursorPositionChanged, this, &TableBuilderBar::updateMathPreview);
+    connect(m_mathEdit, &QPlainTextEdit::cursorPositionChanged, this, [this]() {
+        updateMathPreview();
+        syncBoldButtonState();
+    });
+    connect(m_mathEdit, &QPlainTextEdit::selectionChanged, this, &TableBuilderBar::syncBoldButtonState);
     connect(m_mathPreview, &MathPreviewWidget::targetClicked, this,
             [this](int cs, int ce, bool isSlot, bool rightEdge) {
                 const QString clean = mathnav::cleanResultLatex(m_mathEdit);
@@ -681,6 +737,7 @@ TableItem TableBuilderBar::resultTable() const {
         } else if (cell.kind == TableCellKind::Text && m_textEdit) {
             QString full;
             QVector<TextColorSpan> spans;
+            QVector<TextRange> bolds;
             QTextDocument* doc = m_textEdit->document();
             for (QTextBlock blk = doc->begin(); blk.isValid(); blk = blk.next()) {
                 if (blk != doc->begin()) full += QLatin1Char('\n');
@@ -688,13 +745,17 @@ TableItem TableBuilderBar::resultTable() const {
                     const QTextFragment frag = it.fragment();
                     if (!frag.isValid()) continue;
                     const QString t = frag.text();
-                    const QColor fc = frag.charFormat().foreground().color();
+                    const QColor fc = readInkColorFromFormat(frag.charFormat(), copy.textColor);
+                    const bool isBold = (frag.charFormat().fontWeight() >= QFont::Bold);
                     const int st = full.size();
                     full += t;
-                    appendColorRunTable(spans, st, t.size(), fc.isValid() ? fc : copy.textColor);
+                    appendColorRunTable(spans, st, t.size(), fc);
+                    if (isBold) appendRangeRunTable(bolds, st, t.size());
                 }
             }
             cell.text = full;
+            cell.boldSpans = std::move(bolds);
+            cell.highlightSpans = clampHighlightSpans(cell.highlightSpans, full.size());
             bool multi = false;
             if (!spans.isEmpty()) {
                 const QColor firstCol = spans.first().color;
@@ -882,7 +943,11 @@ void TableBuilderBar::insertTextToken(const QString& token) {
     }
     if (!m_textEdit) return;
     QTextCharFormat fmt;
-    fmt.setForeground(m_activeTextColor);
+    fmt.setForeground(kEditorDisplayWhite);
+    fmt.setProperty(kPropInkColor, m_activeTextColor);
+    if (m_btnBold && m_btnBold->isChecked()) {
+        fmt.setFontWeight(QFont::Bold);
+    }
     QTextCursor c = m_textEdit->textCursor();
     c.insertText(token, fmt);
     m_textEdit->setTextCursor(c);
@@ -931,6 +996,10 @@ bool TableBuilderBar::eventFilter(QObject* watched, QEvent* event) {
         auto* ke = static_cast<QKeyEvent*>(event);
         if (ke->key() == Qt::Key_Escape) {
             emit cancelRequested();
+            return true;
+        }
+        if (ke->key() == Qt::Key_B && (ke->modifiers() & Qt::ControlModifier)) {
+            toggleBoldOnActiveCell();
             return true;
         }
         if (watched == m_textEdit) {
@@ -1053,6 +1122,7 @@ void TableBuilderBar::flushActiveEditorToCell() {
     } else if (cell.kind == TableCellKind::Text && m_textEdit) {
         QString full;
         QVector<TextColorSpan> spans;
+        QVector<TextRange> bolds;
         QTextDocument* doc = m_textEdit->document();
         for (QTextBlock blk = doc->begin(); blk.isValid(); blk = blk.next()) {
             if (blk != doc->begin()) full += QLatin1Char('\n');
@@ -1060,13 +1130,17 @@ void TableBuilderBar::flushActiveEditorToCell() {
                 const QTextFragment frag = it.fragment();
                 if (!frag.isValid()) continue;
                 const QString t = frag.text();
-                const QColor fc = frag.charFormat().foreground().color();
+                const QColor fc = readInkColorFromFormat(frag.charFormat(), m_table.textColor);
+                const bool isBold = (frag.charFormat().fontWeight() >= QFont::Bold);
                 const int st = full.size();
                 full += t;
-                appendColorRunTable(spans, st, t.size(), fc.isValid() ? fc : m_table.textColor);
+                appendColorRunTable(spans, st, t.size(), fc);
+                if (isBold) appendRangeRunTable(bolds, st, t.size());
             }
         }
         cell.text = full;
+        cell.boldSpans = std::move(bolds);
+        cell.highlightSpans = clampHighlightSpans(cell.highlightSpans, full.size());
         bool multi = false;
         if (!spans.isEmpty()) {
             const QColor firstCol = spans.first().color;
@@ -1117,7 +1191,10 @@ void TableBuilderBar::loadActiveCellIntoEditor(bool focusEditor) {
         if (!cell.text.isEmpty()) {
             QTextCursor c(m_textEdit->document());
             QTextCharFormat baseFmt;
-            baseFmt.setForeground(cell.color.isValid() ? cell.color : m_table.textColor);
+            // Always render editor text crisp white on the dark #0f141c editor box; keep real ink color in kPropInkColor.
+            baseFmt.setForeground(kEditorDisplayWhite);
+            baseFmt.setProperty(kPropInkColor, cell.color.isValid() ? cell.color : m_table.textColor);
+            baseFmt.setFontWeight(QFont::Normal);
             c.insertText(cell.text, baseFmt);
             const int len = cell.text.size();
             for (const auto& sp : cell.colorSpans) {
@@ -1125,18 +1202,30 @@ void TableBuilderBar::loadActiveCellIntoEditor(bool focusEditor) {
                 c.setPosition(sp.start);
                 c.setPosition(std::min(len, sp.start + sp.length), QTextCursor::KeepAnchor);
                 QTextCharFormat fmt;
-                fmt.setForeground(sp.color);
+                fmt.setForeground(kEditorDisplayWhite);
+                fmt.setProperty(kPropInkColor, sp.color);
+                c.mergeCharFormat(fmt);
+            }
+            for (const auto& br : cell.boldSpans) {
+                if (br.start < 0 || br.start >= len || br.length <= 0) continue;
+                c.setPosition(br.start);
+                c.setPosition(std::min(len, br.start + br.length), QTextCursor::KeepAnchor);
+                QTextCharFormat fmt;
+                fmt.setFontWeight(QFont::Bold);
                 c.mergeCharFormat(fmt);
             }
             c.movePosition(QTextCursor::End);
             m_textEdit->setTextCursor(c);
         } else {
             QTextCharFormat fmt;
-            fmt.setForeground(m_activeTextColor);
+            fmt.setForeground(kEditorDisplayWhite);
+            fmt.setProperty(kPropInkColor, m_activeTextColor);
+            fmt.setFontWeight(QFont::Normal);
             m_textEdit->mergeCurrentCharFormat(fmt);
         }
         if (focusEditor) m_textEdit->setFocus();
     }
+    syncBoldButtonState();
     m_loadingCell = false;
 }
 
@@ -1171,12 +1260,55 @@ void TableBuilderBar::applyTextColorToSelection(const QColor& color) {
     if (!m_textEdit) return;
     QTextCursor c = m_textEdit->textCursor();
     QTextCharFormat fmt;
-    fmt.setForeground(color);
+    // Keep dark-box text readable in white regardless of selected ink color.
+    fmt.setForeground(kEditorDisplayWhite);
+    fmt.setProperty(kPropInkColor, color);
     if (c.hasSelection()) {
         c.mergeCharFormat(fmt);
     }
     m_textEdit->mergeCurrentCharFormat(fmt);
     m_textEdit->setFocus();
+}
+
+void TableBuilderBar::toggleBoldOnActiveCell() {
+    if (activeCellKind() == TableCellKind::Math) {
+        mathnav::toggleBoldOnSelectionOrCursor(m_mathEdit);
+        updateMathPreview();
+        flushActiveEditorToCell();
+        syncBoldButtonState();
+        emitTableChanged();
+        return;
+    }
+    if (!m_textEdit) return;
+    QTextCursor c = m_textEdit->textCursor();
+    const bool curBold = (c.charFormat().fontWeight() >= QFont::Bold);
+    const bool nextBold = !curBold;
+    QTextCharFormat fmt;
+    fmt.setFontWeight(nextBold ? QFont::Bold : QFont::Normal);
+    if (c.hasSelection()) {
+        c.mergeCharFormat(fmt);
+        m_textEdit->setTextCursor(c);
+    } else {
+        m_textEdit->mergeCurrentCharFormat(fmt);
+    }
+    syncBoldButtonState();
+    flushActiveEditorToCell();
+    emitTableChanged();
+    m_textEdit->setFocus();
+}
+
+void TableBuilderBar::syncBoldButtonState() {
+    if (!m_btnBold) return;
+    bool isBold = false;
+    if (activeCellKind() == TableCellKind::Math && m_mathEdit) {
+        const QTextCursor cur = m_mathEdit->textCursor();
+        isBold = mathnav::describeCursorLocation(m_mathEdit->toPlainText(), cur.selectionStart(), cur.selectionEnd())
+                     .contains(QStringLiteral("En negrilla"));
+    } else if (m_textEdit) {
+        isBold = (m_textEdit->textCursor().charFormat().fontWeight() >= QFont::Bold);
+    }
+    QSignalBlocker blk(m_btnBold);
+    m_btnBold->setChecked(isBold);
 }
 
 void TableBuilderBar::updateActiveTextColorChip() {
@@ -1200,7 +1332,16 @@ void TableBuilderBar::onCorrectTextCell() {
     }
     const QString fixed = fixedLines.join(QLatin1Char('\n'));
     if (fixed != cur) {
+        QSignalBlocker blk(m_textEdit);
         m_textEdit->setPlainText(fixed);
+        QTextCursor c(m_textEdit->document());
+        c.select(QTextCursor::Document);
+        QTextCharFormat fmt;
+        fmt.setForeground(kEditorDisplayWhite);
+        fmt.setProperty(kPropInkColor, m_activeTextColor);
+        c.mergeCharFormat(fmt);
+        c.movePosition(QTextCursor::End);
+        m_textEdit->setTextCursor(c);
         flushActiveEditorToCell();
         emitTableChanged();
     }

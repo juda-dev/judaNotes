@@ -65,6 +65,17 @@ public:
                        int activeCol = -1,
                        bool showDragHandleHint = false);
 
+    /// Applies a word/cell highlight inside table cells intersected by dragRect (supports Text and Math cells).
+    static bool applyWordHighlightToTable(TableItem& table,
+                                          double pageWidth,
+                                          const QRectF& dragRect,
+                                          const QColor& hlColor);
+
+    /// Removes any word/cell highlights inside table cells intersected by dragRect.
+    static bool removeHighlightsInTable(TableItem& table,
+                                        double pageWidth,
+                                        const QRectF& dragRect);
+
     static QString searchableText(const TableItem& table);
 };
 

@@ -91,6 +91,11 @@ struct TextColorSpan {
     QColor color;
 };
 
+struct TextRange {
+    int start = 0;   // Character offset in text
+    int length = 0;  // Character count
+};
+
 struct TextItem {
     uint64_t id = 0;
     QPointF pos;
@@ -99,6 +104,7 @@ struct TextItem {
     double fontSize = 14.0;  // In US Letter page points (72 DPI)
     QString fontFamily = QStringLiteral("Coming Soon");
     QVector<TextColorSpan> colorSpans;
+    QVector<TextRange> boldSpans;
 };
 
 struct WordHighlight {
@@ -192,6 +198,9 @@ struct TableCell {
     TableCellKind kind = TableCellKind::Text;
     QString text;                         // Plain text (Text) or raw LaTeX (Math)
     QVector<TextColorSpan> colorSpans;    // Rich color spans (Text)
+    QVector<TextRange> boldSpans;         // Bold character spans (Text)
+    QVector<TextColorSpan> highlightSpans;// Soft highlighter spans behind letters/words (Text)
+    QColor mathHighlightColor;            // Invalid => no highlight behind Math cell
     QColor color;                         // Invalid => inherit TableItem::textColor
     double fontSize = 0.0;                // <= 0 => inherit TableItem::fontSize
     int hAlign = Qt::AlignLeft;           // Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight
@@ -210,7 +219,7 @@ struct TableItem {
     bool zebraRows = false;
 
     QColor borderColor = QColor(51, 65, 85);
-    QColor headerFillColor = QColor(226, 232, 240);
+    QColor headerFillColor = QColor(188, 216, 200);  // Soft Salvia fresca green
     QColor textColor = QColor(18, 22, 32);
     double borderWidth = 0.9;
     double fontSize = 12.0;               // Base cell font size in 72 DPI pt

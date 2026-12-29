@@ -102,6 +102,8 @@ private:
     void emitTableChanged();
     void setActiveCellAlignment(Qt::AlignmentFlag align);
     void applyTextColorToSelection(const QColor& color);
+    void toggleBoldOnActiveCell();
+    void syncBoldButtonState();
     void updateActiveTextColorChip();
     void onCorrectTextCell();
 
@@ -134,6 +136,7 @@ private:
     QLabel* m_lblCellBadge = nullptr;
     QToolButton* m_btnModeText = nullptr;
     QToolButton* m_btnModeMath = nullptr;
+    QToolButton* m_btnBold = nullptr;
     QLabel* m_lblActiveColorChip = nullptr;
     QWidget* m_textToolsHost = nullptr;
     QWidget* m_mathToolsHost = nullptr;

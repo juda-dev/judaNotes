@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSyntaxHighlighter>
@@ -167,6 +168,17 @@ void appendColorRun(QVector<TextColorSpan>& spans, int start, int length, const 
         spans.last().length += length;
     } else {
         spans.push_back({start, length, col});
+    }
+}
+
+void appendRangeRun(QVector<TextRange>& ranges, int start, int length) {
+    if (length <= 0) {
+        return;
+    }
+    if (!ranges.isEmpty() && ranges.last().start + ranges.last().length == start) {
+        ranges.last().length += length;
+    } else {
+        ranges.push_back({start, length});
     }
 }
 
@@ -427,6 +439,22 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     connect(btnGuide, &QPushButton::clicked, this, &FormulaBuilderBar::openColorGuideDialog);
     topRow->addWidget(btnGuide);
 
+    m_btnBold = new QToolButton(this);
+    m_btnBold->setObjectName(QStringLiteral("btnFbBold"));
+    m_btnBold->setText(QStringLiteral("N"));
+    m_btnBold->setCheckable(true);
+    m_btnBold->setFixedSize(22, 22);
+    m_btnBold->setFocusPolicy(Qt::NoFocus);
+    m_btnBold->setToolTip(QStringLiteral("Negrilla en selección o bloque (Ctrl+B)"));
+    m_btnBold->setStyleSheet(QStringLiteral(
+        "QToolButton { font-weight: 800; font-size: 11px; padding: 0; }"
+        "QToolButton:checked { background: #1e40af; color: #ffffff; border-color: #60a5fa; }"));
+    connect(m_btnBold, &QToolButton::clicked, this, [this]() {
+        mathnav::toggleBoldOnSelectionOrCursor(m_latexEdit);
+        updatePreview();
+    });
+    topRow->addWidget(m_btnBold);
+
     // Block navigation & edit controls (compact labels so everything fits on 1366px with sidebar open)
     m_btnUndo = new QPushButton(this);
     m_btnUndo->setIcon(loadToolbarIcon(QStringLiteral("undo"), 14));
@@ -633,6 +661,12 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     connect(m_latexEdit, &QPlainTextEdit::textChanged, this, &FormulaBuilderBar::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::cursorPositionChanged, this, &FormulaBuilderBar::updatePreview);
     connect(m_latexEdit, &QPlainTextEdit::selectionChanged, this, &FormulaBuilderBar::updatePreview);
+    auto* scFbBold = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), m_latexEdit);
+    scFbBold->setContext(Qt::WidgetShortcut);
+    connect(scFbBold, &QShortcut::activated, this, [this]() {
+        mathnav::toggleBoldOnSelectionOrCursor(m_latexEdit);
+        updatePreview();
+    });
     connect(m_latexEdit, &QPlainTextEdit::undoAvailable, m_btnUndo, &QPushButton::setEnabled);
     connect(m_preview, &MathPreviewWidget::targetClicked, this, [this](int s, int e, bool isSlot, bool rightEdge) {
         mathnav::jumpCursorFromPreviewHit(m_latexEdit, resultLatex(), s, e, isSlot, rightEdge);
@@ -1121,6 +1155,11 @@ void FormulaBuilderBar::updatePreview() {
     if (m_lblCursorContext) {
         m_lblCursorContext->setText(mathnav::describeCursorLocation(raw, cur.selectionStart(), cur.selectionEnd()));
     }
+    if (m_btnBold) {
+        const QString loc = mathnav::describeCursorLocation(raw, cur.selectionStart(), cur.selectionEnd());
+        QSignalBlocker b(m_btnBold);
+        m_btnBold->setChecked(loc.contains(QStringLiteral("En negrilla")));
+    }
     const QString withCursor = mathnav::buildPreviewWithVisualCursor(raw, cur.selectionStart(), cur.selectionEnd());
     const QString clean = mathnav::cleanResultLatex(m_latexEdit);
     MathItem prevItem;
@@ -1212,6 +1251,19 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     btnGuide->setFocusPolicy(Qt::NoFocus);
     connect(btnGuide, &QPushButton::clicked, this, &TextBuilderBar::openColorGuideDialog);
     topRow->addWidget(btnGuide);
+
+    m_btnBold = new QToolButton(this);
+    m_btnBold->setObjectName(QStringLiteral("btnTbBold"));
+    m_btnBold->setText(QStringLiteral("N"));
+    m_btnBold->setCheckable(true);
+    m_btnBold->setFixedSize(22, 22);
+    m_btnBold->setFocusPolicy(Qt::NoFocus);
+    m_btnBold->setToolTip(QStringLiteral("Negrilla en selección o texto nuevo (Ctrl+B)"));
+    m_btnBold->setStyleSheet(QStringLiteral(
+        "QToolButton { font-weight: 800; font-size: 11px; padding: 0; }"
+        "QToolButton:checked { background: #1e40af; color: #ffffff; border-color: #60a5fa; }"));
+    connect(m_btnBold, &QToolButton::clicked, this, &TextBuilderBar::toggleBoldOnSelectionOrCursor);
+    topRow->addWidget(m_btnBold);
 
     m_lblActiveColorChip = new QLabel(this);
     m_lblActiveColorChip->setFixedHeight(20);
@@ -1472,6 +1524,11 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         }
     });
     connect(m_textEdit, &QTextEdit::textChanged, this, &TextBuilderBar::emitCurrentText);
+    connect(m_textEdit, &QTextEdit::cursorPositionChanged, this, &TextBuilderBar::syncBoldButtonState);
+    connect(m_textEdit, &QTextEdit::selectionChanged, this, &TextBuilderBar::syncBoldButtonState);
+    auto* scTbBold = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), m_textEdit);
+    scTbBold->setContext(Qt::WidgetShortcut);
+    connect(scTbBold, &QShortcut::activated, this, &TextBuilderBar::toggleBoldOnSelectionOrCursor);
     connect(m_textEdit, &QWidget::customContextMenuRequested, this, &TextBuilderBar::showSpellContextMenu);
     connect(m_textEdit, &QTextEdit::undoAvailable, m_btnUndo, &QPushButton::setEnabled);
     connect(m_textEdit, &QTextEdit::redoAvailable, m_btnRedo, &QPushButton::setEnabled);
@@ -1682,9 +1739,21 @@ void TextBuilderBar::setFromTextItem(const TextItem& item) {
                 c.mergeCharFormat(fmt);
             }
         }
+        if (!item.boldSpans.isEmpty()) {
+            const int len = item.text.size();
+            for (const auto& br : item.boldSpans) {
+                if (br.start < 0 || br.start >= len || br.length <= 0) continue;
+                c.setPosition(br.start);
+                c.setPosition(std::min(len, br.start + br.length), QTextCursor::KeepAnchor);
+                QTextCharFormat fmt;
+                fmt.setFontWeight(QFont::Bold);
+                c.mergeCharFormat(fmt);
+            }
+        }
         c.movePosition(QTextCursor::End);
         m_textEdit->setTextCursor(c);
     }
+    syncBoldButtonState();
     emitCurrentText();
 }
 
@@ -1698,6 +1767,7 @@ TextItem TextBuilderBar::resultTextItem(const QPointF& anchorPos) const {
 
     QString full;
     QVector<TextColorSpan> spans;
+    QVector<TextRange> bolds;
     QTextDocument* doc = m_textEdit->document();
     for (QTextBlock blk = doc->begin(); blk.isValid(); blk = blk.next()) {
         if (blk != doc->begin()) full += QLatin1Char('\n');
@@ -1706,12 +1776,17 @@ TextItem TextBuilderBar::resultTextItem(const QPointF& anchorPos) const {
             if (!frag.isValid()) continue;
             const QString t = frag.text();
             const QColor fc = frag.charFormat().foreground().color();
+            const bool isBold = (frag.charFormat().fontWeight() >= QFont::Bold);
             const int st = full.size();
             full += t;
             appendColorRun(spans, st, t.size(), fc.isValid() ? fc : m_baseInkColor);
+            if (isBold) {
+                appendRangeRun(bolds, st, t.size());
+            }
         }
     }
     out.text = full;
+    out.boldSpans = std::move(bolds);
     if (!spans.isEmpty()) {
         bool multi = false;
         const QColor firstCol = spans.first().color;
@@ -1757,6 +1832,32 @@ void TextBuilderBar::applySelectionOrCursorColor(const QColor& color) {
     updateActiveColorBadge();
     emitCurrentText();
     m_textEdit->setFocus();
+}
+
+void TextBuilderBar::toggleBoldOnSelectionOrCursor() {
+    if (!m_textEdit) return;
+    QTextCursor c = m_textEdit->textCursor();
+    const bool curBold = (c.charFormat().fontWeight() >= QFont::Bold);
+    const bool nextBold = !curBold;
+    QTextCharFormat fmt;
+    fmt.setFontWeight(nextBold ? QFont::Bold : QFont::Normal);
+    if (c.hasSelection()) {
+        c.mergeCharFormat(fmt);
+        m_textEdit->setTextCursor(c);
+    } else {
+        m_textEdit->mergeCurrentCharFormat(fmt);
+    }
+    syncBoldButtonState();
+    emitCurrentText();
+    m_textEdit->setFocus();
+}
+
+void TextBuilderBar::syncBoldButtonState() {
+    if (!m_btnBold || !m_textEdit) return;
+    const QTextCursor c = m_textEdit->textCursor();
+    const bool isBold = (c.charFormat().fontWeight() >= QFont::Bold);
+    QSignalBlocker b(m_btnBold);
+    m_btnBold->setChecked(isBold);
 }
 
 void TextBuilderBar::openColorGuideDialog() {

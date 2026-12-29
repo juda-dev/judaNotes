@@ -42,7 +42,9 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QDropEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -8294,6 +8296,320 @@ int main(int argc, char* argv[]) {
         REQUIRE(tblErase != nullptr && !tblErase->isChecked());
 
         std::cout << "[PASS] testMiniInkPadStylusEraserAndSurgicalSplit\n";
+    }
+
+    // 61) Table green header default, always-white dark editor text, bold spans in Text/Formula/Table, and table highlights.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("table_bold_hl.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("BoldAndHL");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        // Check default table header is soft green (Salvia fresca tint: G > R and G > B).
+        TableItem defTbl = TableRenderer::makeDefaultTable(2, 2, QPointF(60.0, 80.0), QColor(18, 22, 32), 12.0, QStringLiteral("Coming Soon"));
+        REQUIRE(defTbl.headerFillColor == QColor(188, 216, 200));
+        REQUIRE(defTbl.headerFillColor.green() > defTbl.headerFillColor.red());
+        REQUIRE(defTbl.headerFillColor.green() > defTbl.headerFillColor.blue());
+
+        // MathLayout bold renders thicker pixels and survives cleanResultLatex (while normalizeLatex OCR behavior stays intact).
+        MathItem mPlain, mBold;
+        mPlain.latex = QStringLiteral("x + 2");
+        mPlain.fontSize = 20.0;
+        mBold = mPlain;
+        mBold.latex = QStringLiteral("\\boldsymbol{x + 2}");
+        auto renderInkPixels = [](const MathItem& mi) {
+            QImage img(200, 80, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::white);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            p.translate(20, 20);
+            MathLayout::render(p, mi, false);
+            int dark = 0;
+            for (int y = 0; y < img.height(); ++y) {
+                for (int x = 0; x < img.width(); ++x) {
+                    if (qGray(img.pixel(x, y)) < 200) ++dark;
+                }
+            }
+            return dark;
+        };
+        REQUIRE(renderInkPixels(mBold) > renderInkPixels(mPlain));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas != nullptr);
+
+        // Open Constructor -> Text mode -> toggle Bold (N) on selected word.
+        QAction* actCtor = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            if (a->text().contains(QStringLiteral("Constructor"))) {
+                actCtor = a;
+                break;
+            }
+        }
+        REQUIRE(actCtor != nullptr);
+        actCtor->trigger();
+        QApplication::processEvents();
+        auto* tb = win.textBuilderBar();
+        REQUIRE(tb != nullptr);
+        tb->textEdit()->setPlainText(QStringLiteral("Hola mundo"));
+        {
+            QTextCursor c = tb->textEdit()->textCursor();
+            c.setPosition(0);
+            c.setPosition(4, QTextCursor::KeepAnchor);
+            tb->textEdit()->setTextCursor(c);
+        }
+        auto* btnTbBold = tb->findChild<QToolButton*>(QStringLiteral("btnTbBold"));
+        REQUIRE(btnTbBold != nullptr);
+        btnTbBold->click();
+        QApplication::processEvents();
+        const TextItem tiOut = tb->resultTextItem(QPointF(40, 40));
+        REQUIRE(!tiOut.boldSpans.isEmpty());
+        REQUIRE(tiOut.boldSpans[0].start == 0 && tiOut.boldSpans[0].length == 4);
+
+        // Switch to Formula mode -> toggle Bold (N) wraps selection in \boldsymbol{...}.
+        QToolButton* btnModeFormula = nullptr;
+        QToolButton* btnModeTable = nullptr;
+        for (auto* b : win.findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("Fórmula")) && b->isCheckable() && b->objectName() != QStringLiteral("btnTbCellModeMath")) {
+                btnModeFormula = b;
+            } else if (b->text().contains(QStringLiteral("Tabla")) && b->isCheckable()) {
+                btnModeTable = b;
+            }
+        }
+        REQUIRE(btnModeFormula != nullptr && btnModeTable != nullptr);
+        btnModeFormula->click();
+        QApplication::processEvents();
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(fb != nullptr);
+        auto* fbEdit = fb->findChild<QPlainTextEdit*>(QStringLiteral("fbLatexEdit"));
+        auto* btnFbBold = fb->findChild<QToolButton*>(QStringLiteral("btnFbBold"));
+        REQUIRE(fbEdit != nullptr && btnFbBold != nullptr);
+        fbEdit->setPlainText(QStringLiteral("a+b"));
+        {
+            QTextCursor c = fbEdit->textCursor();
+            c.select(QTextCursor::Document);
+            fbEdit->setTextCursor(c);
+        }
+        btnFbBold->click();
+        QApplication::processEvents();
+        REQUIRE(fbEdit->toPlainText() == QStringLiteral("\\boldsymbol{a+b}"));
+        REQUIRE(fb->resultLatex().contains(QStringLiteral("\\boldsymbol{a+b}")));
+        // Clicking Bold again on the wrapped selection unwraps cleanly!
+        {
+            QTextCursor c = fbEdit->textCursor();
+            c.select(QTextCursor::Document);
+            fbEdit->setTextCursor(c);
+        }
+        btnFbBold->click();
+        QApplication::processEvents();
+        REQUIRE(fbEdit->toPlainText() == QStringLiteral("a+b"));
+
+        // Switch to Table mode: verify editor display text stays WHITE (#f8fafc) even when Negro (#121620) is chosen!
+        btnModeTable->click();
+        QApplication::processEvents();
+        auto* tblBar = win.tableBuilderBar();
+        REQUIRE(tblBar != nullptr);
+        tblBar->selectCell(0, 0);
+        tblBar->applyColor(QColor(18, 22, 32));  // Negro
+        tblBar->textCellEdit()->setPlainText(QStringLiteral("Titulo clave"));
+        tblBar->applyColor(QColor(18, 22, 32));  // Re-apply after setPlainText
+        {
+            QTextCursor c = tblBar->textCellEdit()->textCursor();
+            c.select(QTextCursor::Document);
+            tblBar->textCellEdit()->setTextCursor(c);
+            REQUIRE(c.charFormat().foreground().color() == QColor(248, 250, 252));
+        }
+        // Apply Terracota ink to whole cell: display stays white while resultTable() stores Terracota!
+        tblBar->applyColor(QColor(200, 90, 72));
+        {
+            QTextCursor c = tblBar->textCellEdit()->textCursor();
+            c.select(QTextCursor::Document);
+            tblBar->textCellEdit()->setTextCursor(c);
+            REQUIRE(c.charFormat().foreground().color() == QColor(248, 250, 252));
+        }
+        REQUIRE(TableRenderer::cellAt(tblBar->resultTable(), 0, 0).color == QColor(200, 90, 72));
+
+        // Toggle Bold on "clave" in body cell (1,0).
+        tblBar->selectCell(1, 0);
+        tblBar->textCellEdit()->setPlainText(QStringLiteral("Dato clave"));
+        {
+            QTextCursor c = tblBar->textCellEdit()->textCursor();
+            c.setPosition(5);
+            c.setPosition(10, QTextCursor::KeepAnchor);
+            tblBar->textCellEdit()->setTextCursor(c);
+        }
+        auto* btnTbCellBold = tblBar->findChild<QToolButton*>(QStringLiteral("btnTbCellBold"));
+        REQUIRE(btnTbCellBold != nullptr);
+        btnTbCellBold->click();
+        QApplication::processEvents();
+        TableItem tRes = tblBar->resultTable();
+        REQUIRE(!TableRenderer::cellAt(tRes, 1, 0).boldSpans.isEmpty());
+        REQUIRE(TableRenderer::cellAt(tRes, 1, 0).boldSpans[0].start == 5);
+        REQUIRE(TableRenderer::cellAt(tRes, 1, 0).boldSpans[0].length == 5);
+
+        // Put a formula in cell (1,1) and highlight BOTH header text cell (0,0) and math cell (1,1).
+        tblBar->selectCell(1, 1);
+        tblBar->setActiveCellKind(TableCellKind::Math);
+        tblBar->mathCellEdit()->setPlainText(QStringLiteral("x^2"));
+        tblBar->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+
+        REQUIRE(!canvas->notebook()->pages[0].tables.isEmpty());
+        TableItem& pageTbl = canvas->notebook()->pages[0].tables[0];
+        const TableLayout tLay = TableRenderer::computeLayout(pageTbl, kLetterWidthPt);
+        const QColor greenHl(132, 184, 153);
+        REQUIRE(TableRenderer::applyWordHighlightToTable(pageTbl, kLetterWidthPt, tLay.cellRects[0], greenHl));
+        REQUIRE(!TableRenderer::cellAt(pageTbl, 0, 0).highlightSpans.isEmpty());
+        REQUIRE(TableRenderer::cellAt(pageTbl, 0, 0).text == QStringLiteral("Titulo clave"));  // Text intact!
+        REQUIRE(TableRenderer::applyWordHighlightToTable(pageTbl, kLetterWidthPt, tLay.cellRects[3], QColor(242, 193, 78)));
+        REQUIRE(TableRenderer::cellAt(pageTbl, 1, 1).mathHighlightColor == QColor(242, 193, 78));
+        REQUIRE(TableRenderer::cellAt(pageTbl, 1, 1).text == QStringLiteral("x^2"));  // Formula intact!
+
+        // Save/load round-trip preserves green header, Text boldSpans, Table boldSpans, highlightSpans & mathHighlightColor!
+        canvas->notebook()->pages[0].texts.push_back(tiOut);
+        const QString rtPath = dir.filePath(QStringLiteral("table_bold_hl_rt.jdnote"));
+        REQUIRE(NotebookIO::saveNotebook(rtPath, *canvas->notebook(), &err));
+        Notebook loaded;
+        REQUIRE(NotebookIO::loadNotebook(rtPath, loaded, &err));
+        REQUIRE(!loaded.pages[0].texts[0].boldSpans.isEmpty());
+        const TableItem& lt = loaded.pages[0].tables[0];
+        REQUIRE(lt.headerFillColor == QColor(188, 216, 200));
+        REQUIRE(!TableRenderer::cellAt(lt, 0, 0).highlightSpans.isEmpty());
+        REQUIRE(TableRenderer::cellAt(lt, 0, 0).color == QColor(200, 90, 72));
+        REQUIRE(!TableRenderer::cellAt(lt, 1, 0).boldSpans.isEmpty());
+        REQUIRE(TableRenderer::cellAt(lt, 1, 1).mathHighlightColor == QColor(242, 193, 78));
+
+        // Remove highlights cleanly without damaging text or formula.
+        REQUIRE(TableRenderer::removeHighlightsInTable(pageTbl, kLetterWidthPt, tLay.cellRects[0]));
+        REQUIRE(TableRenderer::cellAt(pageTbl, 0, 0).highlightSpans.isEmpty());
+        REQUIRE(TableRenderer::cellAt(pageTbl, 0, 0).text == QStringLiteral("Titulo clave"));
+        REQUIRE(TableRenderer::removeHighlightsInTable(pageTbl, kLetterWidthPt, tLay.cellRects[3]));
+        REQUIRE(!TableRenderer::cellAt(pageTbl, 1, 1).mathHighlightColor.isValid());
+        REQUIRE(TableRenderer::cellAt(pageTbl, 1, 1).text == QStringLiteral("x^2"));
+
+        std::cout << "[PASS] testTableGreenHeaderWhiteEditorBoldAndHighlights\n";
+    }
+
+    // 62) Insert pages before/after current page and reorder pages via buttons & thumbnail drag-drop.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("page_reorder.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("OrderTest");
+        for (int i = 1; i <= 3; ++i) {
+            Page pg;
+            pg.bookmarkTitle = QStringLiteral("P%1").arg(i);
+            pg.bookmarked = true;
+            nb.pages.push_back(pg);
+        }
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* thumbList = win.findChild<QListWidget*>(QStringLiteral("pageThumbnailList"));
+        auto* btnMoveUp = win.findChild<QPushButton*>(QStringLiteral("btnMovePageUp"));
+        auto* btnMoveDown = win.findChild<QPushButton*>(QStringLiteral("btnMovePageDown"));
+        auto* btnInsertSide = win.findChild<QToolButton*>(QStringLiteral("btnInsertPageSide"));
+        REQUIRE(canvas && thumbList && btnMoveUp && btnMoveDown && btnInsertSide);
+
+        // Jump to P2 (index 1), click Insertar -> inserts new blank page BETWEEN P2 and P3 (index 2).
+        canvas->jumpToPage(1);
+        QApplication::processEvents();
+        btnInsertSide->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages.size() == 4);
+        REQUIRE(canvas->notebook()->pages[0].bookmarkTitle == QStringLiteral("P1"));
+        REQUIRE(canvas->notebook()->pages[1].bookmarkTitle == QStringLiteral("P2"));
+        REQUIRE(canvas->notebook()->pages[2].bookmarkTitle.isEmpty());
+        REQUIRE(canvas->notebook()->pages[3].bookmarkTitle == QStringLiteral("P3"));
+        REQUIRE(thumbList->count() == 4);
+        REQUIRE(canvas->currentPageIndex() == 2);
+
+        // Trigger "Insertar hoja antes de la actual" from dropdown -> inserts before new blank page (index 2).
+        QAction* actBefore = nullptr;
+        for (QAction* a : btnInsertSide->menu()->actions()) {
+            if (a->text().contains(QStringLiteral("antes"))) {
+                actBefore = a;
+                break;
+            }
+        }
+        REQUIRE(actBefore != nullptr);
+        canvas->jumpToPage(1);  // P2
+        QApplication::processEvents();
+        actBefore->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages.size() == 5);
+        REQUIRE(canvas->notebook()->pages[0].bookmarkTitle == QStringLiteral("P1"));
+        REQUIRE(canvas->notebook()->pages[1].bookmarkTitle.isEmpty());  // Inserted before P2
+        REQUIRE(canvas->notebook()->pages[2].bookmarkTitle == QStringLiteral("P2"));
+        REQUIRE(canvas->notebook()->pages[3].bookmarkTitle.isEmpty());  // Previously inserted after P2
+        REQUIRE(canvas->notebook()->pages[4].bookmarkTitle == QStringLiteral("P3"));
+
+        // Move P3 (index 4) up twice via btnMovePageUp -> lands at index 2.
+        canvas->jumpToPage(4);
+        QApplication::processEvents();
+        REQUIRE(btnMoveUp->isEnabled() && !btnMoveDown->isEnabled());
+        btnMoveUp->click();
+        QApplication::processEvents();
+        btnMoveUp->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->currentPageIndex() == 2);
+        REQUIRE(canvas->notebook()->pages[2].bookmarkTitle == QStringLiteral("P3"));
+        REQUIRE(btnMoveUp->isEnabled() && btnMoveDown->isEnabled());
+
+        // Show Organizador -> Páginas tab so thumbnail layout rects reflect actual screen geometry.
+        if (auto* dock = win.findChild<QDockWidget*>()) {
+            dock->show();
+        }
+        if (auto* tabs = win.findChild<QTabWidget*>()) {
+            for (int ti = 0; ti < tabs->count(); ++ti) {
+                if (tabs->tabText(ti).contains(QStringLiteral("Páginas"))) {
+                    tabs->setCurrentIndex(ti);
+                    break;
+                }
+            }
+        }
+        QApplication::processEvents();
+
+        // Move P1 (index 0) down via drag-and-drop MIME event onto index 2.
+        QMimeData mime;
+        mime.setData(QStringLiteral("application/x-judanotes-page-idx"), QByteArray::number(0));
+        const QRect r2 = thumbList->visualRect(thumbList->model()->index(2, 0));
+        REQUIRE(r2.isValid());
+        const QPoint dropPos = r2.center();
+        QDragEnterEvent dee(dropPos, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(thumbList->viewport(), &dee);
+        QDragMoveEvent dme(dropPos, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(thumbList->viewport(), &dme);
+        QDropEvent de(QPointF(dropPos), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(thumbList->viewport(), &de);
+        QApplication::processEvents();
+        if (canvas->notebook()->pages[2].bookmarkTitle != QStringLiteral("P1")) {
+            std::cerr << "DEBUG pages after drop: r0=" << thumbList->visualRect(thumbList->model()->index(0, 0)).x()
+                      << "," << thumbList->visualRect(thumbList->model()->index(0, 0)).y()
+                      << " r2=" << r2.x() << "," << r2.y()
+                      << " p=[";
+            for (const auto& pg : canvas->notebook()->pages) std::cerr << pg.bookmarkTitle.toStdString() << ",";
+            std::cerr << "]\n";
+        }
+        REQUIRE(canvas->notebook()->pages[2].bookmarkTitle == QStringLiteral("P1"));
+        REQUIRE(canvas->currentPageIndex() == 2);
+
+        std::cout << "[PASS] testPageInsertMiddleAndReorder\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

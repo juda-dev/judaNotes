@@ -93,6 +93,10 @@ private slots:
     void onInsertPdfPages();
     void onExportPdf();
     void onAddPage();
+    void onAddPageBefore();
+    void onAddPageAfter();
+    void onMovePageUp();
+    void onMovePageDown();
     void onDeletePage();
     void onChangePageBackground(int idx);
     void onConvertTextClicked();
@@ -192,6 +196,9 @@ private:
     Notebook* currentNotebookPtr();
     const Notebook* currentNotebookPtr() const;
 
+    void insertPageAt(int insertIndex);
+    void deletePageAt(int index);
+    void movePage(int fromIndex, int toIndex);
     void refreshThumbnails();
     void syncPageInspector();
     void navigateToSearchMatch(QListWidgetItem* item);
@@ -312,6 +319,8 @@ private:
     QToolButton* m_btnTreeRoot = nullptr;
     bool m_treeRootSelected = false;
     QListWidget* m_thumbList = nullptr;
+    QPushButton* m_btnMovePageUp = nullptr;
+    QPushButton* m_btnMovePageDown = nullptr;
 
     QCheckBox* m_chkBookmarked = nullptr;
     QLineEdit* m_editBookmarkTitle = nullptr;

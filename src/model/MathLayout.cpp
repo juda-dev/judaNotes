@@ -28,10 +28,18 @@ const QImage& dpi72Ref() {
     return ref;
 }
 
+thread_local bool g_mathBoldActive = false;
+
+struct ScopedMathBold {
+    bool prev;
+    explicit ScopedMathBold(bool on) : prev(g_mathBoldActive) { g_mathBoldActive = on; }
+    ~ScopedMathBold() { g_mathBoldActive = prev; }
+};
+
 QFont makeFontPageCoords(const QString& family, double ptSize) {
     QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     f.setPointSizeF(std::max(5.5, ptSize));
-    f.setWeight(QFont::Light);
+    f.setWeight(g_mathBoldActive ? QFont::Bold : QFont::Light);
     return f;
 }
 
@@ -39,7 +47,7 @@ QFont makeFontForDevice(const QString& family, double ptSize, const QPaintDevice
     QFont f(family.isEmpty() ? QStringLiteral("Coming Soon") : family);
     const double dpiY = dev ? std::max(72.0, static_cast<double>(dev->logicalDpiY())) : 72.0;
     f.setPointSizeF(std::max(4.5, ptSize * 72.0 / dpiY));
-    f.setWeight(QFont::Light);
+    f.setWeight(g_mathBoldActive ? QFont::Bold : QFont::Light);
     return f;
 }
 
@@ -222,6 +230,7 @@ struct Node {
         Delimited,
         Matrix,
         Color,
+        Bold,
         Caret,
     };
 
@@ -551,8 +560,17 @@ private:
                 tn->srcEnd = m_pos;
                 return tn;
             }
+            if (cmd == QStringLiteral("mathbf") || cmd == QStringLiteral("boldsymbol") ||
+                cmd == QStringLiteral("textbf") || cmd == QStringLiteral("bm")) {
+                auto bn = std::make_shared<Node>();
+                bn->kind = Node::Kind::Bold;
+                bn->a = parseRequiredArg();
+                bn->srcStart = atomStart;
+                bn->srcEnd = m_pos;
+                return bn;
+            }
             if (cmd == QStringLiteral("text") || cmd == QStringLiteral("textrm") ||
-                cmd == QStringLiteral("mathrm") || cmd == QStringLiteral("mathbf") ||
+                cmd == QStringLiteral("mathrm") ||
                 cmd == QStringLiteral("mathit") || cmd == QStringLiteral("operatorname") ||
                 cmd == QStringLiteral("mathcal")) {
                 return parseRequiredArg();
@@ -959,6 +977,15 @@ void measureNode(const NodePtr& node, const QString& family, double ptSize) {
         }
 
         case Node::Kind::Color: {
+            measureNode(node->a, family, ptSize);
+            node->width = node->a->width;
+            node->ascent = node->a->ascent;
+            node->descent = node->a->descent;
+            return;
+        }
+
+        case Node::Kind::Bold: {
+            ScopedMathBold guard(true);
             measureNode(node->a, family, ptSize);
             node->width = node->a->width;
             node->ascent = node->a->ascent;
@@ -1421,6 +1448,12 @@ void drawNode(QPainter& p, const NodePtr& node, const QString& family, double pt
             p.restore();
             return;
         }
+
+        case Node::Kind::Bold: {
+            ScopedMathBold guard(true);
+            drawNode(p, node->a, family, ptSize, leftX, baselineY, showSlots);
+            return;
+        }
     }
 }
 
@@ -1682,6 +1715,12 @@ void collectTargets(const NodePtr& node,
         }
 
         case Node::Kind::Color: {
+            collectTargets(node->a, leftX, baselineY, ptSize, out);
+            return;
+        }
+
+        case Node::Kind::Bold: {
+            ScopedMathBold guard(true);
             collectTargets(node->a, leftX, baselineY, ptSize, out);
             return;
         }

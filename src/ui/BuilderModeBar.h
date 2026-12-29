@@ -115,6 +115,7 @@ private:
     QToolButton* m_btnInkToggle = nullptr;
     QToolButton* m_btnTemplates = nullptr;
     QToolButton* m_btnSymbols = nullptr;
+    QToolButton* m_btnBold = nullptr;
 
     QPlainTextEdit* m_latexEdit = nullptr;
     MathPreviewWidget* m_preview = nullptr;
@@ -160,6 +161,7 @@ public:
     void setInkPadVisible(bool visible);
 
     void applySelectionOrCursorColor(const QColor& color);
+    void toggleBoldOnSelectionOrCursor();
     void openColorGuideDialog();
     void cycleFontSizeGroup(const QVector<double>& presetsPt);
     void selectFontSizePreset(double ptSize);
@@ -193,6 +195,7 @@ private:
     void buildSymbolsPanel();
     void refreshEditorFont();
     void updateActiveColorBadge();
+    void syncBoldButtonState();
     void emitCurrentText();
 
     HandwritingRecognizer* m_hwRec = nullptr;
@@ -209,6 +212,7 @@ private:
     QPushButton* m_btnRedo = nullptr;
     QToolButton* m_btnInkToggle = nullptr;
     QToolButton* m_btnSymbols = nullptr;
+    QToolButton* m_btnBold = nullptr;
     QLabel* m_lblActiveColorChip = nullptr;
     QLabel* m_lblCharInfo = nullptr;
     QTextEdit* m_textEdit = nullptr;

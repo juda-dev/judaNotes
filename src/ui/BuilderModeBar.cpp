@@ -1727,6 +1727,7 @@ void TextBuilderBar::setFromTextItem(const TextItem& item) {
         QTextCursor c(m_textEdit->document());
         QTextCharFormat baseFmt;
         baseFmt.setForeground(item.color.isValid() ? item.color : m_baseInkColor);
+        baseFmt.setFontWeight(QFont::Normal);
         c.insertText(item.text, baseFmt);
         if (!item.colorSpans.isEmpty()) {
             const int len = item.text.size();

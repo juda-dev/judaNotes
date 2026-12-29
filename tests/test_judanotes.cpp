@@ -8612,6 +8612,107 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testPageInsertMiddleAndReorder\n";
     }
 
+    // 63) Editing a selected TextItem (single or multi-item), MathItem, or TableItem preserves bold formatting intact.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("edit_preserves_bold.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("KeepBold");
+        Page pg;
+        TextItem t1;
+        t1.id = nextItemId();
+        t1.pos = QPointF(60.0, 80.0);
+        t1.text = QStringLiteral("Titulo importante");
+        t1.fontSize = 15.0;
+        t1.boldSpans.push_back({0, 6});
+        TextItem t2;
+        t2.id = nextItemId();
+        t2.pos = QPointF(60.0, 120.0);
+        t2.text = QStringLiteral("Detalle final");
+        t2.fontSize = 15.0;
+        t2.boldSpans.push_back({8, 5});
+        pg.texts.push_back(t1);
+        pg.texts.push_back(t2);
+        nb.pages.push_back(pg);
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        // 1) combineTextItemsSeed shifts and preserves boldSpans across multiple lines.
+        const TextItem combined = TextBuilderDialog::combineTextItemsSeed(
+            {t1, t2}, QStringLiteral("Coming Soon"), QColor(18, 22, 32), 15.0);
+        REQUIRE(combined.text == QStringLiteral("Titulo importante\nDetalle final"));
+        REQUIRE(combined.boldSpans.size() == 2);
+        REQUIRE(combined.boldSpans[0].start == 0 && combined.boldSpans[0].length == 6);
+        REQUIRE(combined.boldSpans[1].start == 26 && combined.boldSpans[1].length == 5);  // 18 + 8 = 26
+
+        // 2) Entering Constructor -> Editar on selected texts keeps ALL boldSpans after saving changes.
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas != nullptr);
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        QAction* actEditAny = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            if (a->text().contains(QStringLiteral("Editar seleccionado")) ||
+                a->objectName() == QStringLiteral("actEditSelectedAny")) {
+                actEditAny = a;
+                break;
+            }
+        }
+        if (!actEditAny) {
+            for (QAction* a : win.findChildren<QAction*>()) {
+                if (a->text().contains(QStringLiteral("Editar")) && a->text().contains(QStringLiteral("seleccion"))) {
+                    actEditAny = a;
+                    break;
+                }
+            }
+        }
+        REQUIRE(actEditAny != nullptr);
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);  // Text mode
+        auto* tb = win.textBuilderBar();
+        REQUIRE(tb != nullptr);
+        const TextItem opened = tb->resultTextItem(QPointF(60.0, 80.0));
+        REQUIRE(opened.boldSpans.size() == 2);
+        REQUIRE(opened.boldSpans[0].start == 0 && opened.boldSpans[0].length == 6);
+        REQUIRE(opened.boldSpans[1].start == 26 && opened.boldSpans[1].length == 5);
+
+        // Append non-bold text and click Guardar cambios -> original bold ranges remain bold!
+        {
+            QTextCursor c = tb->textEdit()->textCursor();
+            c.movePosition(QTextCursor::End);
+            QTextCharFormat normalFmt;
+            normalFmt.setFontWeight(QFont::Normal);
+            c.insertText(QStringLiteral(" extra"), normalFmt);
+            tb->textEdit()->setTextCursor(c);
+        }
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
+        const TextItem& saved = canvas->notebook()->pages[0].texts[0];
+        REQUIRE(saved.text.endsWith(QStringLiteral(" extra")));
+        REQUIRE(saved.boldSpans.size() == 2);
+        REQUIRE(saved.boldSpans[0].start == 0 && saved.boldSpans[0].length == 6);
+        REQUIRE(saved.boldSpans[1].start == 26 && saved.boldSpans[1].length == 5);
+
+        // Re-edit the saved single TextItem a second time -> bold STILL intact!
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(tb->resultTextItem().boldSpans.size() == 2);
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].texts[0].boldSpans.size() == 2);
+
+        std::cout << "[PASS] testEditSelectionPreservesBoldSpans\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

@@ -47,6 +47,17 @@ void appendColorRun(QVector<TextColorSpan>& spans, int start, int length, const 
     }
 }
 
+void appendRangeRun(QVector<TextRange>& ranges, int start, int length) {
+    if (length <= 0) {
+        return;
+    }
+    if (!ranges.isEmpty() && ranges.last().start + ranges.last().length == start) {
+        ranges.last().length += length;
+    } else {
+        ranges.push_back({start, length});
+    }
+}
+
 }  // namespace
 
 TextItem TextBuilderDialog::combineTextItemsSeed(const QVector<TextItem>& items,
@@ -78,6 +89,7 @@ TextItem TextBuilderDialog::combineTextItemsSeed(const QVector<TextItem>& items,
     }
 
     QVector<TextColorSpan> mergedSpans;
+    QVector<TextRange> mergedBoldSpans;
     QString mergedText;
     double prevLineY = sorted.first().pos.y();
 
@@ -110,9 +122,20 @@ TextItem TextBuilderDialog::combineTextItemsSeed(const QVector<TextItem>& items,
                 appendColorRun(mergedSpans, baseOffset + covered, item.text.size() - covered, item.color);
             }
         }
+        for (const auto& br : item.boldSpans) {
+            if (br.length <= 0 || br.start >= item.text.size()) {
+                continue;
+            }
+            const int s = std::max(0, br.start);
+            const int e = std::min(static_cast<int>(item.text.size()), br.start + br.length);
+            if (e > s) {
+                appendRangeRun(mergedBoldSpans, baseOffset + s, e - s);
+            }
+        }
     }
 
     out.text = mergedText;
+    out.boldSpans = std::move(mergedBoldSpans);
     // Only keep explicit spans if multiple distinct colors exist.
     bool multiColor = false;
     for (const auto& sp : mergedSpans) {
@@ -713,6 +736,18 @@ void TextBuilderDialog::populateEditorFromItem(const TextItem& item) {
         fmt.setForeground(sp.color);
         sc.mergeCharFormat(fmt);
     }
+    for (const auto& br : item.boldSpans) {
+        if (br.length <= 0 || br.start < 0 || br.start >= item.text.size()) {
+            continue;
+        }
+        const int end = std::min(static_cast<int>(item.text.size()), br.start + br.length);
+        QTextCursor sc(m_textEdit->document());
+        sc.setPosition(br.start);
+        sc.setPosition(end, QTextCursor::KeepAnchor);
+        QTextCharFormat fmt;
+        fmt.setFontWeight(QFont::Bold);
+        sc.mergeCharFormat(fmt);
+    }
     QTextCursor endCur = m_textEdit->textCursor();
     endCur.movePosition(QTextCursor::End);
     m_textEdit->setTextCursor(endCur);
@@ -1014,6 +1049,7 @@ TextItem TextBuilderDialog::resultTextItem() const {
     }
 
     QVector<TextColorSpan> spans;
+    QVector<TextRange> bolds;
     QString fullText;
     const QTextDocument* doc = m_textEdit->document();
     for (QTextBlock blk = doc->begin(); blk.isValid(); blk = blk.next()) {
@@ -1034,6 +1070,9 @@ TextItem TextBuilderDialog::resultTextItem() const {
                                    ? frag.charFormat().foreground().color()
                                    : m_baseInkColor;
             appendColorRun(spans, blockStart + fragStartInBlock, frag.length(), col);
+            if (frag.charFormat().fontWeight() >= QFont::Bold) {
+                appendRangeRun(bolds, blockStart + fragStartInBlock, frag.length());
+            }
         }
     }
 
@@ -1059,6 +1098,15 @@ TextItem TextBuilderDialog::resultTextItem() const {
             appendColorRun(trimmedSpans, s0 - leadTrim, s1 - s0, sp.color);
         }
     }
+    QVector<TextRange> trimmedBolds;
+    for (const auto& br : bolds) {
+        const int s0 = std::max(leadTrim, br.start);
+        const int s1 = std::min(tailTrim, br.start + br.length);
+        if (s1 > s0) {
+            appendRangeRun(trimmedBolds, s0 - leadTrim, s1 - s0);
+        }
+    }
+    item.boldSpans = std::move(trimmedBolds);
 
     if (!trimmedSpans.isEmpty()) {
         item.color = trimmedSpans.first().color;

@@ -10,6 +10,7 @@
 #include "ui/ColorPaletteDialog.h"
 #include "ui/FloatingPinWidget.h"
 #include "ui/FreeformFormulaDialog.h"
+#include "ui/IconHelper.h"
 #include "ui/MathTemplateDialog.h"
 #include "ui/PlaneEditorDialog.h"
 #include "ui/StylusPopupHelper.h"
@@ -601,7 +602,7 @@ void MainWindow::setupMenuAndToolbars() {
     actPaste->setShortcuts({QKeySequence::Paste, QKeySequence(Qt::Key_Paste), QKeySequence(Qt::Key_F16), QKeySequence(Qt::Key_Launch7)});
     editMenu->addAction(QStringLiteral("Eliminar selección"), QKeySequence::Delete, m_canvas, &CanvasWidget::deleteSelection);
     editMenu->addSeparator();
-    auto* actFindNotes = editMenu->addAction(QStringLiteral("🔍 Buscar en cuadernos..."), QKeySequence::Find, this, &MainWindow::openSearchPanel);
+    auto* actFindNotes = editMenu->addAction(loadToolbarIcon(QStringLiteral("search"), 16), QStringLiteral("Buscar en cuadernos..."), QKeySequence::Find, this, &MainWindow::openSearchPanel);
     actFindNotes->setObjectName(QStringLiteral("actFindNotes"));
     actFindNotes->setToolTip(QStringLiteral("Buscar palabras, frases, fórmulas o etiquetas en tus cuadernos (Ctrl+F)"));
 
@@ -746,38 +747,8 @@ void MainWindow::setupMenuAndToolbars() {
         "QToolButton::menu-arrow { width: 7px; height: 7px; }"
         "QToolButton:checked { background: rgba(59, 130, 246, 0.28); border: 1px solid #3b82f6; color: #eff6ff; }");
 
-    auto findBundledIcon = [](const QString& fileName) -> QString {
-        const QStringList candidates = {
-            QCoreApplication::applicationDirPath() + QStringLiteral("/../share/judanotes/icons/") + fileName,
-            QStringLiteral(JUDANOTES_INSTALL_DATADIR "/icons/") + fileName,
-            QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/") + fileName,
-        };
-        for (const QString& p : candidates) {
-            if (QFileInfo::exists(p)) return p;
-        }
-        return {};
-    };
-    auto toolbarIcon = [&findBundledIcon](const QString& stem, int basePx = 18) -> QIcon {
-        const QString p = findBundledIcon(QStringLiteral("toolbar/") + stem + QStringLiteral(".svg"));
-        if (p.isEmpty()) return {};
-        QSvgRenderer svg(p);
-        if (!svg.isValid()) return QIcon(p);
-        QIcon icon;
-        for (int px : {basePx, basePx * 2}) {
-            QPixmap pm(px, px);
-            pm.fill(Qt::transparent);
-            QPainter ip(&pm);
-            ip.setRenderHint(QPainter::Antialiasing, true);
-            ip.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            svg.render(&ip, QRectF(0, 0, px, px));
-            ip.end();
-            if (px == basePx * 2) {
-                pm.setDevicePixelRatio(2.0);
-            }
-            icon.addPixmap(pm);
-        }
-        return icon;
-    };
+    auto findBundledIcon = [](const QString& fileName) -> QString { return findBundledIconPath(fileName); };
+    auto toolbarIcon = [](const QString& stem, int basePx = 18) -> QIcon { return loadToolbarIcon(stem, basePx); };
 
     actToggleRulers->setIcon(toolbarIcon(QStringLiteral("rulers"), 16));
 
@@ -1783,15 +1754,52 @@ void MainWindow::syncToolButton(ToolKind kind) {
 
 void MainWindow::setupSidebar() {
     m_dock = new QDockWidget(QStringLiteral("Organizador"), this);
-    m_dock->setMinimumWidth(240);
-    m_dock->setMaximumWidth(330);
+    m_dock->setMinimumWidth(256);
+    m_dock->setMaximumWidth(340);
+    m_dock->setStyleSheet(QStringLiteral(
+        "QDockWidget { background: #141923; color: #e2e8f0; }"
+        "QDockWidget::title { background: #18202e; color: #dbeafe; font-weight: 700; font-size: 11.5px; "
+        "  padding: 5px 8px; border-bottom: 1px solid #263246; }"));
 
     m_sidebarTabs = new QTabWidget(m_dock);
+    m_sidebarTabs->setObjectName(QStringLiteral("sidebarTabs"));
+    m_sidebarTabs->setIconSize(QSize(14, 14));
+    m_sidebarTabs->tabBar()->setUsesScrollButtons(false);
+    m_sidebarTabs->tabBar()->setExpanding(true);
+    m_sidebarTabs->tabBar()->setElideMode(Qt::ElideRight);
+    m_sidebarTabs->setStyleSheet(QStringLiteral(
+        "QTabWidget::pane { background: #141923; border: none; border-top: 1px solid #263246; }"
+        "QTabBar { background: #11161f; qproperty-drawBase: 0; }"
+        "QTabBar::tab { background: #171e2b; color: #94a3b8; border: none; "
+        "  border-bottom: 2px solid transparent; padding: 6px 2px; margin: 0px; "
+        "  font-size: 10.5px; font-weight: 600; min-width: 0px; }"
+        "QTabBar::tab:hover { background: #1f293b; color: #e2e8f0; }"
+        "QTabBar::tab:selected { background: #1c2940; color: #eff6ff; border-bottom: 2px solid #3b82f6; }"
+        "QPushButton, QToolButton { background: #1e2738; color: #e2e8f0; border: 1px solid #303d54; "
+        "  border-radius: 5px; padding: 4px 6px; font-size: 11px; font-weight: 600; }"
+        "QPushButton:hover, QToolButton:hover { background: #29364d; border-color: #60a5fa; color: #ffffff; }"
+        "QToolButton#btnDeleteTreeItem:hover, QPushButton#btnDeletePageSide:hover { "
+        "  background: #451c23; border-color: #f87171; color: #fecaca; }"
+        "QLineEdit { background: #0f141e; color: #f1f5f9; border: 1px solid #2f3c52; "
+        "  border-radius: 5px; padding: 4px 7px; font-size: 11px; }"
+        "QLineEdit:focus { border-color: #3b82f6; }"
+        "QComboBox { background: #1a2232; color: #f1f5f9; border: 1px solid #2f3c52; "
+        "  border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
+        "QComboBox:hover { border-color: #60a5fa; }"
+        "QCheckBox { color: #cbd5e1; font-size: 11px; spacing: 5px; }"
+        "QTreeView, QListWidget { background: #10151f; color: #e2e8f0; border: 1px solid #253145; "
+        "  border-radius: 6px; outline: none; font-size: 11.5px; padding: 3px; }"
+        "QTreeView::item { padding: 3px 4px; border-radius: 4px; margin: 1px 0px; }"
+        "QTreeView::item:hover, QListWidget::item:hover { background: #1e293b; }"
+        "QTreeView::item:selected, QListWidget::item:selected { "
+        "  background: #1e3a6e; color: #ffffff; border: 1px solid #3b82f6; }"
+        "QListWidget::item { border-radius: 5px; padding: 3px; }"));
 
     // Tab 1: Notebooks per Subject.
     auto* tabNotebooks = new QWidget(m_sidebarTabs);
     auto* nbLayout = new QVBoxLayout(tabNotebooks);
-    nbLayout->setContentsMargins(6, 6, 6, 6);
+    nbLayout->setContentsMargins(7, 7, 7, 7);
+    nbLayout->setSpacing(6);
 
     auto* rowFolder = new QHBoxLayout();
     rowFolder->setSpacing(4);
@@ -1800,17 +1808,24 @@ void MainWindow::setupSidebar() {
     m_btnTreeRoot->setCheckable(true);
     m_btnTreeRoot->setChecked(true);
     m_treeRootSelected = true;
-    m_btnTreeRoot->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    m_btnTreeRoot->setText(QStringLiteral("📁 %1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
+    m_btnTreeRoot->setIcon(loadToolbarIcon(QStringLiteral("folder-root"), 16));
+    m_btnTreeRoot->setIconSize(QSize(15, 15));
+    m_btnTreeRoot->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnTreeRoot->setText(QStringLiteral("%1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
     m_btnTreeRoot->setToolTip(QStringLiteral("Seleccionar la carpeta raíz (%1) para crear nuevas materias o cuadernos allí").arg(m_workspaceDir));
     m_btnTreeRoot->setStyleSheet(QStringLiteral(
-        "QToolButton { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; "
-        "border-radius: 4px; padding: 3px 6px; font-weight: 600; text-align: left; }"
+        "QToolButton { background: #1c2638; color: #e2e8f0; border: 1px solid #334155; "
+        "border-radius: 5px; padding: 4px 7px; font-weight: 600; text-align: left; }"
         "QToolButton:checked { background: #1d4ed8; color: #ffffff; border-color: #60a5fa; }"));
     connect(m_btnTreeRoot, &QToolButton::clicked, this, &MainWindow::selectTreeRoot);
 
-    auto* btnFolder = new QPushButton(QStringLiteral("Carpeta..."), tabNotebooks);
-    connect(btnFolder, &QPushButton::clicked, this, [this]() {
+    auto* btnFolder = new QToolButton(tabNotebooks);
+    btnFolder->setObjectName(QStringLiteral("btnBrowseWorkspace"));
+    btnFolder->setIcon(loadToolbarIcon(QStringLiteral("folder-open"), 16));
+    btnFolder->setIconSize(QSize(16, 16));
+    btnFolder->setFixedSize(28, 26);
+    btnFolder->setToolTip(QStringLiteral("Cambiar carpeta de materias…"));
+    connect(btnFolder, &QToolButton::clicked, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Elegir carpeta de materias"), m_workspaceDir);
         if (!dir.isEmpty()) {
             m_workspaceDir = dir;
@@ -1826,21 +1841,25 @@ void MainWindow::setupSidebar() {
 
     auto* rowNbBtns = new QHBoxLayout();
     rowNbBtns->setSpacing(4);
-    auto* btnSub = new QPushButton(QStringLiteral("+ Materia"), tabNotebooks);
+    auto* btnSub = new QPushButton(loadToolbarIcon(QStringLiteral("folder-add"), 15), QStringLiteral("Materia"), tabNotebooks);
     btnSub->setObjectName(QStringLiteral("btnNewSubject"));
+    btnSub->setIconSize(QSize(15, 15));
     btnSub->setToolTip(QStringLiteral("Crear subcarpeta de materia dentro de la carpeta seleccionada (o en la raíz)"));
-    auto* btnNb = new QPushButton(QStringLiteral("+ Cuaderno"), tabNotebooks);
+    auto* btnNb = new QPushButton(loadToolbarIcon(QStringLiteral("notebook-add"), 15), QStringLiteral("Cuaderno"), tabNotebooks);
     btnNb->setObjectName(QStringLiteral("btnNewNotebook"));
+    btnNb->setIconSize(QSize(15, 15));
     btnNb->setToolTip(QStringLiteral("Crear cuaderno dentro de la carpeta seleccionada (o en la raíz)"));
     auto* btnRename = new QToolButton(tabNotebooks);
     btnRename->setObjectName(QStringLiteral("btnRenameTreeItem"));
-    btnRename->setText(QStringLiteral("✎"));
-    btnRename->setFixedWidth(26);
+    btnRename->setIcon(loadToolbarIcon(QStringLiteral("rename"), 15));
+    btnRename->setIconSize(QSize(15, 15));
+    btnRename->setFixedSize(28, 26);
     btnRename->setToolTip(QStringLiteral("Renombrar materia o cuaderno seleccionado"));
     auto* btnDelete = new QToolButton(tabNotebooks);
     btnDelete->setObjectName(QStringLiteral("btnDeleteTreeItem"));
-    btnDelete->setText(QStringLiteral("🗑"));
-    btnDelete->setFixedWidth(26);
+    btnDelete->setIcon(loadToolbarIcon(QStringLiteral("trash"), 15));
+    btnDelete->setIconSize(QSize(15, 15));
+    btnDelete->setFixedSize(28, 26);
     btnDelete->setToolTip(QStringLiteral("Eliminar materia o cuaderno seleccionado"));
     connect(btnSub, &QPushButton::clicked, this, &MainWindow::onNewSubject);
     connect(btnNb, &QPushButton::clicked, this, &MainWindow::onNewNotebook);
@@ -1861,6 +1880,8 @@ void MainWindow::setupSidebar() {
     m_treeView->setObjectName(QStringLiteral("notebooksTreeView"));
     m_treeView->setModel(m_fsModel);
     m_treeView->setRootIndex(m_fsModel->index(m_workspaceDir));
+    m_treeView->setIndentation(14);
+    m_treeView->setUniformRowHeights(true);
     m_treeView->setContextMenuPolicy(Qt::CustomContextMenu);
     for (int col = 1; col < 4; ++col) {
         m_treeView->hideColumn(col);
@@ -1897,25 +1918,30 @@ void MainWindow::setupSidebar() {
         }
         syncTreeTargetLabel();
         QMenu ctx(m_treeView);
-        ctx.addAction(QStringLiteral("+ Nueva materia aquí"), this, &MainWindow::onNewSubject);
-        ctx.addAction(QStringLiteral("+ Nuevo cuaderno aquí"), this, &MainWindow::onNewNotebook);
+        ctx.addAction(loadToolbarIcon(QStringLiteral("folder-add"), 15), QStringLiteral("Nueva materia aquí"), this, &MainWindow::onNewSubject);
+        ctx.addAction(loadToolbarIcon(QStringLiteral("notebook-add"), 15), QStringLiteral("Nuevo cuaderno aquí"), this, &MainWindow::onNewNotebook);
         if (!m_treeRootSelected && idx.isValid()) {
             ctx.addSeparator();
-            ctx.addAction(QStringLiteral("✎ Renombrar…"), this, &MainWindow::onRenameSelectedTreeItem);
-            ctx.addAction(QStringLiteral("🗑 Eliminar…"), this, &MainWindow::onDeleteSelectedTreeItem);
+            ctx.addAction(loadToolbarIcon(QStringLiteral("rename"), 15), QStringLiteral("Renombrar…"), this, &MainWindow::onRenameSelectedTreeItem);
+            ctx.addAction(loadToolbarIcon(QStringLiteral("trash"), 15), QStringLiteral("Eliminar…"), this, &MainWindow::onDeleteSelectedTreeItem);
         }
         ctx.exec(m_treeView->viewport()->mapToGlobal(pos));
     });
     nbLayout->addWidget(m_treeView, 1);
-    m_sidebarTabs->addTab(tabNotebooks, QStringLiteral("Materias"));
+    const int idxTabNb = m_sidebarTabs->addTab(tabNotebooks, loadToolbarIcon(QStringLiteral("folder-root"), 14), QStringLiteral("Materias"));
+    m_sidebarTabs->setTabToolTip(idxTabNb, QStringLiteral("Explorar carpetas de materias y cuadernos"));
 
     // Tab 2: Page Thumbnails & Background.
     auto* tabPages = new QWidget(m_sidebarTabs);
     auto* pgLayout = new QVBoxLayout(tabPages);
-    pgLayout->setContentsMargins(6, 6, 6, 6);
+    pgLayout->setContentsMargins(7, 7, 7, 7);
+    pgLayout->setSpacing(6);
 
     auto* rowBg = new QHBoxLayout();
-    rowBg->addWidget(new QLabel(QStringLiteral("Hoja:"), tabPages));
+    rowBg->setSpacing(5);
+    auto* lblBg = new QLabel(QStringLiteral("Fondo:"), tabPages);
+    lblBg->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 11px; font-weight: 600;"));
+    rowBg->addWidget(lblBg);
     m_cmbBg = new QComboBox(tabPages);
     m_cmbBg->addItem(QStringLiteral("Carta Blanca"), static_cast<int>(BackgroundKind::Blank));
     m_cmbBg->addItem(QStringLiteral("Carta Cuadriculada"), static_cast<int>(BackgroundKind::Grid));
@@ -1926,12 +1952,16 @@ void MainWindow::setupSidebar() {
     pgLayout->addLayout(rowBg);
 
     auto* rowPgBtns = new QHBoxLayout();
-    auto* btnAddPg = new QPushButton(QStringLiteral("+ Hoja"), tabPages);
-    auto* btnDelPg = new QPushButton(QStringLiteral("Eliminar"), tabPages);
+    rowPgBtns->setSpacing(4);
+    auto* btnAddPg = new QPushButton(loadToolbarIcon(QStringLiteral("page-add"), 15), QStringLiteral("Nueva hoja"), tabPages);
+    btnAddPg->setIconSize(QSize(15, 15));
+    auto* btnDelPg = new QPushButton(loadToolbarIcon(QStringLiteral("page-remove"), 15), QStringLiteral("Eliminar"), tabPages);
+    btnDelPg->setObjectName(QStringLiteral("btnDeletePageSide"));
+    btnDelPg->setIconSize(QSize(15, 15));
     connect(btnAddPg, &QPushButton::clicked, this, &MainWindow::onAddPage);
     connect(btnDelPg, &QPushButton::clicked, this, &MainWindow::onDeletePage);
-    rowPgBtns->addWidget(btnAddPg);
-    rowPgBtns->addWidget(btnDelPg);
+    rowPgBtns->addWidget(btnAddPg, 1);
+    rowPgBtns->addWidget(btnDelPg, 1);
     pgLayout->addLayout(rowPgBtns);
 
     m_thumbList = new QListWidget(tabPages);
@@ -1945,21 +1975,26 @@ void MainWindow::setupSidebar() {
         m_canvas->jumpToPage(idx);
     });
     pgLayout->addWidget(m_thumbList, 1);
-    m_sidebarTabs->addTab(tabPages, QStringLiteral("Páginas"));
+    const int idxTabPg = m_sidebarTabs->addTab(tabPages, loadToolbarIcon(QStringLiteral("pages-tab"), 14), QStringLiteral("Páginas"));
+    m_sidebarTabs->setTabToolTip(idxTabPg, QStringLiteral("Ver miniaturas y cambiar el fondo de cada hoja"));
 
-    // Tab 3: Full-text Search + Bookmarks & Tags.
+    // Tab 3: Full-text Search + Bookmarks & Tags (concise tab label ensures all 3 tabs fit without scrolling!).
     auto* tabSearch = new QWidget(m_sidebarTabs);
     m_tabSearch = tabSearch;
     auto* sLayout = new QVBoxLayout(tabSearch);
-    sLayout->setContentsMargins(6, 6, 6, 6);
-    sLayout->setSpacing(5);
+    sLayout->setContentsMargins(7, 7, 7, 7);
+    sLayout->setSpacing(6);
 
-    sLayout->addWidget(new QLabel(QStringLiteral("<b>Buscar palabras, frases o fórmulas:</b>"), tabSearch));
+    auto* lblSearchHdr = new QLabel(QStringLiteral("Buscar apuntes o fórmulas"), tabSearch);
+    lblSearchHdr->setStyleSheet(QStringLiteral("color: #dbeafe; font-size: 11px; font-weight: 700;"));
+    sLayout->addWidget(lblSearchHdr);
+
     auto* rowSearch = new QHBoxLayout();
+    rowSearch->setSpacing(4);
     m_editSearch = new QLineEdit(tabSearch);
     m_editSearch->setObjectName(QStringLiteral("editNotebookSearch"));
     m_editSearch->setClearButtonEnabled(true);
-    m_editSearch->setPlaceholderText(QStringLiteral("Ej: producto punto, ángulo, #parcial…"));
+    m_editSearch->setPlaceholderText(QStringLiteral("Ej: vector, ángulo, #parcial…"));
     m_searchDebounceTimer.setSingleShot(true);
     m_searchDebounceTimer.setInterval(180);
     connect(&m_searchDebounceTimer, &QTimer::timeout, this, &MainWindow::onRunSearch);
@@ -1967,9 +2002,13 @@ void MainWindow::setupSidebar() {
         m_searchDebounceTimer.start();
     });
     connect(m_editSearch, &QLineEdit::returnPressed, this, &MainWindow::onRunSearch);
-    auto* btnSearch = new QPushButton(QStringLiteral("Buscar"), tabSearch);
+    auto* btnSearch = new QToolButton(tabSearch);
     btnSearch->setObjectName(QStringLiteral("btnRunSearch"));
-    connect(btnSearch, &QPushButton::clicked, this, &MainWindow::onRunSearch);
+    btnSearch->setIcon(loadToolbarIcon(QStringLiteral("search"), 15));
+    btnSearch->setIconSize(QSize(15, 15));
+    btnSearch->setFixedSize(28, 26);
+    btnSearch->setToolTip(QStringLiteral("Ejecutar búsqueda ahora"));
+    connect(btnSearch, &QToolButton::clicked, this, &MainWindow::onRunSearch);
     rowSearch->addWidget(m_editSearch, 1);
     rowSearch->addWidget(btnSearch);
     sLayout->addLayout(rowSearch);
@@ -1981,7 +2020,7 @@ void MainWindow::setupSidebar() {
 
     m_lblSearchStatus = new QLabel(QStringLiteral("Escribe para buscar en tus apuntes."), tabSearch);
     m_lblSearchStatus->setObjectName(QStringLiteral("lblSearchStatus"));
-    m_lblSearchStatus->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px;"));
+    m_lblSearchStatus->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10px;"));
     sLayout->addWidget(m_lblSearchStatus);
 
     m_searchResults = new QListWidget(tabSearch);
@@ -1991,28 +2030,47 @@ void MainWindow::setupSidebar() {
     connect(m_searchResults, &QListWidget::itemActivated, this, &MainWindow::navigateToSearchMatch);
     sLayout->addWidget(m_searchResults, 1);
 
-    auto* sepSearch = new QFrame(tabSearch);
-    sepSearch->setFrameShape(QFrame::HLine);
-    sepSearch->setFrameShadow(QFrame::Sunken);
-    sLayout->addWidget(sepSearch);
+    auto* marksCard = new QFrame(tabSearch);
+    marksCard->setStyleSheet(QStringLiteral(
+        "QFrame { background: #182030; border: 1px solid #28354c; border-radius: 7px; }"
+        "QLabel, QCheckBox { border: none; background: transparent; }"));
+    auto* marksLay = new QVBoxLayout(marksCard);
+    marksLay->setContentsMargins(8, 7, 8, 8);
+    marksLay->setSpacing(5);
 
-    sLayout->addWidget(new QLabel(QStringLiteral("<b>Página actual (marcas / etiquetas):</b>"), tabSearch));
-    m_chkBookmarked = new QCheckBox(QStringLiteral("★ Marcar esta página"), tabSearch);
-    sLayout->addWidget(m_chkBookmarked);
+    auto* marksHdr = new QHBoxLayout();
+    marksHdr->setSpacing(4);
+    auto* bmIcon = new QLabel(marksCard);
+    bmIcon->setPixmap(loadToolbarIcon(QStringLiteral("bookmark"), 14).pixmap(14, 14));
+    bmIcon->setFixedSize(15, 15);
+    auto* lblMarks = new QLabel(QStringLiteral("Marcas y etiquetas"), marksCard);
+    lblMarks->setStyleSheet(QStringLiteral("color: #fde68a; font-size: 11px; font-weight: 700;"));
+    marksHdr->addWidget(bmIcon);
+    marksHdr->addWidget(lblMarks, 1);
+    marksLay->addLayout(marksHdr);
 
-    m_editBookmarkTitle = new QLineEdit(tabSearch);
-    m_editBookmarkTitle->setPlaceholderText(QStringLiteral("Título del marcador (ej. Teorema Stokes)"));
-    sLayout->addWidget(m_editBookmarkTitle);
+    m_chkBookmarked = new QCheckBox(QStringLiteral("Marcar esta página"), marksCard);
+    marksLay->addWidget(m_chkBookmarked);
 
-    m_editPageTags = new QLineEdit(tabSearch);
+    m_editBookmarkTitle = new QLineEdit(marksCard);
+    m_editBookmarkTitle->setPlaceholderText(QStringLiteral("Título (ej. Teorema Stokes)"));
+    marksLay->addWidget(m_editBookmarkTitle);
+
+    m_editPageTags = new QLineEdit(marksCard);
     m_editPageTags->setPlaceholderText(QStringLiteral("Etiquetas: #parcial, #formula"));
-    sLayout->addWidget(m_editPageTags);
+    marksLay->addWidget(m_editPageTags);
 
-    auto* btnSaveMarks = new QPushButton(QStringLiteral("Guardar marca y etiquetas"), tabSearch);
+    auto* btnSaveMarks = new QPushButton(loadToolbarIcon(QStringLiteral("bookmark"), 14), QStringLiteral("Guardar marca"), marksCard);
+    btnSaveMarks->setIconSize(QSize(14, 14));
+    btnSaveMarks->setStyleSheet(QStringLiteral(
+        "QPushButton { background: #1e3a8a; color: #eff6ff; border: 1px solid #3b82f6; border-radius: 5px; padding: 4px 8px; }"
+        "QPushButton:hover { background: #2563eb; border-color: #93c5fd; }"));
     connect(btnSaveMarks, &QPushButton::clicked, this, &MainWindow::onUpdateCurrentBookmark);
-    sLayout->addWidget(btnSaveMarks);
+    marksLay->addWidget(btnSaveMarks);
+    sLayout->addWidget(marksCard);
 
-    m_sidebarTabs->addTab(tabSearch, QStringLiteral("Buscar / Marcas"));
+    const int idxTabSrch = m_sidebarTabs->addTab(tabSearch, loadToolbarIcon(QStringLiteral("search"), 14), QStringLiteral("Buscar"));
+    m_sidebarTabs->setTabToolTip(idxTabSrch, QStringLiteral("Buscar palabras, frases, fórmulas, marcadores y etiquetas (Ctrl+F)"));
 
     m_dock->setWidget(m_sidebarTabs);
     addDockWidget(Qt::LeftDockWidgetArea, m_dock);
@@ -2279,12 +2337,12 @@ void MainWindow::setupNewTabHub() {
         "QPushButton:hover { background: #2961bd; }"));
     connect(btnNewNb, &QPushButton::clicked, this, &MainWindow::onNewNotebook);
 
-    auto* btnOpenFile = new QPushButton(QStringLiteral("📂 Abrir otro archivo (.jdnote)..."), card);
+    auto* btnOpenFile = new QPushButton(loadToolbarIcon(QStringLiteral("folder-open"), 15), QStringLiteral("Abrir otro archivo (.jdnote)..."), card);
     btnOpenFile->setObjectName(QStringLiteral("btnHubOpenFile"));
     btnOpenFile->setStyleSheet(hubActionCss);
     connect(btnOpenFile, &QPushButton::clicked, this, &MainWindow::onOpenNotebookDialog);
 
-    auto* btnNewSubj = new QPushButton(QStringLiteral("📁 Nueva materia"), card);
+    auto* btnNewSubj = new QPushButton(loadToolbarIcon(QStringLiteral("folder-add"), 15), QStringLiteral("Nueva materia"), card);
     btnNewSubj->setObjectName(QStringLiteral("btnHubNewSubject"));
     btnNewSubj->setStyleSheet(hubActionCss);
     connect(btnNewSubj, &QPushButton::clicked, this, [this]() {
@@ -2389,9 +2447,16 @@ void MainWindow::rebuildNewTabLauncherList() {
         "QPushButton:hover { background: #283449; border-color: #60a5fa; color: #ffffff; }");
 
     for (auto it = grouped.cbegin(); it != grouped.cend(); ++it) {
-        auto* lblGrp = new QLabel(QStringLiteral("📁 %1").arg(it.key()), m_hubListContainer);
+        auto* grpHdr = new QHBoxLayout();
+        grpHdr->setSpacing(5);
+        auto* grpIco = new QLabel(m_hubListContainer);
+        grpIco->setPixmap(loadToolbarIcon(QStringLiteral("folder-root"), 14).pixmap(14, 14));
+        grpIco->setFixedSize(15, 15);
+        auto* lblGrp = new QLabel(it.key(), m_hubListContainer);
         lblGrp->setStyleSheet(QStringLiteral("font-size: 11.5px; font-weight: bold; color: #93c5fd;"));
-        listLay->addWidget(lblGrp);
+        grpHdr->addWidget(grpIco);
+        grpHdr->addWidget(lblGrp, 1);
+        listLay->addLayout(grpHdr);
 
         auto* grid = new QGridLayout();
         grid->setHorizontalSpacing(6);
@@ -2649,7 +2714,7 @@ void MainWindow::autosaveDirtyTabs(bool flushActive) {
         }
     }
     if (savedCount > 0) {
-        showFooterMessage(QStringLiteral("✓ Guardado automático"), 1800);
+        showFooterMessage(QStringLiteral("Guardado automático"), 1800);
     }
 }
 
@@ -2876,7 +2941,7 @@ void MainWindow::syncTreeTargetLabel() {
     }
     m_btnTreeRoot->blockSignals(true);
     m_btnTreeRoot->setChecked(m_treeRootSelected);
-    m_btnTreeRoot->setText(QStringLiteral("📁 %1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
+    m_btnTreeRoot->setText(QStringLiteral("%1 (Raíz)").arg(QFileInfo(m_workspaceDir).fileName()));
     m_btnTreeRoot->setToolTip(QStringLiteral("Crear en raíz: %1").arg(m_workspaceDir));
     m_btnTreeRoot->blockSignals(false);
 }
@@ -3829,11 +3894,11 @@ void MainWindow::setupBuilderWorkspace() {
 
     m_builderModeStrip = new QWidget(m_builderDockContainer);
     m_builderModeStrip->setObjectName(QStringLiteral("builderModeStrip"));
-    m_builderModeStrip->setFixedHeight(26);
+    m_builderModeStrip->setFixedHeight(28);
     m_builderModeStrip->setStyleSheet(QStringLiteral(
         "QWidget#builderModeStrip { background: #101520; border-top: 2px solid #2d6cdf; border-bottom: 1px solid #263144; }"
-        "QToolButton { background: #1b2434; color: #cbd5e1; border: 1px solid #2e3b52; border-radius: 4px; "
-        "  padding: 1px 10px; font-size: 11px; font-weight: 600; min-height: 19px; }"
+        "QToolButton { background: #1b2434; color: #cbd5e1; border: 1px solid #2e3b52; border-radius: 5px; "
+        "  padding: 1px 9px 1px 6px; font-size: 11px; font-weight: 600; min-height: 21px; }"
         "QToolButton:hover { background: #26334a; color: #ffffff; border-color: #60a5fa; }"
         "QToolButton:checked { background: #2563eb; color: #ffffff; border-color: #93c5fd; }"));
     auto* stripLay = new QHBoxLayout(m_builderModeStrip);
@@ -3844,9 +3909,12 @@ void MainWindow::setupBuilderWorkspace() {
     lblSwitch->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10.5px; font-weight: 600; border: none; padding-right: 2px;"));
     stripLay->addWidget(lblSwitch);
 
-    auto makeModePill = [&](const QString& label, const QString& objName, const QString& tip, BuilderMode mode) {
+    auto makeModePill = [&](const QIcon& icon, const QString& label, const QString& objName, const QString& tip, BuilderMode mode, int iconPx = 15) {
         auto* b = new QToolButton(m_builderModeStrip);
         b->setObjectName(objName);
+        b->setIcon(icon);
+        b->setIconSize(QSize(iconPx, iconPx));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setText(label);
         b->setCheckable(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -3855,18 +3923,19 @@ void MainWindow::setupBuilderWorkspace() {
         stripLay->addWidget(b);
         return b;
     };
+    const QIcon handStylusIcon = loadBundledRasterIcon(QStringLiteral("constructor-hand.png"));
     m_btnModeTextTab = makeModePill(
-        QStringLiteral("✍ Texto"), QStringLiteral("btnBuilderModeText"),
-        QStringLiteral("Cambiar a Escritura / Texto (conserva el bloque actual fijado en la hoja)"), BuilderMode::Text);
+        handStylusIcon, QStringLiteral("Texto"), QStringLiteral("btnBuilderModeText"),
+        QStringLiteral("Cambiar a Escritura / Texto (conserva el bloque actual fijado en la hoja)"), BuilderMode::Text, 18);
     m_btnModeFormulaTab = makeModePill(
-        QStringLiteral("∑ Fórmula"), QStringLiteral("btnBuilderModeFormula"),
-        QStringLiteral("Cambiar a Fórmulas y Símbolos (conserva el bloque actual fijado en la hoja)"), BuilderMode::Formula);
+        loadToolbarIcon(QStringLiteral("mode-formula"), 15), QStringLiteral("Fórmula"), QStringLiteral("btnBuilderModeFormula"),
+        QStringLiteral("Cambiar a Fórmulas y Símbolos (conserva el bloque actual fijado en la hoja)"), BuilderMode::Formula, 15);
     m_btnModeTableTab = makeModePill(
-        QStringLiteral("▦ Tabla"), QStringLiteral("btnBuilderModeTable"),
-        QStringLiteral("Cambiar a Constructor de Tablas con texto y fórmulas (conserva el bloque actual)"), BuilderMode::Table);
+        loadToolbarIcon(QStringLiteral("mode-table"), 15), QStringLiteral("Tabla"), QStringLiteral("btnBuilderModeTable"),
+        QStringLiteral("Cambiar a Constructor de Tablas con texto y fórmulas (conserva el bloque actual)"), BuilderMode::Table, 15);
     m_btnModePlaneTab = makeModePill(
-        QStringLiteral("❖ Plano"), QStringLiteral("btnBuilderModePlane"),
-        QStringLiteral("Cambiar a Planos 2D / 3D (conserva el bloque actual fijado en la hoja)"), BuilderMode::Plane);
+        loadToolbarIcon(QStringLiteral("mode-plane"), 15), QStringLiteral("Plano"), QStringLiteral("btnBuilderModePlane"),
+        QStringLiteral("Cambiar a Planos 2D / 3D (conserva el bloque actual fijado en la hoja)"), BuilderMode::Plane, 15);
 
     stripLay->addSpacing(8);
     m_lblBuilderSessionInfo = new QLabel(QStringLiteral("Cambia de modo sin perder lo escrito"), m_builderModeStrip);
@@ -4195,7 +4264,7 @@ void MainWindow::switchBuilderMode(BuilderMode targetMode) {
         PlaneItem pl = PlaneRenderer::makeDefaultPlane(
             false, nextAnchor, m_canvas->color(), std::max(1.3, m_canvas->strokeWidth()), m_canvas->textFontFamily());
         m_planeBuilderBar->beginSession(pl, false);
-        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("Ejes, Líneas y Puntos"));
     }
 
     if (m_builderDockHost) m_builderDockHost->updateGeometry();
@@ -4768,7 +4837,7 @@ void MainWindow::enterPlaneBuilderMode(bool is3D, bool editMode, int editPage, u
     m_builderDockHost->updateGeometry();
     m_planeBuilderBar->beginSession(initial, editMode);
     syncBuilderModeStrip();
-    toggleBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+    toggleBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("Ejes, Líneas y Puntos"));
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     scrollCanvasToPagePoint(m_builderPageIdx, m_canvas->builderOverlayAnchor());
     showFooterMessage(QStringLiteral("Modo Planos: arrastra el plano en la hoja · edita ejes y puntos a la derecha · Esc cancela"), 5000);
@@ -4910,7 +4979,7 @@ void MainWindow::swapStagedBuilderPiece(int idx) {
         m_canvas->setBuilderOverlayAnchor(m_builderPageIdx, picked.planeItem.originPage);
         m_planeBuilderBar->beginSession(picked.planeItem, false);
         m_planeBuilderBar->markModified();
-        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+        showBuilderDrawer(m_planeBuilderBar->inspectorWidget(), QStringLiteral("Ejes, Líneas y Puntos"));
     } else if (picked.kind == CanvasWidget::BuilderOverlayPiece::Kind::Table && m_tableBuilderBar) {
         m_builderMode = BuilderMode::Table;
         syncBuilderSnippetRouting();

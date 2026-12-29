@@ -5,6 +5,7 @@
 #include "model/MathLayout.h"
 #include "model/PlaneRenderer.h"
 #include "ui/ColorPaletteDialog.h"
+#include "ui/IconHelper.h"
 #include "ui/MathBlockNav.h"
 #include "ui/MathEditorWidgets.h"
 #include "ui/MathTemplateDialog.h"
@@ -73,13 +74,13 @@ QString barStyleSheet() {
         "  background: #0f141c; color: #f8fafc; border: 1px solid #323c4e; border-radius: 4px; padding: 2px 5px; font-size: 11px;"
         "}"
         "QPushButton, QToolButton {"
-        "  background: #222b3c; color: #e2e8f0; border: 1px solid #38455c; border-radius: 4px; padding: 2px 7px; font-size: 11px; min-height: 22px;"
+        "  background: #222b3c; color: #e2e8f0; border: 1px solid #38455c; border-radius: 4px; padding: 2px 4px; font-size: 11px; min-height: 22px;"
         "}"
         "QPushButton:hover, QToolButton:hover { background: #2d394f; border-color: #60a5fa; }"
         "QToolButton:checked { background: #1e40af; color: #ffffff; border-color: #60a5fa; }"
-        "QPushButton#btnBuilderAccept { background: #2d6cdf; color: #ffffff; font-weight: bold; border: none; padding: 2px 12px; }"
+        "QPushButton#btnBuilderAccept { background: #2d6cdf; color: #ffffff; font-weight: bold; border: none; padding: 2px 9px; }"
         "QPushButton#btnBuilderAccept:hover { background: #3b7cf2; }"
-        "QPushButton#btnBuilderCommit { background: #1e463a; color: #bbf7d0; border: 1px solid #22c55e; font-weight: 600; padding: 2px 9px; }"
+        "QPushButton#btnBuilderCommit { background: #1e463a; color: #bbf7d0; border: 1px solid #22c55e; font-weight: 600; padding: 2px 6px; }"
         "QPushButton#btnBuilderCommit:hover { background: #26594a; }"
         "QPushButton#btnBuilderCancel { background: #2a2430; color: #fecaca; border: 1px solid #7f3a46; }"
         "QPushButton#btnBuilderCancel:hover { background: #3f2830; }"
@@ -375,13 +376,19 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
 
     // Compact Bar Stylesheet (fits 1366x768 effortlessly even with left sidebar open!)
     auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(3);
+    topRow->setSpacing(2);
 
-    auto* badge = new QLabel(QStringLiteral("∑ Fórm."), this);
+    auto* badge = new QToolButton(this);
+    badge->setIcon(loadToolbarIcon(QStringLiteral("mode-formula"), 15));
+    badge->setIconSize(QSize(14, 14));
+    badge->setText(QStringLiteral("Fórm."));
+    badge->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    badge->setFocusPolicy(Qt::NoFocus);
     badge->setToolTip(QStringLiteral("Modo Constructor de Fórmulas en vivo"));
     badge->setStyleSheet(QStringLiteral(
-        "background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 4px; "
-        "padding: 2px 6px; font-weight: bold; font-size: 10.5px;"));
+        "QToolButton { background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 4px; "
+        "padding: 1px 5px; font-weight: bold; font-size: 10.5px; }"));
     topRow->addWidget(badge);
 
     // Per-part colors
@@ -391,7 +398,7 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
         if (sp.isHighlighter) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("fbColorBase") : QStringLiteral("fbColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 38 : 20, 22);
+        btn->setFixedSize(inkIdx == 0 ? 40 : 18, 20);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(QStringLiteral("%1 — %2").arg(sp.name, sp.roleHint));
         if (inkIdx == 0) {
@@ -410,7 +417,9 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
         topRow->addWidget(btn);
         ++inkIdx;
     }
-    auto* btnGuide = new QPushButton(QStringLiteral("🎨"), this);
+    auto* btnGuide = new QPushButton(this);
+    btnGuide->setIcon(loadToolbarIcon(QStringLiteral("palette"), 15));
+    btnGuide->setIconSize(QSize(15, 15));
     btnGuide->setObjectName(QStringLiteral("btnFbColorGuide"));
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
     btnGuide->setFocusPolicy(Qt::NoFocus);
@@ -419,30 +428,36 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     topRow->addWidget(btnGuide);
 
     // Block navigation & edit controls (compact labels so everything fits on 1366px with sidebar open)
-    m_btnUndo = new QPushButton(QStringLiteral("↩"), this);
+    m_btnUndo = new QPushButton(this);
+    m_btnUndo->setIcon(loadToolbarIcon(QStringLiteral("undo"), 14));
+    m_btnUndo->setIconSize(QSize(14, 14));
     m_btnUndo->setToolTip(QStringLiteral("Deshacer último cambio (Ctrl+Z)"));
     m_btnUndo->setFocusPolicy(Qt::NoFocus);
     m_btnUndo->setFixedWidth(26);
     m_btnUndo->setEnabled(false);
 
-    auto* btnErase = new QPushButton(QStringLiteral("⌫ Bloq."), this);
+    auto* btnErase = new QPushButton(loadToolbarIcon(QStringLiteral("block-erase"), 14), QStringLiteral("Bloq."), this);
+    btnErase->setIconSize(QSize(14, 14));
     btnErase->setObjectName(QStringLiteral("btnFbEraseBlock"));
     btnErase->setToolTip(QStringLiteral("Borrar selección o bloque anterior"));
     btnErase->setFocusPolicy(Qt::NoFocus);
     btnErase->setStyleSheet(QStringLiteral("QPushButton { background: #3b232a; color: #fecaca; border: 1px solid #ef4444; padding: 2px 5px; }"));
 
-    auto* btnExit = new QPushButton(QStringLiteral("↪ Salir"), this);
+    auto* btnExit = new QPushButton(loadToolbarIcon(QStringLiteral("block-exit"), 14), QStringLiteral("Salir"), this);
+    btnExit->setIconSize(QSize(14, 14));
     btnExit->setObjectName(QStringLiteral("btnFbExitBlock"));
     btnExit->setToolTip(QStringLiteral("Salir del bloque actual (Alt+→)"));
     btnExit->setFocusPolicy(Qt::NoFocus);
     btnExit->setStyleSheet(QStringLiteral("QPushButton { background: #24344d; color: #bae6fd; border: 1px solid #38bdf8; font-weight: 600; padding: 2px 5px; }"));
 
-    auto* btnPrev = new QPushButton(QStringLiteral("⏮ Ant."), this);
+    auto* btnPrev = new QPushButton(loadToolbarIcon(QStringLiteral("nav-prev"), 13), QStringLiteral("Ant."), this);
+    btnPrev->setIconSize(QSize(13, 13));
     btnPrev->setObjectName(QStringLiteral("btnFbPrevSlot"));
     btnPrev->setToolTip(QStringLiteral("Ir al término o hueco [ ] anterior (Shift+Tab)"));
     btnPrev->setFocusPolicy(Qt::NoFocus);
 
-    auto* btnNext = new QPushButton(QStringLiteral("Sig. ⏭"), this);
+    auto* btnNext = new QPushButton(loadToolbarIcon(QStringLiteral("nav-next"), 13), QStringLiteral("Sig."), this);
+    btnNext->setIconSize(QSize(13, 13));
     btnNext->setObjectName(QStringLiteral("btnFbNextSlot"));
     btnNext->setToolTip(QStringLiteral("Salir del subíndice/raíz a la línea central o pasar al siguiente término/hueco [ ] (Tab)"));
     btnNext->setFocusPolicy(Qt::NoFocus);
@@ -470,21 +485,30 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     // Floating / Pinnable drawer toggles
     m_btnTemplates = new QToolButton(this);
     m_btnTemplates->setObjectName(QStringLiteral("btnFbTemplatesDrawer"));
-    m_btnTemplates->setText(QStringLiteral("⊞ Plant."));
+    m_btnTemplates->setIcon(loadToolbarIcon(QStringLiteral("templates"), 15));
+    m_btnTemplates->setIconSize(QSize(14, 14));
+    m_btnTemplates->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnTemplates->setText(QStringLiteral("Plant."));
     m_btnTemplates->setCheckable(true);
     m_btnTemplates->setFocusPolicy(Qt::NoFocus);
     m_btnTemplates->setToolTip(QStringLiteral("Abrir/cerrar panel lateral de fracciones, raíces, vectores, cálculo y matrices"));
 
     m_btnSymbols = new QToolButton(this);
     m_btnSymbols->setObjectName(QStringLiteral("btnFbSymbolsDrawer"));
-    m_btnSymbols->setText(QStringLiteral("θ Símb."));
+    m_btnSymbols->setIcon(loadToolbarIcon(QStringLiteral("symbols"), 15));
+    m_btnSymbols->setIconSize(QSize(14, 14));
+    m_btnSymbols->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnSymbols->setText(QStringLiteral("Símb."));
     m_btnSymbols->setCheckable(true);
     m_btnSymbols->setFocusPolicy(Qt::NoFocus);
     m_btnSymbols->setToolTip(QStringLiteral("Abrir/cerrar buscador completo de símbolos matemáticos"));
 
     m_btnInkToggle = new QToolButton(this);
     m_btnInkToggle->setObjectName(QStringLiteral("btnFbInkToggle"));
-    m_btnInkToggle->setText(QStringLiteral("✎ Lápiz"));
+    m_btnInkToggle->setIcon(loadBundledRasterIcon(QStringLiteral("constructor-hand.png")));
+    m_btnInkToggle->setIconSize(QSize(17, 17));
+    m_btnInkToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnInkToggle->setText(QStringLiteral("Lápiz"));
     m_btnInkToggle->setCheckable(true);
     m_btnInkToggle->setChecked(true);
     m_btnInkToggle->setFocusPolicy(Qt::NoFocus);
@@ -498,11 +522,12 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     m_cmbFontSize = new QComboBox(this);
     m_cmbFontSize->setObjectName(QStringLiteral("cmbFbFontSize"));
     populateSizeCombo(m_cmbFontSize, 15.0);
-    m_cmbFontSize->setMaximumWidth(104);
+    m_cmbFontSize->setMaximumWidth(96);
     installStylusSafeComboBox(m_cmbFontSize);
     topRow->addWidget(m_cmbFontSize);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
+    m_btnCommitNew = new QPushButton(loadToolbarIcon(QStringLiteral("check-commit"), 14), QStringLiteral("Fijar"), this);
+    m_btnCommitNew->setIconSize(QSize(14, 14));
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
     m_btnCommitNew->setToolTip(QStringLiteral("Fijar esta ecuación en tu hoja y empezar una nueva al instante"));
@@ -513,7 +538,9 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     m_btnAccept->setFocusPolicy(Qt::NoFocus);
     topRow->addWidget(m_btnAccept);
 
-    auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
+    auto* btnCancel = new QPushButton(this);
+    btnCancel->setIcon(loadToolbarIcon(QStringLiteral("close-x"), 13));
+    btnCancel->setIconSize(QSize(13, 13));
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
     btnCancel->setToolTip(QStringLiteral("Salir del modo constructor (Esc)"));
     btnCancel->setFixedWidth(26);
@@ -634,10 +661,10 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     connect(btnClear, &QPushButton::clicked, this, [this]() { clearEditor(); });
 
     connect(m_btnTemplates, &QToolButton::clicked, this, [this]() {
-        emit drawerToggleRequested(m_templatesPanel, QStringLiteral("⊞ Plantillas y Vectores"));
+        emit drawerToggleRequested(m_templatesPanel, QStringLiteral("Plantillas y Vectores"));
     });
     connect(m_btnSymbols, &QToolButton::clicked, this, [this]() {
-        emit drawerToggleRequested(m_symbolsPanel, QStringLiteral("θ Símbolos Matemáticos"));
+        emit drawerToggleRequested(m_symbolsPanel, QStringLiteral("Símbolos Matemáticos"));
     });
     connect(m_btnInkToggle, &QToolButton::toggled, this, &FormulaBuilderBar::setInkPadVisible);
     connect(btnRec, &QPushButton::clicked, this, &FormulaBuilderBar::onRecognizeInkClicked);
@@ -1137,12 +1164,18 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     root->setSpacing(3);
 
     auto* topRow = new QHBoxLayout();
-    topRow->setSpacing(3);
+    topRow->setSpacing(2);
 
-    auto* badge = new QLabel(QStringLiteral("✍ Texto"), this);
+    auto* badge = new QToolButton(this);
+    badge->setIcon(loadBundledRasterIcon(QStringLiteral("constructor-hand.png")));
+    badge->setIconSize(QSize(16, 16));
+    badge->setText(QStringLiteral("Texto"));
+    badge->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    badge->setFocusPolicy(Qt::NoFocus);
     badge->setStyleSheet(QStringLiteral(
-        "background: #14532d; color: #dcfce7; border: 1px solid #22c55e; border-radius: 4px; "
-        "padding: 2px 6px; font-weight: bold; font-size: 10.5px;"));
+        "QToolButton { background: #14532d; color: #dcfce7; border: 1px solid #22c55e; border-radius: 4px; "
+        "padding: 1px 5px; font-weight: bold; font-size: 10.5px; }"));
     topRow->addWidget(badge);
 
     const auto& palette = studyColorPalette();
@@ -1151,7 +1184,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         if (sp.isHighlighter) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("tbColorBase") : QStringLiteral("tbColor_%1").arg(inkIdx));
-        btn->setFixedSize(inkIdx == 0 ? 38 : 20, 22);
+        btn->setFixedSize(inkIdx == 0 ? 40 : 18, 20);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(QStringLiteral("%1 — %2").arg(sp.name, sp.roleHint));
         if (inkIdx == 0) {
@@ -1171,7 +1204,9 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
         ++inkIdx;
     }
 
-    auto* btnGuide = new QPushButton(QStringLiteral("🎨"), this);
+    auto* btnGuide = new QPushButton(this);
+    btnGuide->setIcon(loadToolbarIcon(QStringLiteral("palette"), 15));
+    btnGuide->setIconSize(QSize(15, 15));
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
     btnGuide->setFixedWidth(26);
     btnGuide->setFocusPolicy(Qt::NoFocus);
@@ -1182,11 +1217,15 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     m_lblActiveColorChip->setFixedHeight(20);
     topRow->addWidget(m_lblActiveColorChip);
 
-    m_btnUndo = new QPushButton(QStringLiteral("↩"), this);
+    m_btnUndo = new QPushButton(this);
+    m_btnUndo->setIcon(loadToolbarIcon(QStringLiteral("undo"), 14));
+    m_btnUndo->setIconSize(QSize(14, 14));
     m_btnUndo->setFixedWidth(26);
     m_btnUndo->setFocusPolicy(Qt::NoFocus);
     m_btnUndo->setEnabled(false);
-    m_btnRedo = new QPushButton(QStringLiteral("↪"), this);
+    m_btnRedo = new QPushButton(this);
+    m_btnRedo->setIcon(loadToolbarIcon(QStringLiteral("redo"), 14));
+    m_btnRedo->setIconSize(QSize(14, 14));
     m_btnRedo->setFixedWidth(26);
     m_btnRedo->setFocusPolicy(Qt::NoFocus);
     m_btnRedo->setEnabled(false);
@@ -1213,13 +1252,19 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
 
     m_btnSymbols = new QToolButton(this);
     m_btnSymbols->setObjectName(QStringLiteral("btnTbSymbolsDrawer"));
-    m_btnSymbols->setText(QStringLiteral("θ Símb."));
+    m_btnSymbols->setIcon(loadToolbarIcon(QStringLiteral("symbols"), 15));
+    m_btnSymbols->setIconSize(QSize(14, 14));
+    m_btnSymbols->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnSymbols->setText(QStringLiteral("Símb."));
     m_btnSymbols->setCheckable(true);
     m_btnSymbols->setFocusPolicy(Qt::NoFocus);
 
     m_btnInkToggle = new QToolButton(this);
     m_btnInkToggle->setObjectName(QStringLiteral("btnTbInkToggle"));
-    m_btnInkToggle->setText(QStringLiteral("✎ Lápiz"));
+    m_btnInkToggle->setIcon(loadBundledRasterIcon(QStringLiteral("constructor-hand.png")));
+    m_btnInkToggle->setIconSize(QSize(17, 17));
+    m_btnInkToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnInkToggle->setText(QStringLiteral("Lápiz"));
     m_btnInkToggle->setCheckable(true);
     m_btnInkToggle->setChecked(true);
     m_btnInkToggle->setFocusPolicy(Qt::NoFocus);
@@ -1235,7 +1280,8 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     installStylusSafeComboBox(m_cmbFontSize);
     topRow->addWidget(m_cmbFontSize);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
+    m_btnCommitNew = new QPushButton(loadToolbarIcon(QStringLiteral("check-commit"), 14), QStringLiteral("Fijar"), this);
+    m_btnCommitNew->setIconSize(QSize(14, 14));
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
     m_btnCommitNew->setToolTip(QStringLiteral("Fijar este bloque en tu hoja y empezar uno nuevo"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
@@ -1246,7 +1292,9 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     m_btnAccept->setFocusPolicy(Qt::NoFocus);
     topRow->addWidget(m_btnAccept);
 
-    auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
+    auto* btnCancel = new QPushButton(this);
+    btnCancel->setIcon(loadToolbarIcon(QStringLiteral("close-x"), 13));
+    btnCancel->setIconSize(QSize(13, 13));
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
     btnCancel->setFixedWidth(26);
     btnCancel->setFocusPolicy(Qt::NoFocus);
@@ -1351,7 +1399,8 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     lblInk->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 10.5px; color: #dbe4f3; border: none;"));
     m_lblInkHint = new QLabel(QStringLiteral("Escribe a lo ancho y pulsa 'Pasar al texto'."), m_inkCard);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #94a3b8; font-size: 10px; border: none; margin-left: 6px;"));
-    m_btnCorrect = new QPushButton(QStringLiteral("✓ Corregir"), m_inkCard);
+    m_btnCorrect = new QPushButton(loadToolbarIcon(QStringLiteral("spell-fix"), 14), QStringLiteral("Corregir"), m_inkCard);
+    m_btnCorrect->setIconSize(QSize(14, 14));
     m_btnCorrect->setObjectName(QStringLiteral("btnTbCorrectSpelling"));
     m_btnCorrect->setFocusPolicy(Qt::NoFocus);
     m_btnCorrect->setEnabled(m_hwRec && m_hwRec->spellCorrector().isReady());
@@ -1434,7 +1483,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     connect(btnQ, &QPushButton::clicked, this, [this]() { insertPairOrWrap(QStringLiteral("¿"), QStringLiteral("?")); });
     connect(btnClear, &QPushButton::clicked, this, &TextBuilderBar::clearEditor);
     connect(m_btnSymbols, &QToolButton::clicked, this, [this]() {
-        emit drawerToggleRequested(m_symbolsPanel, QStringLiteral("θ Símbolos y Signos"));
+        emit drawerToggleRequested(m_symbolsPanel, QStringLiteral("Símbolos y Signos"));
     });
     connect(m_btnInkToggle, &QToolButton::toggled, this, &TextBuilderBar::setInkPadVisible);
     connect(m_btnCorrect, &QPushButton::clicked, this, &TextBuilderBar::onCorrectTextClicked);
@@ -1909,10 +1958,16 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     row->setContentsMargins(6, 5, 6, 5);
     row->setSpacing(5);
 
-    auto* badge = new QLabel(QStringLiteral("❖ Planos"), this);
+    auto* badge = new QToolButton(this);
+    badge->setIcon(loadToolbarIcon(QStringLiteral("mode-plane"), 15));
+    badge->setIconSize(QSize(14, 14));
+    badge->setText(QStringLiteral("Planos"));
+    badge->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    badge->setFocusPolicy(Qt::NoFocus);
     badge->setStyleSheet(QStringLiteral(
-        "background: #3b2f6e; color: #ede9fe; border: 1px solid #8b5cf6; border-radius: 4px; "
-        "padding: 2px 7px; font-weight: bold; font-size: 11px;"));
+        "QToolButton { background: #3b2f6e; color: #ede9fe; border: 1px solid #8b5cf6; border-radius: 4px; "
+        "padding: 1px 6px; font-weight: bold; font-size: 11px; }"));
     row->addWidget(badge);
 
     m_btnMode2D = new QToolButton(this);
@@ -1965,12 +2020,16 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
 
     m_btnInspector = new QToolButton(this);
     m_btnInspector->setObjectName(QStringLiteral("btnPbInspectorDrawer"));
-    m_btnInspector->setText(QStringLiteral("⊞ Ejes y Puntos"));
+    m_btnInspector->setIcon(loadToolbarIcon(QStringLiteral("axes-points"), 15));
+    m_btnInspector->setIconSize(QSize(14, 14));
+    m_btnInspector->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnInspector->setText(QStringLiteral("Ejes y Puntos"));
     m_btnInspector->setCheckable(true);
     m_btnInspector->setFocusPolicy(Qt::NoFocus);
     row->addWidget(m_btnInspector);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
+    m_btnCommitNew = new QPushButton(loadToolbarIcon(QStringLiteral("check-commit"), 14), QStringLiteral("Fijar"), this);
+    m_btnCommitNew->setIconSize(QSize(14, 14));
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
     m_btnCommitNew->setToolTip(QStringLiteral("Fijar este plano en la hoja y continuar con otro bloque"));
@@ -1981,7 +2040,9 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     m_btnAccept->setFocusPolicy(Qt::NoFocus);
     row->addWidget(m_btnAccept);
 
-    auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
+    auto* btnCancel = new QPushButton(this);
+    btnCancel->setIcon(loadToolbarIcon(QStringLiteral("close-x"), 13));
+    btnCancel->setIconSize(QSize(13, 13));
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
     btnCancel->setFixedWidth(28);
     btnCancel->setFocusPolicy(Qt::NoFocus);
@@ -2023,7 +2084,7 @@ PlaneBuilderBar::PlaneBuilderBar(QWidget* parent) : QWidget(parent) {
     }
     connect(m_spinScale, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) { syncUiToPlane(); });
     connect(m_btnInspector, &QToolButton::clicked, this, [this]() {
-        emit drawerToggleRequested(m_inspectorPanel, QStringLiteral("⊞ Ejes, Líneas y Puntos"));
+        emit drawerToggleRequested(m_inspectorPanel, QStringLiteral("Ejes, Líneas y Puntos"));
     });
     connect(m_btnCommitNew, &QPushButton::clicked, this, &PlaneBuilderBar::commitAndNewRequested);
     connect(m_btnAccept, &QPushButton::clicked, this, &PlaneBuilderBar::acceptRequested);
@@ -2050,7 +2111,7 @@ void PlaneBuilderBar::buildInspectorPanel() {
     buildAxisTab(m_axisTabs, 1, QStringLiteral("Eje Y"));
     buildAxisTab(m_axisTabs, 2, QStringLiteral("Eje Z"));
     axesLay->addWidget(m_axisTabs);
-    m_mainTabs->addTab(tabAxes, QStringLiteral("📏 Ejes / Líneas"));
+    m_mainTabs->addTab(tabAxes, loadToolbarIcon(QStringLiteral("axes-points"), 14), QStringLiteral("Ejes / Líneas"));
 
     auto* tabPts = new QWidget(m_mainTabs);
     auto* ptsLay = new QVBoxLayout(tabPts);
@@ -2148,7 +2209,7 @@ void PlaneBuilderBar::buildInspectorPanel() {
         emit planeChanged(m_plane);
     });
 
-    m_mainTabs->addTab(tabPts, QStringLiteral("📍 Puntos"));
+    m_mainTabs->addTab(tabPts, loadToolbarIcon(QStringLiteral("point-pin"), 14), QStringLiteral("Puntos"));
     lay->addWidget(m_mainTabs, 1);
 }
 

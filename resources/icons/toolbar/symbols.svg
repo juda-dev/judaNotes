@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+
+  <circle cx="12.0" cy="12.0" r="8.8" fill="#1E3A8A" fill-opacity="0.45" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="12.0" y="17.1" text-anchor="middle"
+        font-family="'DejaVu Serif', 'Noto Serif', Georgia, serif"
+        font-size="14.5" font-weight="700" fill="#EFF6FF">Φ</text>
+</svg>

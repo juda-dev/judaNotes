@@ -6,6 +6,7 @@
 #include "model/MathLayout.h"
 #include "model/TableRenderer.h"
 #include "ui/ColorPaletteDialog.h"
+#include "ui/IconHelper.h"
 #include "ui/MathBlockNav.h"
 #include "ui/MathEditorWidgets.h"
 #include "ui/StylusPopupHelper.h"
@@ -126,8 +127,16 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     auto* structRow = new QHBoxLayout();
     structRow->setSpacing(4);
 
-    auto* badge = new QLabel(QStringLiteral("▦ Tabla"), this);
-    badge->setStyleSheet(QStringLiteral("color: #93c5fd; font-weight: bold; padding-right: 4px;"));
+    auto* badge = new QToolButton(this);
+    badge->setIcon(loadToolbarIcon(QStringLiteral("mode-table"), 15));
+    badge->setIconSize(QSize(14, 14));
+    badge->setText(QStringLiteral("Tabla"));
+    badge->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    badge->setFocusPolicy(Qt::NoFocus);
+    badge->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 4px; "
+        "padding: 1px 6px; font-weight: bold; font-size: 10.5px; }"));
     structRow->addWidget(badge);
 
     auto makeMiniStep = [&](const QString& txt, const QString& objName, const QString& tip) {
@@ -244,7 +253,8 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     installStylusSafeComboBox(m_cmbFontSize);
     structRow->addWidget(m_cmbFontSize);
 
-    m_btnCommitNew = new QPushButton(QStringLiteral("✓ Fijar"), this);
+    m_btnCommitNew = new QPushButton(loadToolbarIcon(QStringLiteral("check-commit"), 14), QStringLiteral("Fijar"), this);
+    m_btnCommitNew->setIconSize(QSize(14, 14));
     m_btnCommitNew->setObjectName(QStringLiteral("btnBuilderCommit"));
     m_btnCommitNew->setFocusPolicy(Qt::NoFocus);
     m_btnCommitNew->setToolTip(QStringLiteral("Fijar esta tabla en tu hoja y empezar otro bloque"));
@@ -255,7 +265,9 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     m_btnAccept->setFocusPolicy(Qt::NoFocus);
     structRow->addWidget(m_btnAccept);
 
-    auto* btnCancel = new QPushButton(QStringLiteral("✕"), this);
+    auto* btnCancel = new QPushButton(this);
+    btnCancel->setIcon(loadToolbarIcon(QStringLiteral("close-x"), 13));
+    btnCancel->setIconSize(QSize(13, 13));
     btnCancel->setObjectName(QStringLiteral("btnBuilderCancel"));
     btnCancel->setFixedWidth(26);
     btnCancel->setFocusPolicy(Qt::NoFocus);
@@ -290,13 +302,19 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     modeGrp->setExclusive(true);
     m_btnModeText = new QToolButton(this);
     m_btnModeText->setObjectName(QStringLiteral("btnTbCellModeText"));
-    m_btnModeText->setText(QStringLiteral("✍ Texto"));
+    m_btnModeText->setIcon(loadBundledRasterIcon(QStringLiteral("constructor-hand.png")));
+    m_btnModeText->setIconSize(QSize(16, 16));
+    m_btnModeText->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnModeText->setText(QStringLiteral("Texto"));
     m_btnModeText->setCheckable(true);
     m_btnModeText->setChecked(true);
     m_btnModeText->setFocusPolicy(Qt::NoFocus);
     m_btnModeMath = new QToolButton(this);
     m_btnModeMath->setObjectName(QStringLiteral("btnTbCellModeMath"));
-    m_btnModeMath->setText(QStringLiteral("∑ Fórmula"));
+    m_btnModeMath->setIcon(loadToolbarIcon(QStringLiteral("mode-formula"), 14));
+    m_btnModeMath->setIconSize(QSize(14, 14));
+    m_btnModeMath->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnModeMath->setText(QStringLiteral("Fórmula"));
     m_btnModeMath->setCheckable(true);
     m_btnModeMath->setFocusPolicy(Qt::NoFocus);
     modeGrp->addButton(m_btnModeText);
@@ -329,7 +347,9 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
         cellRow->addWidget(sw);
         ++inkIdx;
     }
-    auto* btnGuide = new QPushButton(QStringLiteral("🎨"), this);
+    auto* btnGuide = new QPushButton(this);
+    btnGuide->setIcon(loadToolbarIcon(QStringLiteral("palette"), 14));
+    btnGuide->setIconSize(QSize(14, 14));
     btnGuide->setFixedWidth(24);
     btnGuide->setFocusPolicy(Qt::NoFocus);
     btnGuide->setToolTip(QStringLiteral("Guía / Paleta armónica (Botón 5 Huion)"));
@@ -346,11 +366,15 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     auto* ttLay = new QHBoxLayout(m_textToolsHost);
     ttLay->setContentsMargins(2, 0, 0, 0);
     ttLay->setSpacing(3);
-    auto* btnCorrect = new QPushButton(QStringLiteral("✓ Corregir"), m_textToolsHost);
+    auto* btnCorrect = new QPushButton(loadToolbarIcon(QStringLiteral("spell-fix"), 14), QStringLiteral("Corregir"), m_textToolsHost);
+    btnCorrect->setIconSize(QSize(14, 14));
     btnCorrect->setFocusPolicy(Qt::NoFocus);
     m_btnTextSymbols = new QToolButton(m_textToolsHost);
     m_btnTextSymbols->setObjectName(QStringLiteral("btnTbCellTextSymbols"));
-    m_btnTextSymbols->setText(QStringLiteral("θ Símb."));
+    m_btnTextSymbols->setIcon(loadToolbarIcon(QStringLiteral("symbols"), 14));
+    m_btnTextSymbols->setIconSize(QSize(14, 14));
+    m_btnTextSymbols->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnTextSymbols->setText(QStringLiteral("Símb."));
     m_btnTextSymbols->setCheckable(true);
     m_btnTextSymbols->setFocusPolicy(Qt::NoFocus);
     ttLay->addWidget(btnCorrect);
@@ -362,29 +386,41 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     auto* mtLay = new QHBoxLayout(m_mathToolsHost);
     mtLay->setContentsMargins(2, 0, 0, 0);
     mtLay->setSpacing(2);
-    auto* btnMErase = new QPushButton(QStringLiteral("⌫"), m_mathToolsHost);
+    auto* btnMErase = new QPushButton(m_mathToolsHost);
+    btnMErase->setIcon(loadToolbarIcon(QStringLiteral("block-erase"), 13));
+    btnMErase->setIconSize(QSize(13, 13));
     btnMErase->setFixedWidth(24);
     btnMErase->setFocusPolicy(Qt::NoFocus);
     btnMErase->setToolTip(QStringLiteral("Borrar selección o bloque anterior"));
-    auto* btnMExit = new QPushButton(QStringLiteral("↪ Salir"), m_mathToolsHost);
+    auto* btnMExit = new QPushButton(loadToolbarIcon(QStringLiteral("block-exit"), 13), QStringLiteral("Salir"), m_mathToolsHost);
+    btnMExit->setIconSize(QSize(13, 13));
     btnMExit->setFocusPolicy(Qt::NoFocus);
-    auto* btnMPrev = new QPushButton(QStringLiteral("⏮"), m_mathToolsHost);
+    auto* btnMPrev = new QPushButton(m_mathToolsHost);
+    btnMPrev->setIcon(loadToolbarIcon(QStringLiteral("nav-prev"), 12));
+    btnMPrev->setIconSize(QSize(12, 12));
     btnMPrev->setFixedWidth(24);
     btnMPrev->setFocusPolicy(Qt::NoFocus);
     btnMPrev->setToolTip(QStringLiteral("Anterior término/hueco"));
-    auto* btnMNext = new QPushButton(QStringLiteral("Sig. ⏭"), m_mathToolsHost);
+    auto* btnMNext = new QPushButton(loadToolbarIcon(QStringLiteral("nav-next"), 12), QStringLiteral("Sig."), m_mathToolsHost);
+    btnMNext->setIconSize(QSize(12, 12));
     btnMNext->setFocusPolicy(Qt::NoFocus);
     btnMNext->setToolTip(QStringLiteral("Salir a línea central / siguiente hueco / siguiente celda (Tab)"));
     auto* btnMParens = new QPushButton(QStringLiteral("(…)"), m_mathToolsHost);
     btnMParens->setFocusPolicy(Qt::NoFocus);
     m_btnTemplates = new QToolButton(m_mathToolsHost);
     m_btnTemplates->setObjectName(QStringLiteral("btnTbCellTemplates"));
-    m_btnTemplates->setText(QStringLiteral("⊞ Plant."));
+    m_btnTemplates->setIcon(loadToolbarIcon(QStringLiteral("templates"), 14));
+    m_btnTemplates->setIconSize(QSize(14, 14));
+    m_btnTemplates->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnTemplates->setText(QStringLiteral("Plant."));
     m_btnTemplates->setCheckable(true);
     m_btnTemplates->setFocusPolicy(Qt::NoFocus);
     m_btnMathSymbols = new QToolButton(m_mathToolsHost);
     m_btnMathSymbols->setObjectName(QStringLiteral("btnTbCellMathSymbols"));
-    m_btnMathSymbols->setText(QStringLiteral("θ Símb."));
+    m_btnMathSymbols->setIcon(loadToolbarIcon(QStringLiteral("symbols"), 14));
+    m_btnMathSymbols->setIconSize(QSize(14, 14));
+    m_btnMathSymbols->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnMathSymbols->setText(QStringLiteral("Símb."));
     m_btnMathSymbols->setCheckable(true);
     m_btnMathSymbols->setFocusPolicy(Qt::NoFocus);
     mtLay->addWidget(btnMErase);
@@ -400,7 +436,10 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     cellRow->addStretch(1);
     m_btnInkToggle = new QToolButton(this);
     m_btnInkToggle->setObjectName(QStringLiteral("btnTbInkToggle"));
-    m_btnInkToggle->setText(QStringLiteral("✎ Lápiz"));
+    m_btnInkToggle->setIcon(loadBundledRasterIcon(QStringLiteral("constructor-hand.png")));
+    m_btnInkToggle->setIconSize(QSize(17, 17));
+    m_btnInkToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnInkToggle->setText(QStringLiteral("Lápiz"));
     m_btnInkToggle->setCheckable(true);
     m_btnInkToggle->setChecked(true);
     m_btnInkToggle->setFocusPolicy(Qt::NoFocus);
@@ -557,13 +596,13 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     });
 
     connect(m_btnTemplates, &QToolButton::clicked, this, [this]() {
-        if (m_templatesDrawer) emit drawerToggleRequested(m_templatesDrawer, QStringLiteral("⊞ Plantillas y Vectores"));
+        if (m_templatesDrawer) emit drawerToggleRequested(m_templatesDrawer, QStringLiteral("Plantillas y Vectores"));
     });
     connect(m_btnMathSymbols, &QToolButton::clicked, this, [this]() {
-        if (m_mathSymbolsDrawer) emit drawerToggleRequested(m_mathSymbolsDrawer, QStringLiteral("θ Símbolos Matemáticos"));
+        if (m_mathSymbolsDrawer) emit drawerToggleRequested(m_mathSymbolsDrawer, QStringLiteral("Símbolos Matemáticos"));
     });
     connect(m_btnTextSymbols, &QToolButton::clicked, this, [this]() {
-        if (m_textSymbolsDrawer) emit drawerToggleRequested(m_textSymbolsDrawer, QStringLiteral("θ Símbolos y Signos"));
+        if (m_textSymbolsDrawer) emit drawerToggleRequested(m_textSymbolsDrawer, QStringLiteral("Símbolos y Signos"));
     });
     connect(m_btnInkToggle, &QToolButton::toggled, this, &TableBuilderBar::setInkPadVisible);
     connect(btnRec, &QPushButton::clicked, this, &TableBuilderBar::onRecognizeInkClicked);

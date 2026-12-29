@@ -208,7 +208,35 @@ void MainWindow::setupUi() {
     m_scrollArea->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background: #2c3038; border: none; }"));
+    m_scrollArea->setStyleSheet(QStringLiteral(
+        "QScrollArea { background: #22262e; border: none; }"
+        "QScrollBar:vertical {"
+        "  background: #171b22; width: 12px; padding: 2px; border: none;"
+        "}"
+        "QScrollBar::handle:vertical {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #475569, stop:1 #64748b);"
+        "  min-height: 36px; border: none; border-radius: 4px;"
+        "}"
+        "QScrollBar::handle:vertical:hover {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #60a5fa, stop:1 #3b82f6);"
+        "}"
+        "QScrollBar::handle:vertical:pressed { background: #2563eb; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; width: 0px; border: none; background: none; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+        "QScrollBar:horizontal {"
+        "  background: #171b22; height: 12px; padding: 2px; border: none;"
+        "}"
+        "QScrollBar::handle:horizontal {"
+        "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #475569, stop:1 #64748b);"
+        "  min-width: 36px; border: none; border-radius: 4px;"
+        "}"
+        "QScrollBar::handle:horizontal:hover {"
+        "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #60a5fa, stop:1 #3b82f6);"
+        "}"
+        "QScrollBar::handle:horizontal:pressed { background: #2563eb; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { height: 0px; width: 0px; border: none; background: none; }"
+        "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }"
+        "QAbstractScrollArea::corner { background: #171b22; border: none; }"));
     m_scrollArea->viewport()->installEventFilter(this);
 
     m_canvas = new CanvasWidget(m_scrollArea);
@@ -299,19 +327,22 @@ void MainWindow::setupUi() {
         showFooterMessage(msg, 4500);
     });
 
-    // Bottom bar: Left open-notebook tabs + '+' new tab, concise status pill, and right Zoom & Fit Cluster.
+    // Bottom bar: Left open-notebook tabs + '+' new tab, concise status pill, and right Zoom & Fit Capsule.
     statusBar()->setSizeGripEnabled(false);
     statusBar()->setStyleSheet(QStringLiteral(
-        "QStatusBar { background: #141820; border-top: 1px solid #262d3a; padding: 0px 4px; min-height: 30px; }"
+        "QStatusBar { background: #11151d; border-top: 1px solid #242e40; padding: 1px 6px; min-height: 34px; }"
         "QStatusBar::item { border: none; }"));
 
     m_bottomTabHost = new QWidget(this);
     m_bottomTabHost->setObjectName(QStringLiteral("bottomTabBarHost"));
-    m_bottomTabHost->setFixedHeight(28);
+    m_bottomTabHost->setFixedHeight(30);
     m_bottomTabHost->installEventFilter(this);
     auto* tabLay = new QHBoxLayout(m_bottomTabHost);
     tabLay->setContentsMargins(2, 1, 4, 1);
-    tabLay->setSpacing(4);
+    tabLay->setSpacing(5);
+
+    const QString tabClosePath = findBundledIconPath(QStringLiteral("toolbar/tab-close.svg"));
+    const QString tabCloseHoverPath = findBundledIconPath(QStringLiteral("toolbar/tab-close-hover.svg"));
 
     m_tabBar = new NotebookTabBar(m_bottomTabHost, [this](int idx) { closeTab(idx); });
     m_tabBar->setObjectName(QStringLiteral("notebookTabBar"));
@@ -321,23 +352,36 @@ void MainWindow::setupUi() {
     m_tabBar->setMovable(true);
     m_tabBar->setUsesScrollButtons(true);
     m_tabBar->setElideMode(Qt::ElideNone);
-    m_tabBar->setFixedHeight(26);
+    m_tabBar->setIconSize(QSize(13, 13));
+    m_tabBar->setFixedHeight(28);
     m_tabBar->setTabsClosable(false);
     m_tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tabBar->setStyleSheet(QStringLiteral(
         "QTabBar { background: transparent; border: none; }"
         "QTabBar::tab {"
-        "  background: #1f2532; color: #b8c4d6; border: 1px solid #323b4e;"
-        "  border-radius: 5px; padding: 2px 10px; margin-right: 3px;"
-        "  min-width: 78px; max-width: 200px; min-height: 20px; max-height: 24px; font-size: 12px;"
+        "  background: #1a2130; color: #9aa7bd; border: 1px solid #2a3447;"
+        "  border-radius: 6px; padding: 2px 6px 2px 9px; margin-right: 4px;"
+        "  min-width: 82px; max-width: 215px; min-height: 22px; max-height: 26px;"
+        "  font-size: 11.5px; font-weight: 500;"
         "}"
-        "QTabBar::tab:hover:!selected { background: #283142; color: #f1f5f9; border-color: #46536b; }"
+        "QTabBar::tab:hover:!selected {"
+        "  background: #232d40; color: #e2e8f0; border-color: #3f4f6b;"
+        "}"
         "QTabBar::tab:selected {"
-        "  background: #253652; color: #ffffff; font-weight: 600;"
-        "  border: 1px solid #4c8dff; border-bottom: 2px solid #60a5fa;"
+        "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #264e91, stop:1 #1b3668);"
+        "  color: #ffffff; font-weight: 700;"
+        "  border: 1px solid #60a5fa; border-bottom: 2.5px solid #38bdf8;"
         "}"
-        "QTabBar::close-button { width: 13px; height: 13px; margin-left: 3px; }"
-        "QTabBar::close-button:hover { background: rgba(239, 68, 68, 0.38); border-radius: 3px; }"));
+        "QTabBar::close-button {"
+        "  image: url(%1); width: 14px; height: 14px; margin-right: 6px; margin-left: 0px;"
+        "  subcontrol-position: right center; subcontrol-origin: border;"
+        "  background: transparent; border: none; padding: 0px;"
+        "}"
+        "QTabBar::close-button:hover {"
+        "  image: url(%2); background: transparent;"
+        "}"
+        "QTabBar::scroller { width: 18px; }")
+                                .arg(tabClosePath, tabCloseHoverPath));
 
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int idx) {
         if (!m_switchingTabs && idx >= 0 && idx < m_tabs.size()) {
@@ -385,13 +429,13 @@ void MainWindow::setupUi() {
 
     m_btnNewTab = new QToolButton(m_bottomTabHost);
     m_btnNewTab->setObjectName(QStringLiteral("btnNewTab"));
-    m_btnNewTab->setText(QStringLiteral("+"));
-    m_btnNewTab->setFixedSize(24, 24);
+    m_btnNewTab->setIcon(loadToolbarIcon(QStringLiteral("tab-plus"), 14));
+    m_btnNewTab->setIconSize(QSize(13, 13));
+    m_btnNewTab->setFixedSize(26, 26);
     m_btnNewTab->setToolTip(QStringLiteral("Abrir nueva pestaña para elegir o crear un cuaderno (Ctrl+T)"));
     m_btnNewTab->setStyleSheet(QStringLiteral(
-        "QToolButton { background: #1e2430; color: #cbd5e1; border: 1px solid #2e3647; "
-        "border-radius: 5px; font-weight: bold; font-size: 14px; padding: 0px; }"
-        "QToolButton:hover { background: #293548; color: #ffffff; border-color: #4c8dff; }"));
+        "QToolButton { background: #1a2232; border: 1px solid #2e3b52; border-radius: 6px; padding: 0px; }"
+        "QToolButton:hover { background: #24385c; border-color: #60a5fa; }"));
     connect(m_btnNewTab, &QToolButton::clicked, this, &MainWindow::openNewLauncherTab);
 
     tabLay->addWidget(m_tabBar, 0);
@@ -403,8 +447,8 @@ void MainWindow::setupUi() {
     m_lblStatusPill->setObjectName(QStringLiteral("lblStatusPill"));
     m_lblStatusPill->setMaximumWidth(260);
     m_lblStatusPill->setStyleSheet(QStringLiteral(
-        "QLabel { color: #94a3b8; font-size: 11px; padding: 2px 8px; "
-        "background: rgba(30, 41, 59, 0.55); border-radius: 4px; }"));
+        "QLabel { color: #94a3b8; font-size: 10.5px; padding: 2px 9px; "
+        "background: #171e2b; border: 1px solid #263246; border-radius: 6px; }"));
     m_lblStatusPill->setVisible(false);
     m_statusClearTimer.setSingleShot(true);
     connect(&m_statusClearTimer, &QTimer::timeout, this, [this]() {
@@ -415,17 +459,28 @@ void MainWindow::setupUi() {
     });
     statusBar()->addPermanentWidget(m_lblStatusPill, 0);
 
-    // Bottom-right Zoom & Fit Cluster (ergonomic placement, keeps top bar compact).
-    auto* zoomWidget = new QWidget(this);
+    // Bottom-right Zoom & Fit Capsule (segmented pill control).
+    auto* zoomWidget = new QFrame(this);
+    zoomWidget->setObjectName(QStringLiteral("zoomCapsule"));
     zoomWidget->setStyleSheet(QStringLiteral(
-        "QToolButton { padding: 3px 8px; border-radius: 4px; border: 1px solid transparent; }"
-        "QToolButton:checked { background: rgba(59, 130, 246, 0.28); border: 1px solid #3b82f6; color: #eff6ff; }"
-        "QToolButton:hover:!checked { background: rgba(148, 163, 184, 0.16); }"));
+        "QFrame#zoomCapsule { background: #171e2b; border: 1px solid #2a364d; border-radius: 7px; }"
+        "QToolButton { background: transparent; color: #cbd5e1; padding: 2px 7px; border-radius: 5px; "
+        "  border: 1px solid transparent; font-size: 11px; font-weight: 600; min-height: 20px; }"
+        "QToolButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2563eb, stop:1 #1d4ed8);"
+        "  border: 1px solid #60a5fa; color: #ffffff; }"
+        "QToolButton:hover:!checked { background: rgba(148, 163, 184, 0.16); color: #f8fafc; }"
+        "QComboBox { background: #0f141e; color: #eff6ff; border: 1px solid #2e3b52; border-radius: 5px; "
+        "  padding: 1px 4px 1px 6px; font-size: 11px; font-weight: 600; min-height: 20px; }"
+        "QComboBox:hover { border-color: #60a5fa; }"
+        "QComboBox::drop-down { border: none; width: 14px; }"));
     auto* zoomLay = new QHBoxLayout(zoomWidget);
-    zoomLay->setContentsMargins(0, 1, 4, 1);
-    zoomLay->setSpacing(4);
+    zoomLay->setContentsMargins(3, 2, 3, 2);
+    zoomLay->setSpacing(2);
 
     m_btnFitPage = new QToolButton(zoomWidget);
+    m_btnFitPage->setIcon(loadToolbarIcon(QStringLiteral("fit-page"), 14));
+    m_btnFitPage->setIconSize(QSize(13, 13));
+    m_btnFitPage->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_btnFitPage->setText(QStringLiteral("Encajar hoja"));
     m_btnFitPage->setCheckable(true);
     m_btnFitPage->setChecked(false);
@@ -435,6 +490,9 @@ void MainWindow::setupUi() {
     });
 
     m_btnFitWidth = new QToolButton(zoomWidget);
+    m_btnFitWidth->setIcon(loadToolbarIcon(QStringLiteral("fit-width"), 14));
+    m_btnFitWidth->setIconSize(QSize(13, 13));
+    m_btnFitWidth->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_btnFitWidth->setText(QStringLiteral("Ancho"));
     m_btnFitWidth->setCheckable(true);
     m_btnFitWidth->setChecked(true);
@@ -443,8 +501,14 @@ void MainWindow::setupUi() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
     });
 
+    auto* zoomSep = new QFrame(zoomWidget);
+    zoomSep->setFixedSize(1, 16);
+    zoomSep->setStyleSheet(QStringLiteral("background: #2e3b52; border: none;"));
+
     auto* btnZoomOut = new QToolButton(zoomWidget);
-    btnZoomOut->setText(QStringLiteral("−"));
+    btnZoomOut->setIcon(loadToolbarIcon(QStringLiteral("zoom-out"), 15));
+    btnZoomOut->setIconSize(QSize(14, 14));
+    btnZoomOut->setFixedSize(24, 22);
     btnZoomOut->setToolTip(QStringLiteral("Alejar (Ctrl+Rueda abajo)"));
     connect(btnZoomOut, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoom(m_canvas->zoom() / 1.15);
@@ -452,7 +516,7 @@ void MainWindow::setupUi() {
 
     m_cmbZoom = new QComboBox(zoomWidget);
     m_cmbZoom->setEditable(true);
-    m_cmbZoom->setFixedWidth(68);
+    m_cmbZoom->setFixedWidth(64);
     for (int pct : {75, 100, 125, 150, 200, 250}) {
         m_cmbZoom->addItem(QStringLiteral("%1%").arg(pct), pct / 100.0);
     }
@@ -470,7 +534,9 @@ void MainWindow::setupUi() {
     });
 
     auto* btnZoomIn = new QToolButton(zoomWidget);
-    btnZoomIn->setText(QStringLiteral("+"));
+    btnZoomIn->setIcon(loadToolbarIcon(QStringLiteral("zoom-in"), 15));
+    btnZoomIn->setIconSize(QSize(14, 14));
+    btnZoomIn->setFixedSize(24, 22);
     btnZoomIn->setToolTip(QStringLiteral("Acercar (Ctrl+Rueda arriba)"));
     connect(btnZoomIn, &QToolButton::clicked, this, [this]() {
         m_canvas->setZoom(m_canvas->zoom() * 1.15);
@@ -478,7 +544,9 @@ void MainWindow::setupUi() {
 
     zoomLay->addWidget(m_btnFitPage);
     zoomLay->addWidget(m_btnFitWidth);
-    zoomLay->addSpacing(4);
+    zoomLay->addSpacing(2);
+    zoomLay->addWidget(zoomSep);
+    zoomLay->addSpacing(2);
     zoomLay->addWidget(btnZoomOut);
     zoomLay->addWidget(m_cmbZoom);
     zoomLay->addWidget(btnZoomIn);
@@ -1793,7 +1861,12 @@ void MainWindow::setupSidebar() {
         "QTreeView::item:hover, QListWidget::item:hover { background: #1e293b; }"
         "QTreeView::item:selected, QListWidget::item:selected { "
         "  background: #1e3a6e; color: #ffffff; border: 1px solid #3b82f6; }"
-        "QListWidget::item { border-radius: 5px; padding: 3px; }"));
+        "QListWidget::item { border-radius: 5px; padding: 3px; }"
+        "QScrollBar:vertical { background: #10151f; width: 10px; padding: 2px; border: none; }"
+        "QScrollBar::handle:vertical { background: #334155; min-height: 28px; border: none; border-radius: 3px; }"
+        "QScrollBar::handle:vertical:hover { background: #60a5fa; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; border: none; background: none; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"));
 
     // Tab 1: Notebooks per Subject.
     auto* tabNotebooks = new QWidget(m_sidebarTabs);
@@ -2227,9 +2300,9 @@ void MainWindow::syncTabBarSizing() {
     }
     const int hostW = m_bottomTabHost ? m_bottomTabHost->width() : 0;
     const int avail = (hostW > 80) ? std::max(100, hostW - m_btnNewTab->width() - 16) : 720;
-    const int wanted = std::max(84, m_tabBar->sizeHint().width() + 4);
+    const int wanted = std::max(96, m_tabBar->sizeHint().width() + 16);
     m_tabBar->setFixedWidth(std::min(wanted, avail));
-    m_tabBar->setFixedHeight(26);
+    m_tabBar->setFixedHeight(28);
     m_tabBar->updateGeometry();
 }
 
@@ -2239,6 +2312,14 @@ void MainWindow::updateTabPresentation(int index) {
         if (m_tabBar->tabText(index) != text) {
             m_tabBar->setTabText(index, text);
         }
+        const OpenNotebookTab& tab = m_tabs[index];
+        const QString iconStem = tab.isLauncher
+                                     ? QStringLiteral("notebook-launcher")
+                                     : (tab.dirty
+                                            ? QStringLiteral("notebook-tab-dirty")
+                                            : (index == m_activeTab ? QStringLiteral("notebook-tab-active")
+                                                                    : QStringLiteral("notebook-tab")));
+        m_tabBar->setTabIcon(index, loadToolbarIcon(iconStem, 13));
         m_tabBar->setTabToolTip(index, formatTabTooltip(index));
     }
     if (index == m_activeTab) {

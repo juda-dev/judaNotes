@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<defs>
+
+  <linearGradient id="pdfR" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#EF4444"/>
+    <stop offset="100%" stop-color="#B91C1C"/>
+  </linearGradient>
+</defs>
+
+  <path d="M4.2 2.8 H13.8 L18.2 7.2 V19.4 C18.2 20.5 17.3 21.4 16.2 21.4 H4.2 C3.1 21.4 2.2 20.5 2.2 19.4 V4.8 C2.2 3.7 3.1 2.8 4.2 2.8 Z"
+        fill="#F8FAFC" stroke="#94A3B8" stroke-width="0.9"/>
+  <polygon points="13.8,2.8 18.2,7.2 13.8,7.2" fill="#CBD5E1"/>
+  <rect x="3.8" y="9.8" width="12.8" height="6.0" rx="1.4" fill="url(#pdfR)"/>
+  <text x="10.2" y="14.6" text-anchor="middle" font-family="'DejaVu Sans',sans-serif" font-size="4.8" font-weight="900" fill="#FFFFFF">PDF</text>
+  <circle cx="18.0" cy="17.6" r="4.6" fill="#10B981" stroke="#0F172A" stroke-width="1.1"/>
+  <path d="M18.0 15.3 V19.9 M15.7 17.6 H20.3" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

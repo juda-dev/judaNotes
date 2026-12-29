@@ -673,7 +673,7 @@ void MainWindow::setupMenuAndToolbars() {
         m_canvas->setZoomMode(CanvasWidget::ZoomMode::FitWidth, m_scrollArea->viewport()->size());
     });
     viewMenu->addSeparator();
-    auto* actToggleRulers = new QAction(QStringLiteral("📏 Reglas"), this);
+    auto* actToggleRulers = new QAction(QStringLiteral("Reglas"), this);
     actToggleRulers->setCheckable(true);
     actToggleRulers->setChecked(m_canvas->rulersVisible());
     actToggleRulers->setShortcut(QKeySequence(QStringLiteral("Ctrl+R")));
@@ -735,23 +735,64 @@ void MainWindow::setupMenuAndToolbars() {
     viewMenu->addMenu(mRulerOpts)->setText(QStringLiteral("Opciones de reglas y guías"));
 
     const QString compactBarCss = QStringLiteral(
-        "QToolBar { spacing: 2px; padding: 3px 4px; border: none; }"
-        "QToolButton { padding: 3px 5px; border-radius: 4px; }"
-        "QToolButton[popupMode=\"2\"] { padding: 3px 16px 3px 5px; }"
-        "QToolButton[popupMode=\"1\"] { padding: 3px 19px 3px 5px; }"
-        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 4px; width: 8px; }"
-        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.35); border-top-right-radius: 4px; border-bottom-right-radius: 4px; width: 14px; }"
+        "QToolBar { spacing: 1px; padding: 3px 4px; border: none; border-bottom: 1px solid rgba(148, 163, 184, 0.14); }"
+        "QToolBar::separator { width: 1px; background: rgba(148, 163, 184, 0.24); margin: 4px 2px; }"
+        "QToolButton { padding: 2px 3px; border-radius: 5px; border: 1px solid transparent; }"
+        "QToolButton:hover { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.28); }"
+        "QToolButton[popupMode=\"2\"] { padding: 2px 14px 2px 3px; }"
+        "QToolButton[popupMode=\"1\"] { padding: 2px 16px 2px 3px; }"
+        "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 3px; width: 8px; }"
+        "QToolButton::menu-button { border-left: 1px solid rgba(148, 163, 184, 0.30); border-top-right-radius: 5px; border-bottom-right-radius: 5px; width: 13px; }"
         "QToolButton::menu-arrow { width: 7px; height: 7px; }"
-        "QToolButton:checked { background: rgba(59, 130, 246, 0.25); border: 1px solid #3b82f6; }");
+        "QToolButton:checked { background: rgba(59, 130, 246, 0.28); border: 1px solid #3b82f6; color: #eff6ff; }");
 
-    // Toolbar 1 (Compact): File dropdown, Save, Insert Image/PDF, Undo/Redo, Font, Pages, Panel.
+    auto findBundledIcon = [](const QString& fileName) -> QString {
+        const QStringList candidates = {
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../share/judanotes/icons/") + fileName,
+            QStringLiteral(JUDANOTES_INSTALL_DATADIR "/icons/") + fileName,
+            QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/") + fileName,
+        };
+        for (const QString& p : candidates) {
+            if (QFileInfo::exists(p)) return p;
+        }
+        return {};
+    };
+    auto toolbarIcon = [&findBundledIcon](const QString& stem, int basePx = 18) -> QIcon {
+        const QString p = findBundledIcon(QStringLiteral("toolbar/") + stem + QStringLiteral(".svg"));
+        if (p.isEmpty()) return {};
+        QSvgRenderer svg(p);
+        if (!svg.isValid()) return QIcon(p);
+        QIcon icon;
+        for (int px : {basePx, basePx * 2}) {
+            QPixmap pm(px, px);
+            pm.fill(Qt::transparent);
+            QPainter ip(&pm);
+            ip.setRenderHint(QPainter::Antialiasing, true);
+            ip.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            svg.render(&ip, QRectF(0, 0, px, px));
+            ip.end();
+            if (px == basePx * 2) {
+                pm.setDevicePixelRatio(2.0);
+            }
+            icon.addPixmap(pm);
+        }
+        return icon;
+    };
+
+    actToggleRulers->setIcon(toolbarIcon(QStringLiteral("rulers"), 16));
+
+    // Toolbar 1 (Compact): File dropdown, Save, Insert Image/PDF, Undo/Redo, Font, Pages, Panel, Search, Rulers.
     auto* tbMain = addToolBar(QStringLiteral("Principal"));
     tbMain->setObjectName(QStringLiteral("tbMain"));
     tbMain->setMovable(false);
+    tbMain->setIconSize(QSize(16, 16));
+    tbMain->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     tbMain->setStyleSheet(compactBarCss);
 
     auto* btnFileMenu = new QToolButton(this);
     btnFileMenu->setText(QStringLiteral("Archivo"));
+    btnFileMenu->setIcon(toolbarIcon(QStringLiteral("file-menu"), 16));
+    btnFileMenu->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     btnFileMenu->setPopupMode(QToolButton::InstantPopup);
     auto* mFilePop = new QMenu(btnFileMenu);
     mFilePop->addAction(actNewTab);
@@ -768,33 +809,43 @@ void MainWindow::setupMenuAndToolbars() {
     installStylusSafeMenuButton(btnFileMenu);
     tbMain->addWidget(btnFileMenu);
 
-    auto* actQuickSave = tbMain->addAction(QStringLiteral("Guardar"), this, &MainWindow::onSaveNotebook);
+    auto* actQuickSave = tbMain->addAction(toolbarIcon(QStringLiteral("save"), 16), QStringLiteral("Guardar"), this, &MainWindow::onSaveNotebook);
     actQuickSave->setToolTip(QStringLiteral("Guardar cuaderno (.jdnote) (Ctrl+S). El autoguardado guarda tus cambios automáticamente."));
 
     tbMain->addSeparator();
-    auto* actQuickImg = tbMain->addAction(QStringLiteral("+ Imagen"), this, &MainWindow::onInsertImageFromFile);
+    auto* actQuickImg = tbMain->addAction(toolbarIcon(QStringLiteral("image-add"), 16), QStringLiteral("Imagen"), this, &MainWindow::onInsertImageFromFile);
     actQuickImg->setToolTip(QStringLiteral("Insertar imagen en la hoja (o pega con Ctrl+V)"));
-    auto* actQuickPdf = tbMain->addAction(QStringLiteral("+ PDF"), this, &MainWindow::onInsertPdfPages);
+    auto* actQuickPdf = tbMain->addAction(toolbarIcon(QStringLiteral("pdf-add"), 16), QStringLiteral("+PDF"), this, &MainWindow::onInsertPdfPages);
     actQuickPdf->setToolTip(QStringLiteral("Insertar páginas elegidas desde un archivo PDF"));
-    auto* actQuickExport = tbMain->addAction(QStringLiteral("PDF ↗"), this, &MainWindow::onExportPdf);
+    auto* actQuickExport = tbMain->addAction(toolbarIcon(QStringLiteral("pdf-export"), 16), QStringLiteral("PDF↗"), this, &MainWindow::onExportPdf);
     actQuickExport->setToolTip(QStringLiteral("Exportar cuaderno completo a PDF"));
     Q_UNUSED(actInsertImg);
     Q_UNUSED(actImportPdf);
 
     tbMain->addSeparator();
-    auto* actTbUndo = tbMain->addAction(QStringLiteral("↶"), m_undoGroup, &QUndoGroup::undo);
+    auto* actTbUndo = new QAction(toolbarIcon(QStringLiteral("undo"), 16), QStringLiteral("Deshacer"), this);
     actTbUndo->setToolTip(QStringLiteral("Deshacer (Ctrl+Z)"));
     actTbUndo->setEnabled(false);
+    connect(actTbUndo, &QAction::triggered, m_undoGroup, &QUndoGroup::undo);
     connect(m_undoGroup, &QUndoGroup::canUndoChanged, actTbUndo, &QAction::setEnabled);
-    auto* actTbRedo = tbMain->addAction(QStringLiteral("↷"), m_undoGroup, &QUndoGroup::redo);
+    auto* btnTbUndo = new QToolButton(this);
+    btnTbUndo->setDefaultAction(actTbUndo);
+    btnTbUndo->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    tbMain->addWidget(btnTbUndo);
+
+    auto* actTbRedo = new QAction(toolbarIcon(QStringLiteral("redo"), 16), QStringLiteral("Rehacer"), this);
     actTbRedo->setToolTip(QStringLiteral("Rehacer (Ctrl+Y)"));
     actTbRedo->setEnabled(false);
+    connect(actTbRedo, &QAction::triggered, m_undoGroup, &QUndoGroup::redo);
     connect(m_undoGroup, &QUndoGroup::canRedoChanged, actTbRedo, &QAction::setEnabled);
+    auto* btnTbRedo = new QToolButton(this);
+    btnTbRedo->setDefaultAction(actTbRedo);
+    btnTbRedo->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    tbMain->addWidget(btnTbRedo);
 
     tbMain->addSeparator();
-    tbMain->addWidget(new QLabel(QStringLiteral("Letra: "), this));
     auto* cmbFont = new QComboBox(this);
-    cmbFont->setMaximumWidth(155);
+    cmbFont->setMaximumWidth(138);
     cmbFont->setToolTip(QStringLiteral("Fuente para escritura, texto y fórmulas"));
     cmbFont->addItem(QStringLiteral("Coming Soon (Tu letra)"), QStringLiteral("Coming Soon"));
     cmbFont->addItem(QStringLiteral("Caveat (Fina)"), QStringLiteral("Caveat"));
@@ -807,9 +858,8 @@ void MainWindow::setupMenuAndToolbars() {
     });
     tbMain->addWidget(cmbFont);
 
-    tbMain->addWidget(new QLabel(QStringLiteral(" Tam: "), this));
     m_cmbFontSize = new QComboBox(this);
-    m_cmbFontSize->setMaximumWidth(122);
+    m_cmbFontSize->setMaximumWidth(114);
     m_cmbFontSize->setToolTip(QStringLiteral("Tamaño para Pluma Escritura, Plantillas Matemáticas, Texto por teclado y selección actual"));
     m_cmbFontSize->addItem(QStringLiteral("Mini (10 pt)"), 10.0);
     m_cmbFontSize->addItem(QStringLiteral("Pequeño (12 pt)"), 12.0);
@@ -833,38 +883,44 @@ void MainWindow::setupMenuAndToolbars() {
     tbMain->addWidget(m_cmbFontSize);
 
     tbMain->addSeparator();
-    auto* actAddPg = tbMain->addAction(QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
+    auto* actAddPg = tbMain->addAction(toolbarIcon(QStringLiteral("page-add"), 16), QStringLiteral("+ Hoja"), this, &MainWindow::onAddPage);
     actAddPg->setToolTip(QStringLiteral("Añadir nueva hoja al final del cuaderno"));
-    auto* actDelPg = tbMain->addAction(QStringLiteral("− Hoja"), this, &MainWindow::onDeletePage);
+    auto* actDelPg = tbMain->addAction(toolbarIcon(QStringLiteral("page-remove"), 16), QStringLiteral("− Hoja"), this, &MainWindow::onDeletePage);
     actDelPg->setToolTip(QStringLiteral("Eliminar hoja actual"));
 
     m_spinPage = new QSpinBox(this);
     m_spinPage->setMinimum(1);
     m_spinPage->setMaximum(1);
-    m_spinPage->setFixedWidth(48);
+    m_spinPage->setFixedWidth(44);
     connect(m_spinPage, qOverload<int>(&QSpinBox::valueChanged), this, &MainWindow::onPageJumpSpinChanged);
     tbMain->addWidget(m_spinPage);
-    m_lblPageTotal = new QLabel(QStringLiteral(" / 1 "), this);
+    m_lblPageTotal = new QLabel(QStringLiteral("/1 "), this);
     tbMain->addWidget(m_lblPageTotal);
 
     if (m_actToggleSidebar) {
         tbMain->addSeparator();
         m_actToggleSidebar->setText(QStringLiteral("Panel"));
+        m_actToggleSidebar->setIcon(toolbarIcon(QStringLiteral("panel"), 16));
         m_actToggleSidebar->setToolTip(QStringLiteral("Mostrar u ocultar panel organizador (F9)"));
         tbMain->addAction(m_actToggleSidebar);
     }
-    auto* actQuickSearch = tbMain->addAction(QStringLiteral("🔍 Buscar"), this, &MainWindow::openSearchPanel);
+    auto* actQuickSearch = tbMain->addAction(toolbarIcon(QStringLiteral("search"), 16), QStringLiteral("Buscar"), this, &MainWindow::openSearchPanel);
     actQuickSearch->setObjectName(QStringLiteral("actQuickSearch"));
     actQuickSearch->setToolTip(QStringLiteral("Buscar palabras, frases, fórmulas o marcas en tus cuadernos (Ctrl+F)"));
     auto* btnRulers = new QToolButton(this);
     btnRulers->setDefaultAction(actToggleRulers);
+    btnRulers->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnRulers->setIconSize(QSize(16, 16));
     btnRulers->setPopupMode(QToolButton::MenuButtonPopup);
     btnRulers->setMenu(mRulerOpts);
     tbMain->addWidget(btnRulers);
 
     m_btnSpellLang = new QToolButton(this);
     m_btnSpellLang->setObjectName(QStringLiteral("btnSpellLang"));
-    m_btnSpellLang->setFixedWidth(36);
+    m_btnSpellLang->setFixedWidth(34);
+    m_btnSpellLang->setStyleSheet(QStringLiteral(
+        "QToolButton#btnSpellLang { background: #263145; color: #93c5fd; border: 1px solid #3b4f73; border-radius: 5px; font-weight: 700; font-size: 11px; padding: 2px 3px; }"
+        "QToolButton#btnSpellLang:hover { background: #31405a; border-color: #60a5fa; color: #eff6ff; }"));
     m_btnSpellLang->setText(m_recognizer.spellLanguage() == SpellLanguage::EnglishUS
                                 ? QStringLiteral("EN")
                                 : QStringLiteral("ES"));
@@ -883,14 +939,19 @@ void MainWindow::setupMenuAndToolbars() {
     auto* tbTools = addToolBar(QStringLiteral("Herramientas"));
     tbTools->setObjectName(QStringLiteral("tbTools"));
     tbTools->setMovable(false);
+    tbTools->setIconSize(QSize(18, 18));
+    tbTools->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     tbTools->setStyleSheet(compactBarCss);
     m_toolGroup = new QActionGroup(this);
     m_toolGroup->setExclusive(true);
 
-    auto registerToolAction = [&](const QString& label, ToolKind kind, const QString& tip, const QString& shortcut = QString(), bool addToBar = true) -> QAction* {
+    auto registerToolAction = [&](const QString& label, ToolKind kind, const QString& tip, const QString& shortcut = QString(), bool addToBar = true, const QString& iconStem = QString()) -> QAction* {
         QAction* act = new QAction(label, this);
         act->setCheckable(true);
         act->setToolTip(tip);
+        if (!iconStem.isEmpty()) {
+            act->setIcon(toolbarIcon(iconStem, 18));
+        }
         if (!shortcut.isEmpty()) {
             act->setShortcut(QKeySequence(shortcut));
         }
@@ -908,18 +969,6 @@ void MainWindow::setupMenuAndToolbars() {
 
     // Single unified Constructor button: custom Black hand + gold diamond watch + Huion stylus icon!
     // Main click opens Text mode directly; dropdown keeps ONLY Edit Selected + patches + snap.
-    auto findBundledIcon = [](const QString& fileName) -> QString {
-        const QStringList candidates = {
-            QCoreApplication::applicationDirPath() + QStringLiteral("/../share/judanotes/icons/") + fileName,
-            QStringLiteral(JUDANOTES_INSTALL_DATADIR "/icons/") + fileName,
-            QStringLiteral(JUDANOTES_SOURCE_RESDIR "/icons/") + fileName,
-        };
-        for (const QString& p : candidates) {
-            if (QFileInfo::exists(p)) return p;
-        }
-        return {};
-    };
-
     auto* actOpenUnified = new QAction(QStringLiteral("Constructor"), this);
     actOpenUnified->setObjectName(QStringLiteral("actOpenUnifiedConstructor"));
     const QString ctorIconPath = findBundledIcon(QStringLiteral("constructor-hand.png"));
@@ -948,15 +997,16 @@ void MainWindow::setupMenuAndToolbars() {
 
     auto* mCtor = new QMenu(btnConstructor);
     auto* actEditAny = mCtor->addAction(
-        QStringLiteral("✎ Editar selección (texto, fórmula, tabla o plano)…"),
+        toolbarIcon(QStringLiteral("edit-selection"), 16),
+        QStringLiteral("Editar selección (texto, fórmula, tabla o plano)…"),
         this, &MainWindow::openEditSelectedAny);
     actEditAny->setObjectName(QStringLiteral("actEditSelectedAny"));
     mCtor->addSeparator();
-    mCtor->addAction(registerToolAction(QStringLiteral("▦ Pedazo Isométrico"), ToolKind::IsoPatch,
-                                        QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false));
-    mCtor->addAction(registerToolAction(QStringLiteral("⊞ Pedazo Cuadriculado"), ToolKind::GridPatch,
-                                        QStringLiteral("Coloca un pedacito cuadriculado sobre hoja blanca"), {}, false));
-    auto* actSnap = mCtor->addAction(QStringLiteral("Imán a cuadrícula (18 pt)"));
+    mCtor->addAction(registerToolAction(QStringLiteral("Pedazo Isométrico"), ToolKind::IsoPatch,
+                                        QStringLiteral("Coloca un pedacito isométrico sobre hoja blanca"), {}, false, QStringLiteral("patch-iso")));
+    mCtor->addAction(registerToolAction(QStringLiteral("Pedazo Cuadriculado"), ToolKind::GridPatch,
+                                        QStringLiteral("Coloca un pedacito cuadriculado sobre hoja blanca"), {}, false, QStringLiteral("patch-grid")));
+    auto* actSnap = mCtor->addAction(toolbarIcon(QStringLiteral("snap-grid"), 16), QStringLiteral("Imán a cuadrícula (18 pt)"));
     actSnap->setCheckable(true);
     connect(actSnap, &QAction::toggled, m_canvas, &CanvasWidget::setSnapToGrid);
 
@@ -964,22 +1014,25 @@ void MainWindow::setupMenuAndToolbars() {
     installStylusSafeMenuButton(btnConstructor);
     tbTools->addWidget(btnConstructor);
 
-    registerToolAction(QStringLiteral("✒ Libre"), ToolKind::FreePen,
-                       QStringLiteral("Pluma Libre (2): trazo libre sin convertir"), QStringLiteral("2"));
+    registerToolAction(QStringLiteral("Libre"), ToolKind::FreePen,
+                       QStringLiteral("Pluma Libre (2): trazo libre con lápiz Huion sin convertir"), QStringLiteral("2"),
+                       true, QStringLiteral("free-pen"));
 
     tbTools->addSeparator();
-    auto* actWordHl = registerToolAction(QStringLiteral("🔖 Palabra"), ToolKind::WordHighlighter,
+    auto* actWordHl = registerToolAction(QStringLiteral("Palabra"), ToolKind::WordHighlighter,
                                          QStringLiteral("Resaltar Palabra (3): resalta el contorno de cada letra sin hacer bloque"),
-                                         QStringLiteral("3"), false);
+                                         QStringLiteral("3"), false, QStringLiteral("word-highlight"));
     actWordHl->setObjectName(QStringLiteral("actWordHighlight"));
     auto* actRemoveHl = registerToolAction(
-        QStringLiteral("🧹 Sin resalt."), ToolKind::HighlightEraser,
+        QStringLiteral("Sin resalt."), ToolKind::HighlightEraser,
         QStringLiteral("Quitar resaltado: arrastra o toca sobre palabras/trazos resaltados para quitar solo el resaltado sin borrar el texto"),
-        {}, false);
+        {}, false, QStringLiteral("unhighlight"));
     actRemoveHl->setObjectName(QStringLiteral("actHighlightEraser"));
     auto* btnWordHl = new QToolButton(this);
     btnWordHl->setObjectName(QStringLiteral("btnWordHighlight"));
     btnWordHl->setDefaultAction(actWordHl);
+    btnWordHl->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnWordHl->setIconSize(QSize(18, 18));
     btnWordHl->setPopupMode(QToolButton::MenuButtonPopup);
     auto* mWordHlMenu = new QMenu(btnWordHl);
     mWordHlMenu->addAction(actWordHl);
@@ -990,14 +1043,18 @@ void MainWindow::setupMenuAndToolbars() {
     btnWordHl->setMenu(mWordHlMenu);
     tbTools->addWidget(btnWordHl);
 
-    registerToolAction(QStringLiteral("🖍 Libre"), ToolKind::Highlighter,
-                       QStringLiteral("Resaltador Libre (4): trazo libre transparente debajo del texto"), QStringLiteral("4"));
+    registerToolAction(QStringLiteral("Libre"), ToolKind::Highlighter,
+                       QStringLiteral("Resaltador Libre (4): trazo libre transparente debajo del texto"), QStringLiteral("4"),
+                       true, QStringLiteral("free-highlight"));
 
     // Eraser button + stable size selector menu (`InstantPopup` / `MenuButtonPopup`).
-    auto* actEraser = registerToolAction(QStringLiteral("⌫ Borrar"), ToolKind::Eraser,
-                                         QStringLiteral("Borrador por letra/segmento (5). Usa [ y ] para tamaño."), QStringLiteral("5"), false);
+    auto* actEraser = registerToolAction(QStringLiteral("Borrar"), ToolKind::Eraser,
+                                         QStringLiteral("Borrador por letra/segmento (5). Usa [ y ] para tamaño."), QStringLiteral("5"),
+                                         false, QStringLiteral("eraser"));
     auto* btnEraser = new QToolButton(this);
     btnEraser->setDefaultAction(actEraser);
+    btnEraser->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnEraser->setIconSize(QSize(18, 18));
     btnEraser->setPopupMode(QToolButton::MenuButtonPopup);
     auto* mEraserMenu = new QMenu(btnEraser);
     auto* eraserSizeGroup = new QActionGroup(mEraserMenu);
@@ -1028,30 +1085,36 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addWidget(btnEraser);
 
     auto* actSelectTool = registerToolAction(
-        QStringLiteral("⬚ Selec."), ToolKind::Lasso,
+        QStringLiteral("Selec."), ToolKind::Lasso,
         QStringLiteral("Seleccionar marco rectangular o lazo para mover, escalar y recolorear (6). Arrastra para seleccionar todo lo incluido."),
-        QStringLiteral("6"), false);
+        QStringLiteral("6"), false, QStringLiteral("select-rect"));
     auto* btnSelect = new QToolButton(this);
     btnSelect->setDefaultAction(actSelectTool);
+    btnSelect->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnSelect->setIconSize(QSize(18, 18));
     btnSelect->setPopupMode(QToolButton::MenuButtonPopup);
     auto* mSelectMenu = new QMenu(btnSelect);
     auto* selModeGroup = new QActionGroup(mSelectMenu);
     selModeGroup->setExclusive(true);
-    auto* actSelRect = mSelectMenu->addAction(QStringLiteral("▭ Marco rectangular (Tablas, bloques y resaltados)"));
+    auto* actSelRect = mSelectMenu->addAction(toolbarIcon(QStringLiteral("select-rect"), 16),
+                                              QStringLiteral("Marco rectangular (Tablas, bloques y resaltados)"));
     actSelRect->setCheckable(true);
     actSelRect->setChecked(true);
-    auto* actSelLasso = mSelectMenu->addAction(QStringLiteral("〰 Lazo libre"));
+    auto* actSelLasso = mSelectMenu->addAction(toolbarIcon(QStringLiteral("select-lasso"), 16),
+                                               QStringLiteral("Lazo libre"));
     actSelLasso->setCheckable(true);
     selModeGroup->addAction(actSelRect);
     selModeGroup->addAction(actSelLasso);
-    connect(actSelRect, &QAction::triggered, this, [this, actSelectTool]() {
+    connect(actSelRect, &QAction::triggered, this, [this, actSelectTool, toolbarIcon]() {
         m_canvas->setSelectionMode(CanvasWidget::SelectionMode::Rect);
-        actSelectTool->setText(QStringLiteral("⬚ Selec."));
+        actSelectTool->setText(QStringLiteral("Selec."));
+        actSelectTool->setIcon(toolbarIcon(QStringLiteral("select-rect"), 18));
         actSelectTool->trigger();
     });
-    connect(actSelLasso, &QAction::triggered, this, [this, actSelectTool]() {
+    connect(actSelLasso, &QAction::triggered, this, [this, actSelectTool, toolbarIcon]() {
         m_canvas->setSelectionMode(CanvasWidget::SelectionMode::Lasso);
-        actSelectTool->setText(QStringLiteral("〰 Lazo"));
+        actSelectTool->setText(QStringLiteral("Lazo"));
+        actSelectTool->setIcon(toolbarIcon(QStringLiteral("select-lasso"), 18));
         actSelectTool->trigger();
     });
     btnSelect->setMenu(mSelectMenu);
@@ -1070,21 +1133,24 @@ void MainWindow::setupMenuAndToolbars() {
     btnMove->setToolButtonStyle(moveIconPath.isEmpty() ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
     btnMove->setIconSize(QSize(22, 22));
     tbTools->addWidget(btnMove);
-    registerToolAction(QStringLiteral("T Texto"), ToolKind::Text,
-                       QStringLiteral("Escribir o editar texto por teclado (8)"), QStringLiteral("8"));
+    registerToolAction(QStringLiteral("Texto"), ToolKind::Text,
+                       QStringLiteral("Escribir o editar texto por teclado (8)"), QStringLiteral("8"),
+                       true, QStringLiteral("text-tool"));
 
     tbTools->addSeparator();
 
     // Shapes compact dropdown (short labels keep toolbar width stable even when Rect/Ellipse is active).
     auto* btnShapes = new QToolButton(this);
+    btnShapes->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnShapes->setIconSize(QSize(18, 18));
     btnShapes->setPopupMode(QToolButton::MenuButtonPopup);
     btnShapes->setToolTip(QStringLiteral("Figuras geométricas (Línea, Flechas, Rectángulo, Elipse)"));
     auto* mShapes = new QMenu(btnShapes);
-    auto* actLine = registerToolAction(QStringLiteral("╱ Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = 15°)"), {}, false);
-    auto* actArrow = registerToolAction(QStringLiteral("➔ Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"), {}, false);
-    auto* actDArrow = registerToolAction(QStringLiteral("↔ Doble"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"), {}, false);
-    auto* actRect = registerToolAction(QStringLiteral("▭ Rect."), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"), {}, false);
-    auto* actEllipse = registerToolAction(QStringLiteral("◯ Elipse"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo)"), {}, false);
+    auto* actLine = registerToolAction(QStringLiteral("Línea"), ToolKind::Line, QStringLiteral("Línea recta (Shift = 15°)"), {}, false, QStringLiteral("shape-line"));
+    auto* actArrow = registerToolAction(QStringLiteral("Flecha"), ToolKind::Arrow, QStringLiteral("Flecha"), {}, false, QStringLiteral("shape-arrow"));
+    auto* actDArrow = registerToolAction(QStringLiteral("Doble"), ToolKind::DoubleArrow, QStringLiteral("Flecha doble"), {}, false, QStringLiteral("shape-darrow"));
+    auto* actRect = registerToolAction(QStringLiteral("Rect."), ToolKind::Rect, QStringLiteral("Rectángulo (Shift = cuadrado)"), {}, false, QStringLiteral("shape-rect"));
+    auto* actEllipse = registerToolAction(QStringLiteral("Elipse"), ToolKind::Ellipse, QStringLiteral("Elipse / Círculo (Shift = círculo)"), {}, false, QStringLiteral("shape-ellipse"));
     mShapes->addAction(actLine);
     mShapes->addAction(actArrow);
     mShapes->addAction(actDArrow);
@@ -1182,7 +1248,7 @@ void MainWindow::setupMenuAndToolbars() {
     popLay->addWidget(lblWidthPop);
 
     m_cmbWidth = new QComboBox(this);
-    m_cmbWidth->setMaximumWidth(74);
+    m_cmbWidth->setMaximumWidth(68);
     m_cmbWidth->setToolTip(QStringLiteral("Grosor de pluma y figuras"));
     m_cmbWidth->addItem(QStringLiteral("Fino"), 1.2);
     m_cmbWidth->addItem(QStringLiteral("Medio"), 1.55);
@@ -1259,19 +1325,25 @@ void MainWindow::setupMenuAndToolbars() {
     tbTools->addSeparator();
     auto* mPin = new QMenu(this);
     m_pinMenu = mPin;
-    auto* actPinStart = mPin->addAction(QStringLiteral("📌 Capturar y fijar fragmento…"), this, &MainWindow::startPinRegionCapture);
+    auto* actPinStart = mPin->addAction(toolbarIcon(QStringLiteral("pin"), 16),
+                                        QStringLiteral("Capturar y fijar fragmento…"), this, &MainWindow::startPinRegionCapture);
     actPinStart->setObjectName(QStringLiteral("actPinRegion"));
     actPinStart->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
-    m_actTogglePinsVis = mPin->addAction(QStringLiteral("👁 Ocultar flotantes"), this, &MainWindow::toggleFloatingPinsVisible);
+    m_actTogglePinsVis = mPin->addAction(toolbarIcon(QStringLiteral("pin-hide"), 16),
+                                         QStringLiteral("Ocultar flotantes"), this, &MainWindow::toggleFloatingPinsVisible);
     m_actTogglePinsVis->setObjectName(QStringLiteral("actTogglePinsVisible"));
-    m_actClearPins = mPin->addAction(QStringLiteral("✕ Cerrar todos los flotantes"), this, &MainWindow::clearAllFloatingPins);
+    m_actClearPins = mPin->addAction(toolbarIcon(QStringLiteral("pin-close"), 16),
+                                     QStringLiteral("Cerrar todos los flotantes"), this, &MainWindow::clearAllFloatingPins);
     m_actClearPins->setObjectName(QStringLiteral("actClearAllPins"));
     m_actPinListSep = mPin->addSeparator();
     m_actPinListSep->setVisible(false);
 
     m_btnPinSnippet = new QToolButton(this);
     m_btnPinSnippet->setObjectName(QStringLiteral("btnPinSnippet"));
-    m_btnPinSnippet->setText(QStringLiteral("📌 Fijar"));
+    m_btnPinSnippet->setIcon(toolbarIcon(QStringLiteral("pin"), 18));
+    m_btnPinSnippet->setText(QStringLiteral("Fijar"));
+    m_btnPinSnippet->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_btnPinSnippet->setIconSize(QSize(18, 18));
     m_btnPinSnippet->setCheckable(true);
     m_btnPinSnippet->setPopupMode(QToolButton::MenuButtonPopup);
     m_btnPinSnippet->setMenu(mPin);
@@ -1420,18 +1492,18 @@ void MainWindow::updatePinMenuState() {
     if (m_actTogglePinsVis) {
         m_actTogglePinsVis->setEnabled(count > 0);
         m_actTogglePinsVis->setText(m_pinsHidden
-                                        ? QStringLiteral("👁 Mostrar flotantes (%1)").arg(count)
-                                        : QStringLiteral("👁 Ocultar flotantes (%1)").arg(count));
+                                        ? QStringLiteral("Mostrar flotantes (%1)").arg(count)
+                                        : QStringLiteral("Ocultar flotantes (%1)").arg(count));
     }
     if (m_actClearPins) {
         m_actClearPins->setEnabled(count > 0);
         m_actClearPins->setText(count > 0
-                                    ? QStringLiteral("✕ Cerrar todos (%1)").arg(count)
-                                    : QStringLiteral("✕ Cerrar todos los flotantes"));
+                                    ? QStringLiteral("Cerrar todos (%1)").arg(count)
+                                    : QStringLiteral("Cerrar todos los flotantes"));
     }
     if (m_btnPinSnippet) {
         m_btnPinSnippet->setText(
-            count > 0 ? QStringLiteral("📌 Fijar (%1)").arg(count) : QStringLiteral("📌 Fijar"));
+            count > 0 ? QStringLiteral("Fijar (%1)").arg(count) : QStringLiteral("Fijar"));
         m_btnPinSnippet->setToolTip(
             count > 0
                 ? QStringLiteral("Fijar otro fragmento flotando · %1 activo(s) (Ctrl+Shift+P)").arg(count)

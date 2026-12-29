@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<defs>
+
+  <linearGradient id="rulG" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#FDE047"/>
+    <stop offset="100%" stop-color="#F59E0B"/>
+  </linearGradient>
+</defs>
+
+  <!-- Photoshop-style drafting L-ruler with amber-gold body + subtle cyan guide lines -->
+  <line x1="14.2" y1="8.8" x2="14.2" y2="20.4" stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="2.2 1.8"/>
+  <line x1="8.8" y1="14.2" x2="20.4" y2="14.2" stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="2.2 1.8"/>
+  <path d="M3.0 3.0 H20.8 V7.6 H7.6 V20.8 H3.0 Z" fill="url(#rulG)" stroke="#B45309" stroke-width="0.9" stroke-linejoin="round"/>
+  <g stroke="#451A03" stroke-width="1.1" stroke-linecap="round">
+    <line x1="10.6" y1="3.2" x2="10.6" y2="5.6"/>
+    <line x1="14.0" y1="3.2" x2="14.0" y2="6.3"/>
+    <line x1="17.4" y1="3.2" x2="17.4" y2="5.6"/>
+    <line x1="3.2" y1="10.6" x2="5.6" y2="10.6"/>
+    <line x1="3.2" y1="14.0" x2="6.3" y2="14.0"/>
+    <line x1="3.2" y1="17.4" x2="5.6" y2="17.4"/>
+  </g>
+</svg>

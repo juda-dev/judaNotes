@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<defs>
+
+  <linearGradient id="hBarrel" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#94A3B8"/>
+    <stop offset="30%" stop-color="#475569"/>
+    <stop offset="72%" stop-color="#293548"/>
+    <stop offset="100%" stop-color="#111827"/>
+  </linearGradient>
+  <linearGradient id="hGrip" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#64748B"/>
+    <stop offset="38%" stop-color="#2D3748"/>
+    <stop offset="100%" stop-color="#111827"/>
+  </linearGradient>
+  <linearGradient id="hBtn" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#F8FAFC"/>
+    <stop offset="100%" stop-color="#94A3B8"/>
+  </linearGradient>
+
+  <linearGradient id="whlHalo" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#FEF08A"/>
+    <stop offset="100%" stop-color="#FACC15"/>
+  </linearGradient>
+</defs>
+
+  <!-- Soft contour halo around letters (distinct word-highlighter glow, NOT a rigid block!) -->
+  <rect x="1.6" y="11.2" width="13.2" height="9.4" rx="4.4" fill="url(#whlHalo)" stroke="#FBBF24" stroke-width="0.9"/>
+  <text x="8.2" y="18.9" text-anchor="middle"
+        font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="9.0" font-weight="800"
+        fill="#0F172A">ab</text>
+  <circle cx="12.2" cy="13.9" r="1.9" fill="#FDE047" opacity="0.58"/>
+
+  <g transform="translate(12.2,13.8) rotate(43) scale(0.66)">
+    
+      <polygon points="-2.5,-4.4 2.5,-4.4 2.8,0.5 -1.4,1.8" fill="#FEF08A" stroke="#0F172A" stroke-width="0.4" stroke-linejoin="round"/>
+      <rect x="-2.7" y="-6.1" width="5.4" height="2.0" rx="0.6" fill="#F59E0B"/>
+    <!-- Silicone grip -->
+    <rect x="-2.85" y="-13.5" width="5.7" height="7.4" rx="0.6" fill="url(#hGrip)" stroke="#94A3B8" stroke-opacity="0.45" stroke-width="0.4"/>
+    <!-- Signature elongated PW100 metallic dual rocker button -->
+    <rect x="-3.4" y="-12.6" width="1.65" height="5.6" rx="0.7" fill="url(#hBtn)" stroke="#1E293B" stroke-width="0.35"/>
+    <line x1="-3.4" y1="-9.8" x2="-1.75" y2="-9.8" stroke="#0F172A" stroke-width="0.55"/>
+    <!-- Upper tapered charcoal barrel + metallic top collar -->
+    <path d="M-2.25,-20.9 C-2.25,-22.6 2.25,-22.6 2.25,-20.9 L2.85,-13.5 L-2.85,-13.5 Z"
+          fill="url(#hBarrel)" stroke="#94A3B8" stroke-opacity="0.75" stroke-width="0.45"/>
+    <rect x="-2.3" y="-20.1" width="4.6" height="1.2" rx="0.45" fill="#CBD5E1" opacity="0.92"/>
+    <line x1="-1.15" y1="-18.7" x2="-1.55" y2="-14.1" stroke="#E2E8F0" stroke-opacity="0.48" stroke-width="0.7" stroke-linecap="round"/>
+  </g>
+</svg>

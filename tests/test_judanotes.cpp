@@ -3108,6 +3108,14 @@ static void testMainWindowToolbarNoOverflowAndAnchoredColorMenu() {
     REQUIRE(!lblBanner->pixmap().isNull());
     REQUIRE(lblBanner->geometry().left() >= btnPin->geometry().right());
     REQUIRE(lblBanner->geometry().right() <= tbTools->rect().right());
+    // Every main toolbar icon button carries a crisp custom icon (no raw emoji fallback)
+    REQUIRE(!btnPin->icon().isNull());
+    auto* actSearchBtn = win.findChild<QAction*>(QStringLiteral("actQuickSearch"));
+    REQUIRE(actSearchBtn != nullptr && !actSearchBtn->icon().isNull());
+    auto* actWordBtn = win.findChild<QAction*>(QStringLiteral("actWordHighlight"));
+    REQUIRE(actWordBtn != nullptr && !actWordBtn->icon().isNull());
+    auto* actRemoveHlBtn = win.findChild<QAction*>(QStringLiteral("actHighlightEraser"));
+    REQUIRE(actRemoveHlBtn != nullptr && !actRemoveHlBtn->icon().isNull());
 
     // Complete symbol palette lives inside FreeformFormulaDialog ("θ Símbolos" tab), respecting active font size!
     auto* canvasPtr = win.findChild<CanvasWidget*>();
@@ -6721,7 +6729,7 @@ int main(int argc, char* argv[]) {
         captureRect(QPointF(60.0, 90.0), QPointF(240.0, 170.0));
         captureRect(QPointF(60.0, 90.0), QPointF(220.0, 160.0));
         REQUIRE(win.floatingPins().size() == 3);
-        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (3)"));
+        REQUIRE(btnPin->text() == QStringLiteral("Fijar (3)"));
         // Close just the middle fragment via a real Huion-style QTabletEvent tap on its ✕ button!
         // Also verify +, −, ◐, – buttons all respond directly to QTabletEvent without starting a drag!
         {
@@ -6756,12 +6764,12 @@ int main(int argc, char* argv[]) {
             sendStylusTap(midClose);
         }
         REQUIRE(win.floatingPins().size() == 2);
-        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar (2)"));
+        REQUIRE(btnPin->text() == QStringLiteral("Fijar (2)"));
         // Clear all remaining fragments cleanly!
         win.clearAllFloatingPins();
         QApplication::processEvents();
         REQUIRE(win.floatingPins().isEmpty());
-        REQUIRE(btnPin->text() == QStringLiteral("📌 Fijar"));
+        REQUIRE(btnPin->text() == QStringLiteral("Fijar"));
 
         std::cout << "[PASS] testFloatingPinRegionAcrossPagesAndTabs (inkPx=" << inkPx << ")\n";
     }

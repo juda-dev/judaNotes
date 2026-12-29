@@ -14,6 +14,147 @@
 
 namespace judanotes {
 
+namespace {
+
+double padPointToSegmentDist(QPointF p, QPointF a, QPointF b) {
+    const double dx = b.x() - a.x();
+    const double dy = b.y() - a.y();
+    const double lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) {
+        return std::hypot(p.x() - a.x(), p.y() - a.y());
+    }
+    const double t = std::clamp(((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / lenSq, 0.0, 1.0);
+    return std::hypot(p.x() - (a.x() + t * dx), p.y() - (a.y() + t * dy));
+}
+
+bool padStrokeHitsCircle(const Stroke& s, QPointF center, double radius) {
+    if (s.points.isEmpty()) {
+        return false;
+    }
+    if (!s.boundingBox().adjusted(-radius, -radius, radius, radius).contains(center)) {
+        return false;
+    }
+    if (s.points.size() == 1) {
+        return std::hypot(center.x() - s.points[0].x, center.y() - s.points[0].y) <= radius;
+    }
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        if (padPointToSegmentDist(center,
+                                  QPointF(s.points[i].x, s.points[i].y),
+                                  QPointF(s.points[i + 1].x, s.points[i + 1].y)) <= radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+double strokePolyLength(const QVector<StrokePoint>& pts) {
+    double total = 0.0;
+    for (int i = 0; i + 1 < pts.size(); ++i) {
+        total += std::hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    return total;
+}
+
+bool erasePadStrokeByCircle(const Stroke& s, QPointF center, double radius, QVector<Stroke>& outPieces) {
+    outPieces.clear();
+    if (!padStrokeHitsCircle(s, center, radius)) {
+        return false;
+    }
+    if (s.points.size() <= 1) {
+        return true;
+    }
+
+    const double rSq = radius * radius;
+    auto inside = [&](const StrokePoint& pt) {
+        const double dx = pt.x - center.x();
+        const double dy = pt.y - center.y();
+        return (dx * dx + dy * dy) <= rSq;
+    };
+    auto lerpPt = [](const StrokePoint& a, const StrokePoint& b, double t) -> StrokePoint {
+        return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                static_cast<float>(a.pressure + (b.pressure - a.pressure) * t)};
+    };
+
+    QVector<QVector<StrokePoint>> runs;
+    QVector<StrokePoint> curRun;
+    auto flushRun = [&]() {
+        if (curRun.size() >= 2 && strokePolyLength(curRun) >= 0.8) {
+            runs.push_back(curRun);
+        }
+        curRun.clear();
+    };
+
+    for (int i = 0; i + 1 < s.points.size(); ++i) {
+        const StrokePoint& a = s.points[i];
+        const StrokePoint& b = s.points[i + 1];
+        const bool aIn = inside(a);
+        const bool bIn = inside(b);
+
+        if (aIn && bIn) {
+            flushRun();
+            continue;
+        }
+
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double fx = a.x - center.x();
+        const double fy = a.y - center.y();
+        const double A = dx * dx + dy * dy;
+        const double B = 2.0 * (fx * dx + fy * dy);
+        const double C = fx * fx + fy * fy - rSq;
+        const double disc = B * B - 4.0 * A * C;
+
+        if (A < 1e-8 || disc <= 0.0) {
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(b);
+            continue;
+        }
+
+        const double sqrtD = std::sqrt(disc);
+        const double t1 = (-B - sqrtD) / (2.0 * A);
+        const double t2 = (-B + sqrtD) / (2.0 * A);
+
+        if (!aIn && bIn) {
+            const double tCut = std::clamp(t1, 0.0, 1.0);
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(lerpPt(a, b, tCut));
+            flushRun();
+        } else if (aIn && !bIn) {
+            const double tCut = std::clamp(t2, 0.0, 1.0);
+            flushRun();
+            curRun.push_back(lerpPt(a, b, tCut));
+            curRun.push_back(b);
+        } else if (t2 > 0.0 && t1 < 1.0 && t1 < t2) {
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(lerpPt(a, b, std::clamp(t1, 0.0, 1.0)));
+            flushRun();
+            curRun.push_back(lerpPt(a, b, std::clamp(t2, 0.0, 1.0)));
+            curRun.push_back(b);
+        } else {
+            if (curRun.isEmpty()) {
+                curRun.push_back(a);
+            }
+            curRun.push_back(b);
+        }
+    }
+    flushRun();
+
+    for (auto& run : runs) {
+        Stroke piece = s;
+        piece.points = std::move(run);
+        outPieces.push_back(std::move(piece));
+    }
+    return true;
+}
+
+}  // namespace
+
 MiniInkPadWidget::MiniInkPadWidget(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("miniInkPadCanvas"));
     setMinimumHeight(86);
@@ -21,23 +162,86 @@ MiniInkPadWidget::MiniInkPadWidget(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_TabletTracking, true);
     setMouseTracking(true);
     setCursor(Qt::CrossCursor);
-    setToolTip(QStringLiteral("Dibuja aquí con el lápiz o ratón y pulsa 'Pasar al campo' / 'Pasar al cursor'."));
+    setToolTip(QStringLiteral(
+        "Dibuja con lápiz o ratón. Mantén el botón borrador del lápiz Huion "
+        "(clic derecho o botón 'Borrador') para borrar solo una parte sin limpiar todo."));
 }
 
 void MiniInkPadWidget::clear() {
     m_strokes.clear();
     m_current = Stroke{};
     m_drawing = false;
+    m_erasing = false;
+    if (m_manualEraserMode) {
+        setEraserMode(false);
+    } else {
+        updateHoverEraser(false);
+        update();
+    }
+}
+
+void MiniInkPadWidget::setEraserMode(bool enabled) {
+    if (m_manualEraserMode == enabled) {
+        return;
+    }
+    m_manualEraserMode = enabled;
+    updateHoverEraser(m_manualEraserMode || m_erasing);
+    emit eraserModeChanged(m_manualEraserMode);
     update();
+}
+
+void MiniInkPadWidget::setEraserRadius(double radiusPx) {
+    const double clamped = std::clamp(radiusPx, 2.0, 28.0);
+    if (std::abs(m_eraserRadius - clamped) < 0.05) {
+        return;
+    }
+    m_eraserRadius = clamped;
+    if (m_hoverVisible && (m_hoverEraser || m_erasing || m_manualEraserMode)) {
+        update();
+    }
+}
+
+bool MiniInkPadWidget::eraseAtPoint(const QPointF& pt) {
+    bool changed = false;
+    QVector<Stroke> pieces;
+    for (int i = m_strokes.size() - 1; i >= 0; --i) {
+        if (erasePadStrokeByCircle(m_strokes[i], pt, m_eraserRadius, pieces)) {
+            m_strokes.removeAt(i);
+            for (int k = 0; k < pieces.size(); ++k) {
+                m_strokes.insert(i + k, std::move(pieces[k]));
+            }
+            changed = true;
+        }
+    }
+    if (changed) {
+        update();
+    }
+    return changed;
+}
+
+void MiniInkPadWidget::updateHoverEraser(bool isEraser) {
+    const bool showEraser = isEraser || m_manualEraserMode || m_erasing;
+    const bool changed = (m_hoverEraser != showEraser);
+    m_hoverEraser = showEraser;
+    if (m_hoverVisible && showEraser) {
+        setCursor(Qt::BlankCursor);
+    } else {
+        setCursor(Qt::CrossCursor);
+    }
+    if (changed) {
+        update();
+    }
 }
 
 void MiniInkPadWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
+    const bool eraserActive = m_hoverEraser || m_erasing || m_manualEraserMode;
     const QRectF r = rect().adjusted(1, 1, -1, -1);
     p.setBrush(QColor(255, 255, 255));
-    p.setPen(QPen(QColor(86, 98, 120), 1.2));
+    p.setPen(eraserActive ? QPen(QColor(220, 38, 38, 210), 1.6)
+                          : QPen(QColor(86, 98, 120), 1.2));
     p.drawRoundedRect(r, 6.0, 6.0);
 
     // Baseline & faint guide rule (draw 2 writing baselines when expanded tall in TextBuilderDialog)
@@ -57,54 +261,130 @@ void MiniInkPadWidget::paintEvent(QPaintEvent*) {
         p.setFont(f);
         p.drawText(rect().adjusted(8, 4, -8, -4), Qt::AlignCenter,
                    QStringLiteral("Área opcional de escritura a mano (lápiz o ratón)"));
-        return;
+    } else {
+        auto drawOneStroke = [&p](const Stroke& st) {
+            if (st.points.isEmpty()) {
+                return;
+            }
+            p.setPen(QPen(QColor(25, 32, 48), 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (st.points.size() == 1) {
+                p.drawPoint(QPointF(st.points[0].x, st.points[0].y));
+                return;
+            }
+            QPainterPath path;
+            path.moveTo(st.points[0].x, st.points[0].y);
+            for (int i = 1; i < st.points.size(); ++i) {
+                path.lineTo(st.points[i].x, st.points[i].y);
+            }
+            p.drawPath(path);
+        };
+
+        for (const auto& s : m_strokes) {
+            drawOneStroke(s);
+        }
+        if (m_drawing) {
+            drawOneStroke(m_current);
+        }
     }
 
-    auto drawOneStroke = [&p](const Stroke& st) {
-        if (st.points.isEmpty()) {
-            return;
-        }
-        p.setPen(QPen(QColor(25, 32, 48), 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        if (st.points.size() == 1) {
-            p.drawPoint(QPointF(st.points[0].x, st.points[0].y));
-            return;
-        }
-        QPainterPath path;
-        path.moveTo(st.points[0].x, st.points[0].y);
-        for (int i = 1; i < st.points.size(); ++i) {
-            path.lineTo(st.points[i].x, st.points[i].y);
-        }
-        p.drawPath(path);
-    };
-
-    for (const auto& s : m_strokes) {
-        drawOneStroke(s);
+    if (eraserActive) {
+        // Subtle pill badge so user immediately sees eraser mode is engaged.
+        QFont bf = font();
+        bf.setPointSizeF(7.5);
+        bf.setBold(true);
+        p.setFont(bf);
+        const QFontMetricsF fm(bf);
+        const QString badgeText = QStringLiteral("Borrador");
+        const QRectF pill(width() - fm.horizontalAdvance(badgeText) - 20.0, 5.0,
+                          fm.horizontalAdvance(badgeText) + 12.0, 15.0);
+        p.setBrush(QColor(239, 68, 68, 30));
+        p.setPen(QPen(QColor(220, 38, 38, 170), 1.0));
+        p.drawRoundedRect(pill, 4.0, 4.0);
+        p.setPen(QColor(185, 28, 28));
+        p.drawText(pill, Qt::AlignCenter, badgeText);
     }
-    if (m_drawing) {
-        drawOneStroke(m_current);
+
+    if (m_hoverVisible && eraserActive) {
+        // Mirror CanvasWidget's crisp red dashed circular eraser cursor + center crosshair.
+        const double rPx = std::max(2.5, m_eraserRadius);
+        p.setBrush(QColor(239, 68, 68, 26));
+        p.setPen(QPen(QColor(255, 255, 255, 220), 2.2));
+        p.drawEllipse(m_hoverPos, rPx, rPx);
+        p.setPen(QPen(QColor(220, 38, 38, 215), 1.3, Qt::DashLine));
+        p.drawEllipse(m_hoverPos, rPx, rPx);
+        p.setPen(QPen(QColor(220, 38, 38, 220), 1.2));
+        p.drawLine(QPointF(m_hoverPos.x() - 2.5, m_hoverPos.y()),
+                   QPointF(m_hoverPos.x() + 2.5, m_hoverPos.y()));
+        p.drawLine(QPointF(m_hoverPos.x(), m_hoverPos.y() - 2.5),
+                   QPointF(m_hoverPos.x(), m_hoverPos.y() + 2.5));
     }
 }
 
 void MiniInkPadWidget::tabletEvent(QTabletEvent* ev) {
     const QPointF pt = ev->position();
+    const bool isEraserBtn = (ev->pointerType() == QPointingDevice::PointerType::Eraser ||
+                              (ev->buttons() & Qt::RightButton) != 0);
     switch (ev->type()) {
-    case QEvent::TabletPress:
-        m_tabletDown = true;
-        beginStroke(pt, ev->pressure());
+    case QEvent::TabletEnterProximity:
+        m_hoverPos = pt;
+        m_hoverVisible = true;
+        updateHoverEraser(isEraserBtn);
         ev->accept();
         break;
-    case QEvent::TabletMove:
-        if (m_drawing) {
+    case QEvent::TabletLeaveProximity:
+        m_hoverVisible = false;
+        if (!m_erasing) {
+            updateHoverEraser(false);
+        }
+        update();
+        ev->accept();
+        break;
+    case QEvent::TabletPress:
+        m_tabletDown = true;
+        m_hoverPos = pt;
+        m_hoverVisible = true;
+        if (isEraserBtn || ev->button() == Qt::RightButton || m_manualEraserMode) {
+            updateHoverEraser(true);
+            beginErase(pt);
+        } else {
+            updateHoverEraser(false);
+            beginStroke(pt, ev->pressure());
+        }
+        ev->accept();
+        break;
+    case QEvent::TabletMove: {
+        m_hoverPos = pt;
+        m_hoverVisible = true;
+        if (m_erasing) {
+            updateHoverEraser(true);
+            eraseAlongTo(pt);
+            update();
+            ev->accept();
+        } else if (m_drawing) {
+            updateHoverEraser(false);
             appendPoint(pt, ev->pressure());
+            ev->accept();
+        } else {
+            const bool wasEraser = m_hoverEraser;
+            updateHoverEraser(isEraserBtn);
+            if (m_hoverEraser || wasEraser) {
+                update();
+            }
             ev->accept();
         }
         break;
+    }
     case QEvent::TabletRelease:
-        if (m_drawing) {
+        m_hoverPos = pt;
+        if (m_erasing) {
+            endErase();
+        } else if (m_drawing) {
             endStroke();
-            ev->accept();
         }
         m_tabletDown = false;
+        updateHoverEraser(isEraserBtn);
+        update();
+        ev->accept();
         break;
     default:
         ev->ignore();
@@ -113,31 +393,81 @@ void MiniInkPadWidget::tabletEvent(QTabletEvent* ev) {
 }
 
 void MiniInkPadWidget::mousePressEvent(QMouseEvent* ev) {
-    if (m_tabletDown || ev->button() != Qt::LeftButton) {
+    if (m_tabletDown) {
         return;
     }
-    beginStroke(ev->position(), 1.0f);
-    ev->accept();
+    const QPointF pt = ev->position();
+    m_hoverPos = pt;
+    m_hoverVisible = true;
+    if (ev->button() == Qt::RightButton || (ev->button() == Qt::LeftButton && m_manualEraserMode)) {
+        updateHoverEraser(true);
+        beginErase(pt);
+        ev->accept();
+        return;
+    }
+    if (ev->button() == Qt::LeftButton) {
+        updateHoverEraser(false);
+        beginStroke(pt, 1.0f);
+        ev->accept();
+    }
 }
 
 void MiniInkPadWidget::mouseMoveEvent(QMouseEvent* ev) {
-    if (m_tabletDown || !m_drawing) {
+    if (m_tabletDown) {
         return;
     }
-    appendPoint(ev->position(), 1.0f);
-    ev->accept();
+    const QPointF pt = ev->position();
+    m_hoverPos = pt;
+    m_hoverVisible = true;
+    if (m_erasing) {
+        eraseAlongTo(pt);
+        update();
+        ev->accept();
+        return;
+    }
+    if (m_drawing) {
+        appendPoint(pt, 1.0f);
+        ev->accept();
+        return;
+    }
+    const bool wantEraser = (ev->buttons() & Qt::RightButton) != 0 || m_manualEraserMode;
+    const bool wasEraser = m_hoverEraser;
+    updateHoverEraser(wantEraser);
+    if (m_hoverEraser || wasEraser) {
+        update();
+    }
 }
 
 void MiniInkPadWidget::mouseReleaseEvent(QMouseEvent* ev) {
-    if (m_tabletDown || !m_drawing || ev->button() != Qt::LeftButton) {
+    if (m_tabletDown) {
         return;
     }
-    endStroke();
-    ev->accept();
+    if (m_erasing && (ev->button() == Qt::RightButton || ev->button() == Qt::LeftButton)) {
+        endErase();
+        updateHoverEraser((ev->buttons() & Qt::RightButton) != 0);
+        update();
+        ev->accept();
+        return;
+    }
+    if (m_drawing && ev->button() == Qt::LeftButton) {
+        endStroke();
+        ev->accept();
+    }
+}
+
+void MiniInkPadWidget::leaveEvent(QEvent* ev) {
+    m_hoverVisible = false;
+    if (!m_erasing) {
+        m_hoverEraser = m_manualEraserMode;
+        setCursor(Qt::CrossCursor);
+    }
+    update();
+    QWidget::leaveEvent(ev);
 }
 
 void MiniInkPadWidget::beginStroke(const QPointF& pt, float pressure) {
     m_drawing = true;
+    m_erasing = false;
     m_current = Stroke{};
     m_current.color = QColor(25, 32, 48);
     m_current.baseWidth = 2.2;
@@ -163,6 +493,34 @@ void MiniInkPadWidget::endStroke() {
     }
     m_current = Stroke{};
     update();
+}
+
+void MiniInkPadWidget::beginErase(const QPointF& pt) {
+    m_drawing = false;
+    m_erasing = true;
+    m_lastErasePt = pt;
+    eraseAtPoint(pt);
+    update();
+}
+
+void MiniInkPadWidget::eraseAlongTo(const QPointF& pt) {
+    const double dist = std::hypot(pt.x() - m_lastErasePt.x(), pt.y() - m_lastErasePt.y());
+    const double step = std::max(1.0, m_eraserRadius * 0.45);
+    if (dist <= step) {
+        eraseAtPoint(pt);
+    } else {
+        const int n = std::max(1, static_cast<int>(std::ceil(dist / step)));
+        for (int k = 1; k <= n; ++k) {
+            const double t = static_cast<double>(k) / static_cast<double>(n);
+            eraseAtPoint(QPointF(m_lastErasePt.x() + (pt.x() - m_lastErasePt.x()) * t,
+                                 m_lastErasePt.y() + (pt.y() - m_lastErasePt.y()) * t));
+        }
+    }
+    m_lastErasePt = pt;
+}
+
+void MiniInkPadWidget::endErase() {
+    m_erasing = false;
 }
 
 namespace {

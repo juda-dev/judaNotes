@@ -566,17 +566,29 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     btnRec->setObjectName(QStringLiteral("btnFbRecognizeInk"));
     btnRec->setFocusPolicy(Qt::NoFocus);
     btnRec->setStyleSheet(QStringLiteral("QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; }"));
-    auto* btnClrInk = new QPushButton(QStringLiteral("Borrar"), m_inkCard);
+    auto* btnEraseInk = new QToolButton(m_inkCard);
+    btnEraseInk->setObjectName(QStringLiteral("btnFbInkEraser"));
+    btnEraseInk->setText(QStringLiteral("Borrador"));
+    btnEraseInk->setCheckable(true);
+    btnEraseInk->setFocusPolicy(Qt::NoFocus);
+    btnEraseInk->setToolTip(QStringLiteral("Activar borrador en esta área (también puedes mantener el botón borrador del lápiz Huion o clic derecho)."));
+    btnEraseInk->setStyleSheet(QStringLiteral(
+        "QToolButton:checked { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; font-weight: bold; }"));
+    auto* btnClrInk = new QPushButton(QStringLiteral("Limpiar"), m_inkCard);
     btnClrInk->setFocusPolicy(Qt::NoFocus);
+    btnClrInk->setToolTip(QStringLiteral("Limpiar todo el trazo de esta área"));
     inkHdr->addWidget(lblInk);
     inkHdr->addWidget(m_lblInkHint, 1);
     inkHdr->addWidget(btnRec);
+    inkHdr->addWidget(btnEraseInk);
     inkHdr->addWidget(btnClrInk);
     inkLay->addLayout(inkHdr);
 
     m_inkPad = new MiniInkPadWidget(m_inkCard);
     m_inkPad->setFixedHeight(96);
     m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(btnEraseInk, &QToolButton::toggled, m_inkPad, &MiniInkPadWidget::setEraserMode);
+    connect(m_inkPad, &MiniInkPadWidget::eraserModeChanged, btnEraseInk, &QToolButton::setChecked);
     inkLay->addWidget(m_inkPad);
     root->addWidget(m_inkCard);
 
@@ -1370,19 +1382,31 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     btnRec->setFocusPolicy(Qt::NoFocus);
     btnRec->setEnabled(m_hwRec && m_hwRec->isReady());
     btnRec->setStyleSheet(QStringLiteral("QPushButton { background: #1e3a5f; border: 1px solid #4e7fb8; font-weight: bold; }"));
-    auto* btnClrInk = new QPushButton(QStringLiteral("Borrar"), m_inkCard);
+    auto* btnEraseInk = new QToolButton(m_inkCard);
+    btnEraseInk->setObjectName(QStringLiteral("btnTbInkEraser"));
+    btnEraseInk->setText(QStringLiteral("Borrador"));
+    btnEraseInk->setCheckable(true);
+    btnEraseInk->setFocusPolicy(Qt::NoFocus);
+    btnEraseInk->setToolTip(QStringLiteral("Activar borrador en esta área (también puedes mantener el botón borrador del lápiz Huion o clic derecho)."));
+    btnEraseInk->setStyleSheet(QStringLiteral(
+        "QToolButton:checked { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; font-weight: bold; }"));
+    auto* btnClrInk = new QPushButton(QStringLiteral("Limpiar"), m_inkCard);
     btnClrInk->setFocusPolicy(Qt::NoFocus);
+    btnClrInk->setToolTip(QStringLiteral("Limpiar todo el trazo de esta área"));
     inkHdr->addWidget(lblInk);
     inkHdr->addWidget(m_lblInkHint, 1);
     inkHdr->addWidget(m_btnCorrect);
     inkHdr->addWidget(m_btnAutoLower);
     inkHdr->addWidget(btnRec);
+    inkHdr->addWidget(btnEraseInk);
     inkHdr->addWidget(btnClrInk);
     inkLay->addLayout(inkHdr);
 
     m_inkPad = new MiniInkPadWidget(m_inkCard);
     m_inkPad->setFixedHeight(96);
     m_inkPad->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(btnEraseInk, &QToolButton::toggled, m_inkPad, &MiniInkPadWidget::setEraserMode);
+    connect(m_inkPad, &MiniInkPadWidget::eraserModeChanged, btnEraseInk, &QToolButton::setChecked);
     inkLay->addWidget(m_inkPad);
     root->addWidget(m_inkCard);
 

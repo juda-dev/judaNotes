@@ -22,22 +22,43 @@ public:
     bool hasInk() const { return !m_strokes.isEmpty(); }
     const QVector<Stroke>& strokes() const { return m_strokes; }
 
+    bool isEraserMode() const { return m_manualEraserMode; }
+    void setEraserMode(bool enabled);
+    double eraserRadius() const { return m_eraserRadius; }
+    void setEraserRadius(double radiusPx);
+    bool eraseAtPoint(const QPointF& pt);
+
+signals:
+    void eraserModeChanged(bool enabled);
+
 protected:
     void paintEvent(QPaintEvent* ev) override;
     void tabletEvent(QTabletEvent* ev) override;
     void mousePressEvent(QMouseEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
     void mouseReleaseEvent(QMouseEvent* ev) override;
+    void leaveEvent(QEvent* ev) override;
 
 private:
     void beginStroke(const QPointF& pt, float pressure);
     void appendPoint(const QPointF& pt, float pressure);
     void endStroke();
+    void beginErase(const QPointF& pt);
+    void eraseAlongTo(const QPointF& pt);
+    void endErase();
+    void updateHoverEraser(bool isEraser);
 
     QVector<Stroke> m_strokes;
     Stroke m_current;
     bool m_drawing = false;
+    bool m_erasing = false;
     bool m_tabletDown = false;
+    bool m_manualEraserMode = false;
+    bool m_hoverVisible = false;
+    bool m_hoverEraser = false;
+    double m_eraserRadius = 7.0;
+    QPointF m_lastErasePt;
+    QPointF m_hoverPos;
 };
 
 /// Auto-zoomed white sheet preview showing how a LaTeX `MathItem` renders at actual sheet typography.

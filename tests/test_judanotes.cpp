@@ -8143,6 +8143,151 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testToolbarFontSizeSyncsWithSelection\n";
     }
 
+    // 60) MiniInkPadWidget surgical erasing via Huion stylus eraser button, PointerType::Eraser,
+    // right-click mouse, fast-swipe interpolation, and manual toggle auto-reset on clear().
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("ink_eraser.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("InkEraser");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+
+        auto* btnCtor = win.findChild<QToolButton*>(QStringLiteral("btnUnifiedConstructor"));
+        REQUIRE(btnCtor != nullptr);
+        btnCtor->click();  // opens Text mode
+        QApplication::processEvents();
+        auto* btnTextErase = win.findChild<QToolButton*>(QStringLiteral("btnTbInkEraser"));
+        REQUIRE(btnTextErase != nullptr && !btnTextErase->isChecked());
+
+        // Switch to Formula mode and verify its ink pad & eraser toggle.
+        for (auto* b : win.findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("Fórmula")) && b->isCheckable()) {
+                b->click();
+                break;
+            }
+        }
+        QApplication::processEvents();
+        auto* fb = win.findChild<FormulaBuilderBar*>();
+        REQUIRE(fb != nullptr);
+        auto* pad = fb->inkPad();
+        auto* btnFbErase = fb->findChild<QToolButton*>(QStringLiteral("btnFbInkEraser"));
+        REQUIRE(pad != nullptr && btnFbErase != nullptr && !btnFbErase->isChecked());
+        pad->setFixedSize(480, 96);
+        QApplication::processEvents();
+
+        // Draw: (1) long horizontal stroke (x=30..230, y=50), (2) dot (x=280, y=50), (3) vertical bar (x=360, y=20..80)
+        auto mouseDraw = [&](QPointF a, QPointF b) {
+            QMouseEvent p(QEvent::MouseButtonPress, a, pad->mapToGlobal(a.toPoint()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(pad, &p);
+            for (int k = 1; k <= 12; ++k) {
+                const double t = k / 12.0;
+                const QPointF pt(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t);
+                QMouseEvent m(QEvent::MouseMove, pt, pad->mapToGlobal(pt.toPoint()), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(pad, &m);
+            }
+            QMouseEvent r(QEvent::MouseButtonRelease, b, pad->mapToGlobal(b.toPoint()), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pad, &r);
+        };
+        mouseDraw(QPointF(30, 50), QPointF(230, 50));
+        {
+            QMouseEvent p(QEvent::MouseButtonPress, QPointF(280, 50), pad->mapToGlobal(QPoint(280, 50)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent r(QEvent::MouseButtonRelease, QPointF(280, 50), pad->mapToGlobal(QPoint(280, 50)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pad, &p);
+            QApplication::sendEvent(pad, &r);
+        }
+        mouseDraw(QPointF(360, 20), QPointF(360, 80));
+        REQUIRE(pad->strokes().size() == 3);
+
+        // 1) Huion stylus side eraser button (Qt::RightButton in QTabletEvent) cuts the middle of stroke 1 cleanly in two!
+        QPointingDevice penDev(QStringLiteral("HuionPen"), 1, QInputDevice::DeviceType::Stylus,
+                               QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                               1, 3);
+        {
+            const QPointF ePt(130, 50);
+            QTabletEvent tp(QEvent::TabletPress, &penDev, ePt, pad->mapToGlobal(ePt), 0.7, 0, 0, 0.0, 0.0, 0.0,
+                            Qt::NoModifier, Qt::RightButton, Qt::RightButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, ePt, pad->mapToGlobal(ePt), 0.0, 0, 0, 0.0, 0.0, 0.0,
+                            Qt::NoModifier, Qt::RightButton, Qt::NoButton);
+            QApplication::sendEvent(pad, &tp);
+            QApplication::sendEvent(pad, &tr);
+        }
+        REQUIRE(pad->strokes().size() == 4);  // 2 split halves + dot + vertical bar
+        // Left piece ends cleanly at 130 - 7 = 123, right piece starts cleanly at 130 + 7 = 137.
+        REQUIRE(pad->strokes()[0].points.last().x < 123.5);
+        REQUIRE(pad->strokes()[1].points.first().x > 136.5);
+
+        // 2) PointerType::Eraser erases the 1-point dot cleanly without affecting other strokes.
+        QPointingDevice eraserDev(QStringLiteral("HuionEraser"), 2, QInputDevice::DeviceType::Stylus,
+                                  QPointingDevice::PointerType::Eraser, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                                  1, 3);
+        {
+            const QPointF dPt(280, 50);
+            QTabletEvent tp(QEvent::TabletPress, &eraserDev, dPt, pad->mapToGlobal(dPt), 0.6, 0, 0, 0.0, 0.0, 0.0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &eraserDev, dPt, pad->mapToGlobal(dPt), 0.0, 0, 0, 0.0, 0.0, 0.0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(pad, &tp);
+            QApplication::sendEvent(pad, &tr);
+        }
+        REQUIRE(pad->strokes().size() == 3);  // left half + right half + vertical bar
+
+        // 3) Fast swipe across vertical bar at x=360, y=50 (jump > 60 px in one move!) must NOT skip over it.
+        {
+            QMouseEvent mp(QEvent::MouseButtonPress, QPointF(320, 50), pad->mapToGlobal(QPoint(320, 50)), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+            QMouseEvent mm(QEvent::MouseMove, QPointF(400, 50), pad->mapToGlobal(QPoint(400, 50)), Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+            QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(400, 50), pad->mapToGlobal(QPoint(400, 50)), Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pad, &mp);
+            QApplication::sendEvent(pad, &mm);
+            QApplication::sendEvent(pad, &mr);
+        }
+        REQUIRE(pad->strokes().size() == 4);  // vertical bar split cleanly into top & bottom segments!
+        REQUIRE(pad->strokes()[2].points.last().y < 43.5);
+        REQUIRE(pad->strokes()[3].points.first().y > 56.5);
+
+        // 4) Manual toggle syncs bidirectionally and allows left-click erasing, then auto-resets on clear().
+        btnFbErase->click();
+        QApplication::processEvents();
+        REQUIRE(pad->isEraserMode());
+        // Left-click drag erases the left half completely around y=50.
+        {
+            QMouseEvent mp(QEvent::MouseButtonPress, QPointF(25, 50), pad->mapToGlobal(QPoint(25, 50)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mm(QEvent::MouseMove, QPointF(130, 50), pad->mapToGlobal(QPoint(130, 50)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(130, 50), pad->mapToGlobal(QPoint(130, 50)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pad, &mp);
+            QApplication::sendEvent(pad, &mm);
+            QApplication::sendEvent(pad, &mr);
+        }
+        REQUIRE(pad->strokes().size() == 3);  // left half gone; right half + 2 vertical segments remain
+
+        // Clearing resets eraser toggle automatically so next write draws ink again.
+        pad->clear();
+        QApplication::processEvents();
+        REQUIRE(!pad->hasInk());
+        REQUIRE(!pad->isEraserMode());
+        REQUIRE(!btnFbErase->isChecked());
+
+        // TableBuilderBar also exposes synced Borrador toggle.
+        for (auto* b : win.findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("Tabla")) && b->isCheckable()) {
+                b->click();
+                break;
+            }
+        }
+        QApplication::processEvents();
+        auto* tblErase = win.findChild<QToolButton*>(QStringLiteral("btnTableInkEraser"));
+        REQUIRE(tblErase != nullptr && !tblErase->isChecked());
+
+        std::cout << "[PASS] testMiniInkPadStylusEraserAndSurgicalSplit\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

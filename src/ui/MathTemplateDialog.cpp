@@ -1212,6 +1212,13 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
 
     auto* inkSideCol = new QVBoxLayout();
     inkSideCol->setSpacing(5);
+    auto* btnEraseInk = new QToolButton(m_grpInk);
+    btnEraseInk->setText(QStringLiteral("Borrador"));
+    btnEraseInk->setCheckable(true);
+    btnEraseInk->setFocusPolicy(Qt::NoFocus);
+    btnEraseInk->setToolTip(QStringLiteral("Activar borrador (o mantén el botón borrador del lápiz Huion / clic derecho)."));
+    btnEraseInk->setStyleSheet(QStringLiteral(
+        "QToolButton:checked { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; font-weight: bold; }"));
     auto* btnClearInk = new QPushButton(QStringLiteral("Limpiar"), m_grpInk);
     btnClearInk->setFocusPolicy(Qt::NoFocus);
     m_btnRecognizeInk = new QPushButton(QStringLiteral("Pasar al campo"), m_grpInk);
@@ -1223,9 +1230,12 @@ MathTemplateDialog::MathTemplateDialog(const QString& initialTemplateId,
                               m_grpInk);
     m_lblInkHint->setStyleSheet(QStringLiteral("color: #9ba8bd; font-size: 10px; border: none;"));
     m_lblInkHint->setWordWrap(true);
+    connect(btnEraseInk, &QToolButton::toggled, m_inkPad, &MiniInkPadWidget::setEraserMode);
+    connect(m_inkPad, &MiniInkPadWidget::eraserModeChanged, btnEraseInk, &QToolButton::setChecked);
     connect(btnClearInk, &QPushButton::clicked, this, [this]() { m_inkPad->clear(); });
     connect(m_btnRecognizeInk, &QPushButton::clicked, this, &MathTemplateDialog::onRecognizeInkClicked);
     inkSideCol->addWidget(m_btnRecognizeInk);
+    inkSideCol->addWidget(btnEraseInk);
     inkSideCol->addWidget(btnClearInk);
     inkSideCol->addWidget(m_lblInkHint);
     inkSideCol->addStretch(1);

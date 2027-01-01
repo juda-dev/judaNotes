@@ -334,7 +334,7 @@ private:
     bool beginBuilderOverlayPointer(int pageIdx, const QPointF& widgetPos, const QPointF& globalPos);
     void moveBuilderOverlayPointer(const QPointF& widgetPos, const QPointF& globalPos);
     void endBuilderOverlayPointer();
-    bool beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective);
+    bool beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective, bool allowExistingGuideDrag = true);
     void moveRulerOrGuideDrag(const QPointF& widgetPos);
     void endRulerOrGuideDrag(const QPointF& widgetPos);
 

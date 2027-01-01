@@ -8713,6 +8713,127 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testEditSelectionPreservesBoldSpans\n";
     }
 
+    // 64) In Builder modes: ruler strips drag out new guides without moving the box, document clicks move the box,
+    //     and dashed builder box left border sits strictly flush at/right of the 1 cm binding margin.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("builder_rulers_1cm.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("Rulers1cm");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
+        REQUIRE(canvas && sa);
+        canvas->setRulersVisible(true);
+        QApplication::processEvents();
+
+        int guidesCount = 0;
+        QObject::connect(canvas, &CanvasWidget::guidesCountChanged, canvas, [&](int c) { guidesCount = c; });
+
+        // Open Constructor -> Text mode.
+        QAction* actCtor = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            if (a->text().contains(QStringLiteral("Constructor"))) {
+                actCtor = a;
+                break;
+            }
+        }
+        REQUIRE(actCtor != nullptr);
+        actCtor->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->isBuilderOverlayActive());
+
+        // 1) Clamp empty "Aquí" box, Text box, and Math box to x = 0 -> left border (anchor.x - 4.0) >= kLeftBindingMarginPt!
+        canvas->setBuilderOverlayAnchor(0, QPointF(0.0, 120.0));
+        REQUIRE(canvas->builderOverlayAnchor().x() - 4.0 >= kLeftBindingMarginPt);
+
+        auto* tb = win.textBuilderBar();
+        REQUIRE(tb != nullptr);
+        tb->textEdit()->setPlainText(QStringLiteral("Hola"));
+        QApplication::processEvents();
+        canvas->setBuilderOverlayAnchor(0, QPointF(0.0, 120.0));
+        REQUIRE(canvas->builderOverlayAnchor().x() - 4.0 >= kLeftBindingMarginPt);
+
+        // Switch to Formula mode and verify formula box also stays flush with 1 cm line.
+        QToolButton* btnModeFormula = nullptr;
+        for (auto* b : win.findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("Fórmula")) && b->isCheckable() &&
+                b->objectName() != QStringLiteral("btnTbCellModeMath")) {
+                btnModeFormula = b;
+                break;
+            }
+        }
+        REQUIRE(btnModeFormula != nullptr);
+        btnModeFormula->click();
+        QApplication::processEvents();
+        canvas->setBuilderOverlayAnchor(0, QPointF(0.0, 180.0));
+        REQUIRE(canvas->builderOverlayAnchor().x() - 4.0 >= kLeftBindingMarginPt);
+
+        // 2) Drag down from the TOP ruler inside Builder Mode -> creates a horizontal guide and does NOT move anchor!
+        const QPointF anchorBefore = canvas->builderOverlayAnchor();
+        const QPointF vpTopLeft = canvas->mapFrom(sa->viewport(), QPoint(0, 0));
+        const QPointF topRulerPt(vpTopLeft.x() + 180.0, vpTopLeft.y() + 10.0);
+        const QPointF dropH(vpTopLeft.x() + 180.0, vpTopLeft.y() + 110.0);
+        {
+            QMouseEvent mp(QEvent::MouseButtonPress, topRulerPt, canvas->mapToGlobal(topRulerPt), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mm(QEvent::MouseMove, dropH, canvas->mapToGlobal(dropH), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent mr(QEvent::MouseButtonRelease, dropH, canvas->mapToGlobal(dropH), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &mp);
+            QApplication::sendEvent(canvas, &mm);
+            QApplication::sendEvent(canvas, &mr);
+        }
+        QApplication::processEvents();
+        REQUIRE(guidesCount == 1);
+        REQUIRE((canvas->builderOverlayAnchor() - anchorBefore).manhattanLength() < 0.01);
+
+        // 3) Drag right from the LEFT ruler using a Huion stylus QTabletEvent -> creates a vertical guide without moving anchor!
+        const QPointF leftRulerPt(vpTopLeft.x() + 10.0, vpTopLeft.y() + 150.0);
+        const QPointF dropV(vpTopLeft.x() + 210.0, vpTopLeft.y() + 150.0);
+        {
+            QPointingDevice penDev(QStringLiteral("Huion"), 1002, QInputDevice::DeviceType::Stylus,
+                                   QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                                   1, 0);
+            QTabletEvent tp(QEvent::TabletPress, &penDev, leftRulerPt, canvas->mapToGlobal(leftRulerPt), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tm(QEvent::TabletMove, &penDev, dropV, canvas->mapToGlobal(dropV), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::NoButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, dropV, canvas->mapToGlobal(dropV), 0.0, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(canvas, &tp);
+            QApplication::sendEvent(canvas, &tm);
+            QApplication::sendEvent(canvas, &tr);
+        }
+        QApplication::processEvents();
+        REQUIRE(guidesCount == 2);
+        REQUIRE((canvas->builderOverlayAnchor() - anchorBefore).manhattanLength() < 0.01);
+
+        // 4) Tapping INSIDE the document area (even directly on top of the new guide at dropH!) places the anchor, NOT grabbing the guide!
+        {
+            QPointingDevice penDev(QStringLiteral("Huion"), 1002, QInputDevice::DeviceType::Stylus,
+                                   QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                                   1, 0);
+            QTabletEvent tp(QEvent::TabletPress, &penDev, dropH, canvas->mapToGlobal(dropH), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, dropH, canvas->mapToGlobal(dropH), 0.0, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(canvas, &tp);
+            QApplication::sendEvent(canvas, &tr);
+        }
+        QApplication::processEvents();
+        REQUIRE(guidesCount == 2);
+        REQUIRE((canvas->builderOverlayAnchor() - anchorBefore).manhattanLength() > 5.0);
+
+        std::cout << "[PASS] testBuilderRulerGuidesAndFlushOneCmBox\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

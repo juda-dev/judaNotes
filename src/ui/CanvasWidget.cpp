@@ -1279,7 +1279,16 @@ void CanvasWidget::updateHoverCursor(const QPointF& widgetPos, bool isEraser) {
         const QRect vp = viewportBoundsInWidget();
         update(QRect(vp.left(), vp.top(), vp.width(), static_cast<int>(kRulerSizePx) + 2));
         update(QRect(vp.left(), vp.top(), static_cast<int>(kRulerSizePx) + 2, vp.height()));
-        if (m_guidesVisible && (m_tool == ToolKind::Lasso || m_tool == ToolKind::Hand) && !m_draggingGuide) {
+        const bool inTopRuler = (widgetPos.y() >= vp.top() && widgetPos.y() <= vp.top() + kRulerSizePx &&
+                                 widgetPos.x() > vp.left() + kRulerSizePx);
+        const bool inLeftRuler = (widgetPos.x() >= vp.left() && widgetPos.x() <= vp.left() + kRulerSizePx &&
+                                  widgetPos.y() > vp.top() + kRulerSizePx);
+        if (!m_draggingGuide && inTopRuler) {
+            setCursor(Qt::SizeVerCursor);
+        } else if (!m_draggingGuide && inLeftRuler) {
+            setCursor(Qt::SizeHorCursor);
+        } else if (!m_builderOverlayActive && m_guidesVisible &&
+                   (m_tool == ToolKind::Lasso || m_tool == ToolKind::Hand) && !m_draggingGuide) {
             const int gi = hitTestGuide(widgetPos);
             if (gi >= 0) {
                 setCursor(m_guides[gi].orientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
@@ -2708,6 +2717,11 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
     updateHoverCursor(widgetPos, isEraserInput);
 
     if (event->type() == QEvent::TabletPress) {
+        if (m_showRulers && !(event->buttons() & Qt::RightButton) && !(event->buttons() & Qt::MiddleButton) &&
+            beginRulerOrGuideDrag(widgetPos, effective, !m_builderOverlayActive)) {
+            event->accept();
+            return;
+        }
         if (m_builderOverlayActive && effective != ToolKind::PinRegion) {
             const int pgIdx = hitTestPage(widgetPos);
             if (!(event->buttons() & Qt::MiddleButton)) {
@@ -2716,11 +2730,6 @@ void CanvasWidget::tabletEvent(QTabletEvent* event) {
                     return;
                 }
             }
-        }
-        if (m_showRulers && !(event->buttons() & Qt::RightButton) && !(event->buttons() & Qt::MiddleButton) &&
-            beginRulerOrGuideDrag(widgetPos, effective)) {
-            event->accept();
-            return;
         }
         if (effective == ToolKind::Hand) {
             m_panning = true;
@@ -2799,15 +2808,16 @@ void CanvasWidget::mousePressEvent(QMouseEvent* event) {
     if (QDateTime::currentMSecsSinceEpoch() - m_lastTabletMs < 180) {
         return;
     }
+    updateHoverCursor(event->position(), event->button() == Qt::RightButton);
+    if (event->button() == Qt::LeftButton && m_showRulers &&
+        beginRulerOrGuideDrag(event->position(), m_tool, !m_builderOverlayActive)) {
+        return;
+    }
     if (m_builderOverlayActive && m_tool != ToolKind::PinRegion && event->button() == Qt::LeftButton) {
         const int pgIdx = hitTestPage(event->position());
         if (beginBuilderOverlayPointer(pgIdx, event->position(), event->globalPosition())) {
             return;
         }
-    }
-    updateHoverCursor(event->position(), event->button() == Qt::RightButton);
-    if (event->button() == Qt::LeftButton && m_showRulers && beginRulerOrGuideDrag(event->position(), m_tool)) {
-        return;
     }
     if (event->button() == Qt::MiddleButton || (m_tool == ToolKind::Hand && event->button() == Qt::LeftButton)) {
         m_panning = true;
@@ -6457,7 +6467,7 @@ QString CanvasWidget::formatRulerCoord(double pagePt) const {
     return QStringLiteral("%1 pt").arg(qRound(pagePt));
 }
 
-bool CanvasWidget::beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective) {
+bool CanvasWidget::beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effective, bool allowExistingGuideDrag) {
     if (!m_showRulers || effective == ToolKind::PinRegion || !m_notebook || m_notebook->pages.isEmpty()) {
         return false;
     }
@@ -6484,7 +6494,7 @@ bool CanvasWidget::beginRulerOrGuideDrag(const QPointF& widgetPos, ToolKind effe
         update();
         return true;
     }
-    if (m_guidesVisible && (effective == ToolKind::Lasso || effective == ToolKind::Hand)) {
+    if (allowExistingGuideDrag && m_guidesVisible && (effective == ToolKind::Lasso || effective == ToolKind::Hand)) {
         const int pgCheck = hitTestPage(widgetPos);
         const QRectF selB = (pgCheck == m_selectionPage && hasSelection()) ? cachedSelectionBounds(pgCheck) : QRectF();
         const QPointF pPt = (pgCheck >= 0) ? widgetToPage(pgCheck, widgetPos) : QPointF();
@@ -6974,18 +6984,22 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
         return desiredPos;
     }
 
+    constexpr double kBuilderBoxPadX = 4.0;
+    constexpr double kBuilderBoxLeftClearancePt = kBuilderBoxPadX + 0.5;
     const QRectF b = builderPieceBounds(pageIdx, piece);
     const double curAnchorX = (piece.kind == BuilderOverlayPiece::Kind::Text)
                                   ? piece.textItem.pos.x()
                                   : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.x() : piece.mathItem.pos.x());
+    const double relLeft = b.left() - curAnchorX;
+    const double minX = kLeftBindingMarginPt + kBuilderBoxLeftClearancePt - relLeft;
     const double w = std::max(24.0, b.width());
-    const double maxX = std::max(kLeftBindingMarginPt, pg.width - w - 6.0);
-    desiredPos.setX(std::clamp(desiredPos.x(), kLeftBindingMarginPt, maxX));
+    const double maxX = std::max(minX, pg.width - w - 6.0 - relLeft - kBuilderBoxPadX);
+    desiredPos.setX(std::clamp(desiredPos.x(), minX, maxX));
     desiredPos.setY(std::clamp(desiredPos.y(), 12.0, std::max(12.0, pg.height - std::max(20.0, b.height()) - 8.0)));
     const double centerOff = (b.center().x() - curAnchorX);
     const double midX = printableCenterX(pg.width);
     if (piece.hasContent && std::abs((desiredPos.x() + centerOff) - midX) <= 7.0) {
-        desiredPos.setX(std::clamp(midX - centerOff, kLeftBindingMarginPt, maxX));
+        desiredPos.setX(std::clamp(midX - centerOff, minX, maxX));
         if (snappedMidOut) *snappedMidOut = true;
     }
     return desiredPos;

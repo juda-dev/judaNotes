@@ -207,7 +207,7 @@ void TextBuilderDialog::setupUi(const TextItem& initialItem, bool editExistingMo
     const auto& palette = studyColorPalette();
     int inkIdx = 0;
     for (const auto& sp : palette) {
-        if (sp.isHighlighter) {
+        if (sp.category != StudyColorCategory::Ink) {
             continue;
         }
         auto* btn = new QToolButton(this);

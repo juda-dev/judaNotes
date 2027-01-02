@@ -1376,7 +1376,7 @@ void MainWindow::setupMenuAndToolbars() {
     popLay->setContentsMargins(6, 6, 6, 6);
     popLay->setSpacing(6);
 
-    auto addPaletteSection = [&](const QString& heading, bool wantHighlighter) {
+    auto addPaletteSection = [&](const QString& heading, StudyColorCategory wantCat) {
         auto* lblSec = new QLabel(heading, popHost);
         lblSec->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11px; font-weight: bold;"));
         popLay->addWidget(lblSec);
@@ -1384,12 +1384,12 @@ void MainWindow::setupMenuAndToolbars() {
         auto* row = new QHBoxLayout();
         row->setSpacing(6);
         for (const auto& sp : studyColors) {
-            if (sp.isHighlighter != wantHighlighter) {
+            if (sp.category != wantCat) {
                 continue;
             }
             auto* sw = new QToolButton(popHost);
             sw->setFixedSize(26, 26);
-            sw->setToolTip(QStringLiteral("%1\nUso recomendado: %2").arg(sp.name, sp.roleHint));
+            sw->setToolTip(QStringLiteral("[%1] %2\nUso recomendado: %3").arg(sp.badge, sp.name, sp.roleHint));
             sw->setStyleSheet(
                 QStringLiteral("QToolButton { background: %1; border: 1.5px solid #64748b; border-radius: 13px; }"
                                "QToolButton:hover { border: 2px solid #f8fafc; }")
@@ -1400,10 +1400,12 @@ void MainWindow::setupMenuAndToolbars() {
             });
             row->addWidget(sw);
         }
+        row->addStretch(1);
         popLay->addLayout(row);
     };
-    addPaletteSection(QStringLiteral("Tintas · Escritura, fórmulas y ejes"), false);
-    addPaletteSection(QStringLiteral("Resaltadores · Títulos, tablas y claves"), true);
+    addPaletteSection(QStringLiteral("Tintas · Notas por nivel"), StudyColorCategory::Ink);
+    addPaletteSection(QStringLiteral("Resaltadores · Títulos (H1–H4)"), StudyColorCategory::TitleHighlighter);
+    addPaletteSection(QStringLiteral("Formas · Diagramas (F1–F3)"), StudyColorCategory::Shape);
 
     auto* btnGuidePop = new QPushButton(QStringLiteral("Abrir selector con guía de colores (Botón 5)"), popHost);
     btnGuidePop->setStyleSheet(

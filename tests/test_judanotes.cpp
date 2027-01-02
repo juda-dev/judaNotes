@@ -3257,17 +3257,22 @@ static void testStartupFitWidthAndHuionExpressActions() {
         actNormal->trigger();
         REQUIRE(std::abs(canvas->preferredFontSize() - 15.0) < 0.01);
 
-        // 5 & 6: Button 5 opens ColorPaletteDialog with all 10 editorial swatches + descriptions and closes on 1 click;
-        // Button 6 resets immediately to Negro tinta (#121620).
+        // 5 & 6: Button 5 opens ColorPaletteDialog with all 12 hierarchical swatches (5 Inks, 4 Title Highlighters H1-H4, 3 Shapes F1-F3)
+        // without scrollbars and closes on 1 click; Button 6 resets immediately to Negro tinta (#121620).
         REQUIRE(canvas->color() == QColor(18, 22, 32));
         bool sawColorDlg = false;
         int swatchCardsCount = 0;
+        int dlgW = 0;
+        int dlgH = 0;
         QTimer::singleShot(35, [&]() {
             auto* dlg = win.findChild<QDialog*>(QStringLiteral("ColorPaletteDialog"));
             if (!dlg || !dlg->isVisible()) {
                 return;
             }
             sawColorDlg = true;
+            dlgW = dlg->width();
+            dlgH = dlg->height();
+            REQUIRE(dlg->findChildren<QScrollArea*>().isEmpty());
             for (QPushButton* b : dlg->findChildren<QPushButton*>()) {
                 if (b->objectName().startsWith(QStringLiteral("swatchCard_"))) {
                     ++swatchCardsCount;
@@ -3281,8 +3286,9 @@ static void testStartupFitWidthAndHuionExpressActions() {
         });
         actCycleColor->trigger();
         REQUIRE(sawColorDlg);
-        REQUIRE(swatchCardsCount == 10);
-        REQUIRE(canvas->color() == QColor(123, 167, 204));  // Azul pizarra aplicado y cerrado en 1 clic
+        REQUIRE(swatchCardsCount == 12);
+        REQUIRE(dlgW <= 1260 && dlgH <= 640);
+        REQUIRE(canvas->color() == QColor(123, 167, 204));  // Azul pizarra (H2) aplicado y cerrado en 1 clic
         actBlack->trigger();
         REQUIRE(canvas->color() == QColor(18, 22, 32));     // Botón 6 -> Negro tinta
 
@@ -4259,13 +4265,13 @@ static void testFreeformFormulaBuilderColorsAndMultiWrap() {
                 return;
             }
             sawPaletteInFreeform = true;
-            auto* swCoral = pdlg->findChild<QPushButton*>(QStringLiteral("swatchCard_c85a48"));
-            REQUIRE(swCoral);
-            swCoral->click();
+            auto* swCrimson = pdlg->findChild<QPushButton*>(QStringLiteral("swatchCard_a8322d"));
+            REQUIRE(swCrimson);
+            swCrimson->click();
         });
         btnColorGuide->click();
         REQUIRE(sawPaletteInFreeform);
-        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\color{#c85a48}")));
+        REQUIRE(dlg.resultLatex().contains(QStringLiteral("\\color{#a8322d}")));
 
         // Verify no unwanted scroll arrow buttons next to 'θ Símbolos' tab
         auto* paletteTabs = dlg.findChild<QTabWidget*>(QStringLiteral("freeformPaletteTabs"));

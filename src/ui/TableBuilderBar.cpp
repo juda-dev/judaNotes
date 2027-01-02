@@ -363,7 +363,7 @@ TableBuilderBar::TableBuilderBar(HandwritingRecognizer* hwRec,
     const auto& palette = studyColorPalette();
     int inkIdx = 0;
     for (const auto& sp : palette) {
-        if (sp.isHighlighter) continue;
+        if (sp.category != StudyColorCategory::Ink) continue;
         auto* sw = new QToolButton(this);
         sw->setFixedSize(inkIdx == 0 ? 36 : 18, 20);
         sw->setFocusPolicy(Qt::NoFocus);

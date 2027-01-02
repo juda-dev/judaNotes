@@ -407,7 +407,7 @@ FormulaBuilderBar::FormulaBuilderBar(HandwritingRecognizer* hwRec,
     const auto& palette = studyColorPalette();
     int inkIdx = 0;
     for (const auto& sp : palette) {
-        if (sp.isHighlighter) continue;
+        if (sp.category != StudyColorCategory::Ink) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("fbColorBase") : QStringLiteral("fbColor_%1").arg(inkIdx));
         btn->setFixedSize(inkIdx == 0 ? 40 : 18, 20);
@@ -1220,7 +1220,7 @@ TextBuilderBar::TextBuilderBar(HandwritingRecognizer* hwRec, QWidget* parent)
     const auto& palette = studyColorPalette();
     int inkIdx = 0;
     for (const auto& sp : palette) {
-        if (sp.isHighlighter) continue;
+        if (sp.category != StudyColorCategory::Ink) continue;
         auto* btn = new QToolButton(this);
         btn->setObjectName(inkIdx == 0 ? QStringLiteral("tbColorBase") : QStringLiteral("tbColor_%1").arg(inkIdx));
         btn->setFixedSize(inkIdx == 0 ? 40 : 18, 20);

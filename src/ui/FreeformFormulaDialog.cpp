@@ -432,7 +432,7 @@ void FreeformFormulaDialog::setupUi(const QString& initialLatex) {
     const auto& palette = studyColorPalette();
     int inkIdx = 0;
     for (const auto& sp : palette) {
-        if (sp.isHighlighter) {
+        if (sp.category != StudyColorCategory::Ink) {
             continue;
         }
         auto* btn = new QToolButton(this);

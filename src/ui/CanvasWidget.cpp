@@ -6786,6 +6786,7 @@ void CanvasWidget::setBuilderOverlayActive(bool active) {
     m_builderDraggingStaged = false;
     m_builderPendingPanOrPlace = false;
     m_builderSnappedCenter = false;
+    m_builderSnappedBottom = false;
     if (active) {
         clearSelection(true);
         commitInlineTextEdit();
@@ -6867,6 +6868,7 @@ void CanvasWidget::clearBuilderOverlay() {
     m_builderDraggingStaged = false;
     m_builderPendingPanOrPlace = false;
     m_builderSnappedCenter = false;
+    m_builderSnappedBottom = false;
     m_builderStaged.clear();
     m_builderActivePiece = BuilderOverlayPiece{};
     if (!m_builderExcludedItemIds.isEmpty()) {
@@ -6956,9 +6958,10 @@ QRectF CanvasWidget::builderPieceBounds(int pageIdx, const BuilderOverlayPiece& 
 }
 
 QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiece& piece,
-                                           QPointF desiredPos, bool* snappedMidOut) const {
-    if (snappedMidOut) {
-        *snappedMidOut = false;
+                                           QPointF desiredPos, BuilderSnapInfo* snapOut,
+                                           int ignoreStagedIdx) const {
+    if (snapOut) {
+        *snapOut = BuilderSnapInfo{};
     }
     if (!m_notebook || pageIdx < 0 || pageIdx >= m_notebook->pages.size()) {
         desiredPos.setX(std::max(kLeftBindingMarginPt, desiredPos.x()));
@@ -6979,7 +6982,7 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
         const double midX = printableCenterX(pg.width);
         if (std::abs((desiredPos.x() + planeCenterOffset) - midX) <= 7.0) {
             desiredPos.setX(std::clamp(midX - planeCenterOffset, minX, maxX));
-            if (snappedMidOut) *snappedMidOut = true;
+            if (snapOut) snapOut->center = true;
         }
         return desiredPos;
     }
@@ -6990,17 +6993,108 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
     const double curAnchorX = (piece.kind == BuilderOverlayPiece::Kind::Text)
                                   ? piece.textItem.pos.x()
                                   : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.x() : piece.mathItem.pos.x());
+    const double curAnchorY = (piece.kind == BuilderOverlayPiece::Kind::Text)
+                                  ? piece.textItem.pos.y()
+                                  : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.y() : piece.mathItem.pos.y());
     const double relLeft = b.left() - curAnchorX;
+    const double relBottom = b.bottom() - curAnchorY;
     const double minX = kLeftBindingMarginPt + kBuilderBoxLeftClearancePt - relLeft;
     const double w = std::max(24.0, b.width());
     const double maxX = std::max(minX, pg.width - w - 6.0 - relLeft - kBuilderBoxPadX);
+    const double minY = 12.0;
+    const double maxY = std::max(minY, pg.height - std::max(20.0, b.height()) - 8.0);
     desiredPos.setX(std::clamp(desiredPos.x(), minX, maxX));
-    desiredPos.setY(std::clamp(desiredPos.y(), 12.0, std::max(12.0, pg.height - std::max(20.0, b.height()) - 8.0)));
+    desiredPos.setY(std::clamp(desiredPos.y(), minY, maxY));
     const double centerOff = (b.center().x() - curAnchorX);
     const double midX = printableCenterX(pg.width);
     if (piece.hasContent && std::abs((desiredPos.x() + centerOff) - midX) <= 7.0) {
         desiredPos.setX(std::clamp(midX - centerOff, minX, maxX));
-        if (snappedMidOut) *snappedMidOut = true;
+        if (snapOut) snapOut->center = true;
+    }
+
+    // Calibrated bottom-edge vertical magnet for Text & Math blocks during drag.
+    // Snaps strictly within 6.0 pt so separate rows below/above never pull pieces away,
+    // and strongly prefers the nearest neighbor on the LEFT so mixed-size parts align cleanly by bottom edge.
+    const bool isTextOrMath = (piece.kind == BuilderOverlayPiece::Kind::Text ||
+                               piece.kind == BuilderOverlayPiece::Kind::Math);
+    if (snapOut && isTextOrMath) {
+        constexpr double kSnapBottomTolPt = 6.0;
+        constexpr double kMaxHorizGapPt = 360.0;
+        const double desiredLeft = desiredPos.x() + relLeft;
+        const double desiredRight = desiredLeft + b.width();
+        const double desiredCenterX = 0.5 * (desiredLeft + desiredRight);
+        const double desiredBottom = desiredPos.y() + relBottom;
+
+        bool found = false;
+        double bestScore = 1e9;
+        double bestTargetY = desiredPos.y();
+        double bestBottom = desiredBottom;
+        QRectF bestCandBox;
+
+        auto considerCandidate = [&](const QRectF& candBox) {
+            if (candBox.isEmpty()) {
+                return;
+            }
+            const double distY = std::abs(desiredBottom - candBox.bottom());
+            if (distY > kSnapBottomTolPt) {
+                return;
+            }
+            const bool isLeft = (candBox.center().x() < desiredCenterX);
+            const double horizGap = isLeft ? std::max(0.0, desiredLeft - candBox.right())
+                                           : std::max(0.0, candBox.left() - desiredRight);
+            if (horizGap > kMaxHorizGapPt) {
+                return;
+            }
+            const double snappedY = candBox.bottom() - relBottom;
+            if (snappedY < minY - 0.01 || snappedY > maxY + 0.01) {
+                return;
+            }
+            const double score = (isLeft ? 0.0 : 4.0) + std::min(horizGap, 240.0) * 0.025 + distY * 0.75;
+            if (!found || score < bestScore) {
+                found = true;
+                bestScore = score;
+                bestTargetY = std::clamp(snappedY, minY, maxY);
+                bestBottom = candBox.bottom();
+                bestCandBox = candBox;
+            }
+        };
+
+        for (int i = 0; i < m_builderStaged.size(); ++i) {
+            if (i == ignoreStagedIdx) {
+                continue;
+            }
+            const auto& sp = m_builderStaged[i];
+            if (sp.kind == BuilderOverlayPiece::Kind::Text || sp.kind == BuilderOverlayPiece::Kind::Math) {
+                considerCandidate(builderPieceBounds(pageIdx, sp));
+            }
+        }
+        if (ignoreStagedIdx >= 0 && m_builderActivePiece.hasContent &&
+            (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Text ||
+             m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Math)) {
+            considerCandidate(builderPieceBounds(pageIdx, m_builderActivePiece));
+        }
+        for (const auto& t : pg.texts) {
+            if (!m_builderExcludedItemIds.contains(t.id)) {
+                TextItem tmp = t;
+                if (tmp.fontFamily.isEmpty()) tmp.fontFamily = m_textFontFamily;
+                considerCandidate(textItemBounds(tmp, pg.width));
+            }
+        }
+        for (const auto& m : pg.maths) {
+            if (!m_builderExcludedItemIds.contains(m.id)) {
+                MathItem tmp = m;
+                if (tmp.fontFamily.isEmpty()) tmp.fontFamily = m_textFontFamily;
+                considerCandidate(MathLayout::bounds(tmp));
+            }
+        }
+
+        if (found) {
+            desiredPos.setY(bestTargetY);
+            snapOut->bottom = true;
+            snapOut->bottomY = bestBottom;
+            snapOut->bottomX0 = std::min(bestCandBox.left(), desiredLeft);
+            snapOut->bottomX1 = std::max(bestCandBox.right(), desiredRight);
+        }
     }
     return desiredPos;
 }
@@ -7065,6 +7159,19 @@ void CanvasWidget::drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pa
         const double midX = printableCenterX(pg.width);
         p.setPen(QPen(QColor(14, 165, 233, 220), 1.35 / m_zoom, Qt::DashLine));
         p.drawLine(QPointF(midX, 0.0), QPointF(midX, pg.height));
+    }
+    if (m_builderSnappedBottom) {
+        // Draw directly along the aligned box bottom edges (padding bottom = +3.0 pt).
+        const double guideY = m_builderSnapBottomY + 3.0;
+        const double x0 = std::max(kLeftBindingMarginPt, m_builderSnapBottomX0 - 6.0);
+        const double x1 = std::min(pg.width - 4.0, m_builderSnapBottomX1 + 6.0);
+        p.setPen(QPen(QColor(14, 165, 233, 235), 1.35 / m_zoom, Qt::DashLine));
+        p.drawLine(QPointF(x0, guideY), QPointF(x1, guideY));
+        p.setBrush(QColor(14, 165, 233, 240));
+        p.setPen(Qt::NoPen);
+        const double r = 2.1 / m_zoom;
+        p.drawEllipse(QPointF(x0, guideY), r, r);
+        p.drawEllipse(QPointF(x1, guideY), r, r);
     }
 
     for (const auto& staged : m_builderStaged) {
@@ -7152,9 +7259,13 @@ void CanvasWidget::moveBuilderOverlayPointer(const QPointF& widgetPos, const QPo
         }
         setCursor(Qt::ClosedHandCursor);
         const QPointF pagePos = widgetToPage(m_builderOverlayPage, widgetPos);
-        bool snapped = false;
-        const QPointF target = clampBuilderPiecePos(m_builderOverlayPage, m_builderActivePiece, pagePos - m_builderDragOffset, &snapped);
-        m_builderSnappedCenter = snapped;
+        BuilderSnapInfo snapInfo;
+        const QPointF target = clampBuilderPiecePos(m_builderOverlayPage, m_builderActivePiece, pagePos - m_builderDragOffset, &snapInfo, -1);
+        m_builderSnappedCenter = snapInfo.center;
+        m_builderSnappedBottom = snapInfo.bottom;
+        m_builderSnapBottomY = snapInfo.bottomY;
+        m_builderSnapBottomX0 = snapInfo.bottomX0;
+        m_builderSnapBottomX1 = snapInfo.bottomX1;
         setBuilderOverlayAnchor(m_builderOverlayPage, target);
         emit builderAnchorMoved(m_builderOverlayPage, m_builderOverlayAnchor);
         return;
@@ -7162,10 +7273,14 @@ void CanvasWidget::moveBuilderOverlayPointer(const QPointF& widgetPos, const QPo
     if (m_builderDraggingStaged && m_builderDragMoved && m_builderStagedIdx >= 0 && m_builderStagedIdx < m_builderStaged.size()) {
         setCursor(Qt::ClosedHandCursor);
         const QPointF pagePos = widgetToPage(m_builderOverlayPage, widgetPos);
-        bool snapped = false;
+        BuilderSnapInfo snapInfo;
         auto& sp = m_builderStaged[m_builderStagedIdx];
-        const QPointF target = clampBuilderPiecePos(m_builderOverlayPage, sp, pagePos - m_builderDragOffset, &snapped);
-        m_builderSnappedCenter = snapped;
+        const QPointF target = clampBuilderPiecePos(m_builderOverlayPage, sp, pagePos - m_builderDragOffset, &snapInfo, m_builderStagedIdx);
+        m_builderSnappedCenter = snapInfo.center;
+        m_builderSnappedBottom = snapInfo.bottom;
+        m_builderSnapBottomY = snapInfo.bottomY;
+        m_builderSnapBottomX0 = snapInfo.bottomX0;
+        m_builderSnapBottomX1 = snapInfo.bottomX1;
         if (sp.kind == BuilderOverlayPiece::Kind::Text) {
             sp.textItem.pos = target;
         } else if (sp.kind == BuilderOverlayPiece::Kind::Math) {
@@ -7215,6 +7330,7 @@ void CanvasWidget::endBuilderOverlayPointer() {
     m_builderDraggingStaged = false;
     m_builderPendingPanOrPlace = false;
     m_builderSnappedCenter = false;
+    m_builderSnappedBottom = false;
     m_builderStagedIdx = -1;
     m_builderPressedTableRow = -1;
     m_builderPressedTableCol = -1;

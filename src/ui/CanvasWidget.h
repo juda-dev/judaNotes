@@ -328,9 +328,21 @@ private:
     QPointF snapPointToGuides(int pageIdx, QPointF pt) const;
     QString formatRulerCoord(double pagePt) const;
     void drawRulersAndGuides(QPainter& p);
+    struct BuilderSnapInfo {
+        bool center = false;
+        bool bottom = false;
+        double bottomY = 0.0;
+        double bottomX0 = 0.0;
+        double bottomX1 = 0.0;
+    };
+
     void drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pageWidgetRect) const;
     QRectF builderPieceBounds(int pageIdx, const BuilderOverlayPiece& piece) const;
-    QPointF clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiece& piece, QPointF desiredPos, bool* snappedMidOut = nullptr) const;
+    QPointF clampBuilderPiecePos(int pageIdx,
+                                 const BuilderOverlayPiece& piece,
+                                 QPointF desiredPos,
+                                 BuilderSnapInfo* snapOut = nullptr,
+                                 int ignoreStagedIdx = -1) const;
     bool beginBuilderOverlayPointer(int pageIdx, const QPointF& widgetPos, const QPointF& globalPos);
     void moveBuilderOverlayPointer(const QPointF& widgetPos, const QPointF& globalPos);
     void endBuilderOverlayPointer();
@@ -503,6 +515,10 @@ private:
     bool m_builderDraggingStaged = false;
     bool m_builderPendingPanOrPlace = false;
     bool m_builderSnappedCenter = false;
+    bool m_builderSnappedBottom = false;
+    double m_builderSnapBottomY = 0.0;
+    double m_builderSnapBottomX0 = 0.0;
+    double m_builderSnapBottomX1 = 0.0;
     int m_builderPressedPage = -1;
     int m_builderStagedIdx = -1;
     QPointF m_builderDragOffset;

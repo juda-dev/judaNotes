@@ -8958,6 +8958,121 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testHuionButton5TogglesColorDialogEverywhere\n";
     }
 
+    // 66) Calibrated vertical bottom-edge magnetic snap in Constructor aligns mixed-size Text/Math
+    //     blocks with their immediate left neighbor without pulling lower rows upward.
+    {
+        Notebook nb;
+        nb.title = QStringLiteral("BottomSnap");
+        Page pg;
+        TextItem committedRow3;
+        committedRow3.id = nextItemId();
+        committedRow3.pos = QPointF(40.0, 260.0);
+        committedRow3.text = QStringLiteral("Fila inferior");
+        committedRow3.fontSize = 15.0;
+        pg.texts.push_back(committedRow3);
+        nb.pages.push_back(pg);
+
+        CanvasWidget canvas;
+        canvas.resize(900, 700);
+        canvas.setNotebook(&nb);
+        canvas.setZoom(1.0);
+        canvas.show();
+        QApplication::processEvents();
+
+        const QFont refF = [&]() {
+            QFont f(QStringLiteral("Coming Soon"));
+            f.setPointSizeF(15.0);
+            f.setWeight(QFont::Light);
+            return f;
+        }();
+        auto textBounds = [&](const TextItem& t) {
+            QFont f = refF;
+            f.setPointSizeF(t.fontSize);
+            return Beautifier::richTextItemBounds(t, f, &canvas, kLetterWidthPt - t.pos.x() - 16.0);
+        };
+
+        // Stage Row 1 title (24 pt) + Row 2 left neighbor ("Primera derivada", 15 pt).
+        CanvasWidget::BuilderOverlayPiece row1;
+        row1.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
+        row1.hasContent = true;
+        row1.textItem = {nextItemId(), QPointF(40.0, 60.0), QStringLiteral("Derivadas"), QColor(18, 22, 32), 24.0, QStringLiteral("Coming Soon")};
+        CanvasWidget::BuilderOverlayPiece row2Left;
+        row2Left.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
+        row2Left.hasContent = true;
+        row2Left.textItem = {nextItemId(), QPointF(40.0, 140.0), QStringLiteral("Primera derivada"), QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        // Note: use same DPI reference as CanvasWidget via pageToWidget checks.
+        canvas.setBuilderOverlayActive(true);
+        canvas.setBuilderStagedPieces({row1, row2Left});
+
+        // Activate a smaller 10 pt Math piece next to Row 2 left neighbor.
+        MathItem smallM;
+        smallM.latex = QStringLiteral("D_1 r(t):");
+        smallM.fontSize = 10.0;
+        smallM.fontFamily = QStringLiteral("Coming Soon");
+        smallM.pos = QPointF(210.0, 120.0);
+        CanvasWidget::BuilderOverlayPiece activePiece;
+        activePiece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
+        activePiece.hasContent = true;
+        activePiece.mathItem = smallM;
+        canvas.setBuilderActivePiece(activePiece);
+        canvas.setBuilderOverlayAnchor(0, QPointF(210.0, 120.0));
+        QApplication::processEvents();
+
+        auto dragActiveTo = [&](const QPointF& targetAnchorPage) {
+            const QPointF startPage = canvas.builderOverlayAnchor() + QPointF(10.0, 6.0);
+            const QPointF endPage = targetAnchorPage + QPointF(10.0, 6.0);
+            const QPointF ws = canvas.pageToWidget(0, startPage);
+            const QPointF we = canvas.pageToWidget(0, endPage);
+            QPointingDevice penDev(QStringLiteral("Huion"), 1003, QInputDevice::DeviceType::Stylus,
+                                   QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                                   1, 0);
+            QTabletEvent tp(QEvent::TabletPress, &penDev, ws, canvas.mapToGlobal(ws), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tm(QEvent::TabletMove, &penDev, we, canvas.mapToGlobal(we), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::NoButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, we, canvas.mapToGlobal(we), 0.0, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(&canvas, &tp);
+            QApplication::sendEvent(&canvas, &tm);
+            QApplication::sendEvent(&canvas, &tr);
+            QApplication::processEvents();
+        };
+
+        // Compute exact 72-DPI heights matching CanvasWidget::builderPieceBounds.
+        QImage dpi72(1, 1, QImage::Format_RGB32);
+        dpi72.setDotsPerMeterX(2835);
+        dpi72.setDotsPerMeterY(2835);
+        auto bText72 = [&](const TextItem& t) {
+            QFont f(t.fontFamily);
+            f.setPointSizeF(t.fontSize);
+            f.setWeight(QFont::Light);
+            return Beautifier::richTextItemBounds(t, f, &dpi72, kLetterWidthPt - t.pos.x() - 16.0);
+        };
+        const QRectF r2Box = bText72(row2Left.textItem);
+        const QRectF r3Box = bText72(committedRow3);
+        const QRectF mRel = MathLayout::bounds(smallM);
+        const double mRelBottom = mRel.bottom() - smallM.pos.y();
+
+        // 1) Drag small formula so its bottom is 3.5 pt above Row 2 left neighbor's bottom -> MUST snap to exact bottom!
+        dragActiveTo(QPointF(210.0, (r2Box.bottom() - 3.5) - mRelBottom));
+        const double snappedBottomR2 = canvas.builderOverlayAnchor().y() + mRelBottom;
+        REQUIRE(std::abs(snappedBottomR2 - r2Box.bottom()) < 0.15);
+        // Smaller formula MUST sit lower at its top edge than the taller 15 pt neighbor (bottom-aligned, NOT centered!).
+        REQUIRE(canvas.builderOverlayAnchor().y() > row2Left.textItem.pos.y() + 1.0);
+
+        // 2) Drag into open vertical space (175 pt, > 6 pt from Row 2 and Row 3) -> MUST NOT snap!
+        const double freeAnchorY = 200.0 - mRelBottom;
+        dragActiveTo(QPointF(210.0, freeAnchorY));
+        REQUIRE(std::abs(canvas.builderOverlayAnchor().y() - freeAnchorY) < 0.5);
+
+        // 3) Drag within 3.5 pt of committed Row 3 bottom -> MUST snap to Row 3 (NOT pull upward to Row 2 or Row 1!).
+        dragActiveTo(QPointF(210.0, (r3Box.bottom() - 3.5) - mRelBottom));
+        const double snappedBottomR3 = canvas.builderOverlayAnchor().y() + mRelBottom;
+        REQUIRE(std::abs(snappedBottomR3 - r3Box.bottom()) < 0.15);
+
+        std::cout << "[PASS] testBuilderBottomEdgeMagneticSnap\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

@@ -4996,23 +4996,25 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         auto* actEditAny = win.findChild<QAction*>(QStringLiteral("actEditSelectedAny"));
         REQUIRE(canvas && actOpenText && actEditAny);
 
-        // Select the single formula and edit it from unified Constructor dropdown (Edit Selected -> FormulaBuilderBar)
+        // Select ALL 3 items ({1 math at y=90, 2 texts at y=200}) -> opens ALL 3 as separate blocks!
         canvas->selectAllOnCurrentPage();
         actEditAny->trigger();
         QApplication::processEvents();
         auto* fb = win.formulaBuilderBar();
         REQUIRE(fb && fb->isVisible());
-        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(win.activeBuilderModeInt() == 1);  // First block in reading order (math at y=90)
+        REQUIRE(canvas->builderStagedPieces().size() == 2);  // Both TextItems stay staged separately
         REQUIRE(fb->resultLatex().contains(QStringLiteral("\\frac{1}{2}")));
         fb->setLatexText(QStringLiteral("\\frac{3}{4} + x"));
         fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
         REQUIRE(canvas->notebook()->pages[0].maths.size() == 1);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
         REQUIRE(canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4}+x") ||
                 canvas->notebook()->pages[0].maths[0].latex == QStringLiteral("\\frac{3}{4} + x"));
 
-        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") via Edit Selected
+        // Edit the 2 selected TextItems (blue "Vector:" + black "flecha con magnitud") -> kept as 2 SEPARATE blocks!
         {
             const QPointF p1 = canvas->pageToWidget(0, QPointF(50.0, 185.0));
             const QPointF p2 = canvas->pageToWidget(0, QPointF(380.0, 240.0));
@@ -5029,12 +5031,24 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         auto* tb = win.textBuilderBar();
         REQUIRE(tb && tb->isVisible());
         REQUIRE(win.activeBuilderModeInt() == 2);
+        REQUIRE(canvas->builderStagedPieces().size() == 1);  // Second TextItem staged separately!
         auto* ed = tb->textEdit();
         REQUIRE(ed != nullptr);
-        REQUIRE(ed->toPlainText() == QStringLiteral("Vector: flecha con magnitud"));
-        const TextItem seedCheck = tb->resultTextItem();
-        REQUIRE(seedCheck.colorSpans.size() >= 2);
-        REQUIRE(seedCheck.colorSpans[0].color == QColor(43, 76, 126));
+        REQUIRE(ed->toPlainText() == QStringLiteral("Vector:"));
+        const TextItem firstPiece = tb->resultTextItem();
+        REQUIRE(firstPiece.color == QColor(43, 76, 126));
+
+        // Click the green staged box ("flecha con magnitud") to swap into editing it separately
+        const QPointF secondPos = canvas->pageToWidget(0, QPointF(185.0, 206.0));
+        QMouseEvent smp(QEvent::MouseButtonPress, secondPos, secondPos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent smr(QEvent::MouseButtonRelease, secondPos, secondPos, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &smp);
+        QApplication::sendEvent(canvas, &smr);
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        REQUIRE(ed->toPlainText() == QStringLiteral("flecha con magnitud"));
+        REQUIRE(canvas->builderStagedPieces().size() == 1);
+        REQUIRE(canvas->builderStagedPieces()[0].textItem.text == QStringLiteral("Vector:"));
 
         QTextCursor endC = ed->textCursor();
         endC.movePosition(QTextCursor::End);
@@ -5043,9 +5057,18 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
-        REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
-        REQUIRE(canvas->notebook()->pages[0].texts[0].text == QStringLiteral("Vector: flecha con magnitud y dirección"));
-        REQUIRE(canvas->notebook()->pages[0].texts[0].colorSpans.size() >= 2);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        bool sawVector = false;
+        bool sawDesc = false;
+        for (const auto& t : canvas->notebook()->pages[0].texts) {
+            if (t.text == QStringLiteral("Vector:")) {
+                sawVector = true;
+                REQUIRE(t.color == QColor(43, 76, 126));
+            } else if (t.text == QStringLiteral("flecha con magnitud y dirección")) {
+                sawDesc = true;
+            }
+        }
+        REQUIRE(sawVector && sawDesc);
 
         // Open blank TextBuilderBar from Writing Pen dropdown ("Constructor de texto…") and insert
         actOpenText->trigger();
@@ -5055,8 +5078,8 @@ static void testEditSelectedFormulaAndTextBuilderDialog() {
         tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
         REQUIRE(!win.hasActiveBuilderMode());
-        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
-        REQUIRE(canvas->notebook()->pages[0].texts[1].text == QStringLiteral("Nota nueva"));
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 3);
+        REQUIRE(canvas->notebook()->pages[0].texts[2].text == QStringLiteral("Nota nueva"));
     }
 
     std::cout << "[PASS] testEditSelectedFormulaAndTextBuilderDialog\n";
@@ -8524,6 +8547,11 @@ int main(int argc, char* argv[]) {
         MainWindow win(nbPath);
         win.resize(1366, 768);
         win.show();
+        {
+            QEventLoop waitLoop;
+            QTimer::singleShot(80, &waitLoop, &QEventLoop::quit);
+            waitLoop.exec();
+        }
         QApplication::processEvents();
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* thumbList = win.findChild<QListWidget*>(QStringLiteral("pageThumbnailList"));
@@ -8656,6 +8684,11 @@ int main(int argc, char* argv[]) {
         MainWindow win(nbPath);
         win.resize(1366, 768);
         win.show();
+        {
+            QEventLoop waitLoop;
+            QTimer::singleShot(80, &waitLoop, &QEventLoop::quit);
+            waitLoop.exec();
+        }
         QApplication::processEvents();
         auto* canvas = win.findChild<CanvasWidget*>();
         REQUIRE(canvas != nullptr);
@@ -8683,12 +8716,18 @@ int main(int argc, char* argv[]) {
         REQUIRE(win.activeBuilderModeInt() == 2);  // Text mode
         auto* tb = win.textBuilderBar();
         REQUIRE(tb != nullptr);
+        // Selected multi-text opens as SEPARATE editable pieces (NOT merged into one string!), keeping ALL boldSpans!
+        REQUIRE(canvas->builderStagedPieces().size() == 1);
         const TextItem opened = tb->resultTextItem(QPointF(60.0, 80.0));
-        REQUIRE(opened.boldSpans.size() == 2);
+        REQUIRE(opened.text == QStringLiteral("Titulo importante"));
+        REQUIRE(opened.boldSpans.size() == 1);
         REQUIRE(opened.boldSpans[0].start == 0 && opened.boldSpans[0].length == 6);
-        REQUIRE(opened.boldSpans[1].start == 26 && opened.boldSpans[1].length == 5);
+        const TextItem& staged2 = canvas->builderStagedPieces()[0].textItem;
+        REQUIRE(staged2.text == QStringLiteral("Detalle final"));
+        REQUIRE(staged2.boldSpans.size() == 1);
+        REQUIRE(staged2.boldSpans[0].start == 8 && staged2.boldSpans[0].length == 5);
 
-        // Append non-bold text and click Guardar cambios -> original bold ranges remain bold!
+        // Append non-bold text to first block and click Insertar -> BOTH pieces saved separately with bold intact!
         {
             QTextCursor c = tb->textEdit()->textCursor();
             c.movePosition(QTextCursor::End);
@@ -8699,22 +8738,40 @@ int main(int argc, char* argv[]) {
         }
         tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
-        REQUIRE(canvas->notebook()->pages[0].texts.size() == 1);
-        const TextItem& saved = canvas->notebook()->pages[0].texts[0];
-        REQUIRE(saved.text.endsWith(QStringLiteral(" extra")));
-        REQUIRE(saved.boldSpans.size() == 2);
-        REQUIRE(saved.boldSpans[0].start == 0 && saved.boldSpans[0].length == 6);
-        REQUIRE(saved.boldSpans[1].start == 26 && saved.boldSpans[1].length == 5);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        bool foundT1 = false;
+        bool foundT2 = false;
+        for (const auto& saved : canvas->notebook()->pages[0].texts) {
+            if (saved.text == QStringLiteral("Titulo importante extra")) {
+                foundT1 = true;
+                REQUIRE(saved.boldSpans.size() == 1);
+                REQUIRE(saved.boldSpans[0].start == 0 && saved.boldSpans[0].length == 6);
+            } else if (saved.text == QStringLiteral("Detalle final")) {
+                foundT2 = true;
+                REQUIRE(saved.boldSpans.size() == 1);
+                REQUIRE(saved.boldSpans[0].start == 8 && saved.boldSpans[0].length == 5);
+            }
+        }
+        REQUIRE(foundT1 && foundT2);
 
-        // Re-edit the saved single TextItem a second time -> bold STILL intact!
-        canvas->selectAllOnCurrentPage();
+        // Select ONLY the first TextItem -> opens single-item edit (no staged pieces) and bold stays intact!
+        const QPointF p1 = canvas->pageToWidget(0, QPointF(48.0, 72.0));
+        const QPointF p2 = canvas->pageToWidget(0, QPointF(260.0, 102.0));
+        QMouseEvent mp(QEvent::MouseButtonPress, p1, p1, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mm(QEvent::MouseMove, p2, p2, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent mr(QEvent::MouseButtonRelease, p2, p2, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &mp);
+        QApplication::sendEvent(canvas, &mm);
+        QApplication::sendEvent(canvas, &mr);
         QApplication::processEvents();
         actEditAny->trigger();
         QApplication::processEvents();
-        REQUIRE(tb->resultTextItem().boldSpans.size() == 2);
+        REQUIRE(canvas->builderStagedPieces().isEmpty());
+        REQUIRE(tb->resultTextItem().boldSpans.size() == 1);
+        REQUIRE(tb->resultTextItem().boldSpans[0].start == 0 && tb->resultTextItem().boldSpans[0].length == 6);
         tb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
         QApplication::processEvents();
-        REQUIRE(canvas->notebook()->pages[0].texts[0].boldSpans.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
 
         std::cout << "[PASS] testEditSelectionPreservesBoldSpans\n";
     }
@@ -8734,6 +8791,11 @@ int main(int argc, char* argv[]) {
         MainWindow win(nbPath);
         win.resize(1366, 768);
         win.show();
+        {
+            QEventLoop waitLoop;
+            QTimer::singleShot(80, &waitLoop, &QEventLoop::quit);
+            waitLoop.exec();
+        }
         QApplication::processEvents();
         auto* canvas = win.findChild<CanvasWidget*>();
         auto* sa = win.findChild<QScrollArea*>(QStringLiteral("canvasScrollArea"));
@@ -8855,6 +8917,11 @@ int main(int argc, char* argv[]) {
         MainWindow win(nbPath);
         win.resize(1366, 768);
         win.show();
+        {
+            QEventLoop waitLoop;
+            QTimer::singleShot(80, &waitLoop, &QEventLoop::quit);
+            waitLoop.exec();
+        }
         QApplication::processEvents();
         auto* canvas = win.findChild<CanvasWidget*>();
         REQUIRE(canvas != nullptr);
@@ -9071,6 +9138,233 @@ int main(int argc, char* argv[]) {
         REQUIRE(std::abs(snappedBottomR3 - r3Box.bottom()) < 0.15);
 
         std::cout << "[PASS] testBuilderBottomEdgeMagneticSnap\n";
+    }
+
+    // 67) Multi-piece Edit Selected keeps mixed Text + Math (and multi-Table) items as separate editable blocks
+    //     in reading order, swaps cleanly on Huion tap, saves atomically in 1 Undo step, and leaves originals on cancel.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("multi_piece_edit.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("MultiPieceEdit");
+        Page pg;
+        TextItem pTxt1;
+        pTxt1.id = nextItemId();
+        pTxt1.pos = QPointF(50.0, 90.0);
+        pTxt1.text = QStringLiteral("Primera derivada");
+        pTxt1.color = QColor(18, 22, 32);
+        pTxt1.fontSize = 15.0;
+        pTxt1.fontFamily = QStringLiteral("Coming Soon");
+        pTxt1.boldSpans.push_back({0, 7});
+        pg.texts.push_back(pTxt1);
+
+        MathItem pMath1;
+        pMath1.id = nextItemId();
+        pMath1.pos = QPointF(215.0, 88.0);
+        pMath1.latex = QStringLiteral("r'(t)");
+        pMath1.color = QColor(45, 106, 79);
+        pMath1.fontSize = 15.0;
+        pMath1.fontFamily = QStringLiteral("Coming Soon");
+        pg.maths.push_back(pMath1);
+
+        TextItem pTxt2;
+        pTxt2.id = nextItemId();
+        pTxt2.pos = QPointF(270.0, 90.0);
+        pTxt2.text = QStringLiteral("(también escrita");
+        pTxt2.color = QColor(18, 22, 32);
+        pTxt2.fontSize = 15.0;
+        pTxt2.fontFamily = QStringLiteral("Coming Soon");
+        pg.texts.push_back(pTxt2);
+
+        MathItem pMath2;
+        pMath2.id = nextItemId();
+        pMath2.pos = QPointF(420.0, 93.0);
+        pMath2.latex = QStringLiteral("D_1 r(t):");
+        pMath2.color = QColor(168, 50, 45);
+        pMath2.fontSize = 12.0;
+        pMath2.fontFamily = QStringLiteral("Coming Soon");
+        pg.maths.push_back(pMath2);
+
+        nb.pages.push_back(pg);
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 800);
+        win.show();
+        QApplication::processEvents();
+        auto* canvas = win.findChild<CanvasWidget*>();
+        auto* actEditAny = win.findChild<QAction*>(QStringLiteral("actEditSelectedAny"));
+        REQUIRE(canvas && actEditAny);
+
+        // Select all 4 mixed pieces and trigger Editar selección -> 4 separate blocks in reading order!
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);  // "Primera derivada" active in Text mode
+        auto* tb = win.textBuilderBar();
+        auto* fb = win.formulaBuilderBar();
+        REQUIRE(tb && fb);
+        REQUIRE(tb->resultTextItem().text == QStringLiteral("Primera derivada"));
+        REQUIRE(tb->resultTextItem().boldSpans.size() == 1);
+        REQUIRE(tb->resultTextItem().boldSpans[0].start == 0 && tb->resultTextItem().boldSpans[0].length == 7);
+        const auto staged0 = canvas->builderStagedPieces();
+        REQUIRE(staged0.size() == 3);
+        REQUIRE(staged0[0].kind == CanvasWidget::BuilderOverlayPiece::Kind::Math);
+        REQUIRE(staged0[0].mathItem.latex == QStringLiteral("r'(t)"));
+        REQUIRE(staged0[0].mathItem.color == QColor(45, 106, 79));
+        REQUIRE(staged0[1].kind == CanvasWidget::BuilderOverlayPiece::Kind::Text);
+        REQUIRE(staged0[1].textItem.text == QStringLiteral("(también escrita"));
+        REQUIRE(staged0[2].kind == CanvasWidget::BuilderOverlayPiece::Kind::Math);
+        REQUIRE(staged0[2].mathItem.latex == QStringLiteral("D_1 r(t):"));
+        REQUIRE(staged0[2].mathItem.color == QColor(168, 50, 45));
+        REQUIRE(std::abs(staged0[2].mathItem.fontSize - 12.0) < 0.1);
+
+        // Huion tap on staged r'(t) swaps cleanly into FormulaBuilderBar preserving exact color & fontSize.
+        QPointingDevice penDev(QStringLiteral("Huion"), 1004, QInputDevice::DeviceType::Stylus,
+                               QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                               1, 0);
+        auto tapPage = [&](const QPointF& pagePt) {
+            const QPointF w = canvas->pageToWidget(0, pagePt);
+            QTabletEvent tp(QEvent::TabletPress, &penDev, w, canvas->mapToGlobal(w), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, w, canvas->mapToGlobal(w), 0.0, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(canvas, &tp);
+            QApplication::sendEvent(canvas, &tr);
+            QApplication::processEvents();
+        };
+        const QRectF m1Box = MathLayout::bounds(staged0[0].mathItem);
+        tapPage(m1Box.center());
+        REQUIRE(win.activeBuilderModeInt() == 1);  // Formula mode
+        REQUIRE(fb->resultLatex() == QStringLiteral("r'(t)"));
+        REQUIRE(fb->baseInkColor() == QColor(45, 106, 79));
+        REQUIRE(std::abs(fb->selectedFontSize() - 15.0) < 0.1);
+
+        // Edit r'(t) -> r''(t), then swap to D_1 r(t): and verify it retained 12 pt & #a8322d.
+        fb->setLatexText(QStringLiteral("r''(t)"));
+        QApplication::processEvents();
+        const auto staged1 = canvas->builderStagedPieces();
+        int idxM2 = -1;
+        for (int i = 0; i < staged1.size(); ++i) {
+            if (staged1[i].kind == CanvasWidget::BuilderOverlayPiece::Kind::Math &&
+                staged1[i].mathItem.latex.contains(QStringLiteral("D_1"))) {
+                idxM2 = i;
+                break;
+            }
+        }
+        REQUIRE(idxM2 >= 0);
+        tapPage(MathLayout::bounds(staged1[idxM2].mathItem).center());
+        REQUIRE(win.activeBuilderModeInt() == 1);
+        REQUIRE(std::abs(fb->selectedFontSize() - 12.0) < 0.1);
+        REQUIRE(fb->baseInkColor() == QColor(168, 50, 45));
+
+        // Accept -> commits all 4 separate blocks atomically!
+        fb->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(!win.hasActiveBuilderMode());
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+        bool sawUpdatedM1 = false;
+        bool sawIntactM2 = false;
+        for (const auto& m : canvas->notebook()->pages[0].maths) {
+            if (m.latex == QStringLiteral("r''(t)")) {
+                sawUpdatedM1 = true;
+                REQUIRE(m.color == QColor(45, 106, 79));
+            } else if (m.latex == QStringLiteral("D_1r(t):") || m.latex == QStringLiteral("D_1 r(t):")) {
+                sawIntactM2 = true;
+                REQUIRE(std::abs(m.fontSize - 12.0) < 0.1);
+                REQUIRE(m.color == QColor(168, 50, 45));
+            }
+        }
+        REQUIRE(sawUpdatedM1 && sawIntactM2);
+
+        // Single Undo restores all 4 originals verbatim (including r'(t))!
+        canvas->undoStack()->undo();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+        bool sawOrigM1 = false;
+        for (const auto& m : canvas->notebook()->pages[0].maths) {
+            if (m.latex == QStringLiteral("r'(t)")) sawOrigM1 = true;
+        }
+        REQUIRE(sawOrigM1);
+
+        // Re-open all 4, modify one piece, then cancel (Esc) -> originals stay completely untouched!
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(canvas->builderStagedPieces().size() == 3);
+        tb->textEdit()->setPlainText(QStringLiteral("DESCARTADO"));
+        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(tb->textEdit(), &esc);
+        QApplication::processEvents();
+        if (win.hasActiveBuilderMode()) {
+            tb->findChild<QPushButton*>(QStringLiteral("btnBuilderCancel"))->click();
+            QApplication::processEvents();
+        }
+        REQUIRE(!win.hasActiveBuilderMode());
+        for (const auto& t : canvas->notebook()->pages[0].texts) {
+            REQUIRE(t.text != QStringLiteral("DESCARTADO"));
+        }
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+
+        // Single-item selection opens ONLY that single block (no staged pieces).
+        {
+            // Tap empty canvas first to clear the previous select-all marquee, then drag a fresh box around pTxt2.
+            tapPage(QPointF(80.0, 240.0));
+            const QPointF p1 = canvas->pageToWidget(0, QPointF(264.0, 74.0));
+            const QPointF p2 = canvas->pageToWidget(0, QPointF(390.0, 114.0));
+            QTabletEvent tp(QEvent::TabletPress, &penDev, p1, canvas->mapToGlobal(p1), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+            QTabletEvent tm(QEvent::TabletMove, &penDev, p2, canvas->mapToGlobal(p2), 0.5, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::NoButton, Qt::LeftButton);
+            QTabletEvent tr(QEvent::TabletRelease, &penDev, p2, canvas->mapToGlobal(p2), 0.0, 0, 0, 0, 0, 0,
+                            Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
+            QApplication::sendEvent(canvas, &tp);
+            QApplication::sendEvent(canvas, &tm);
+            QApplication::sendEvent(canvas, &tr);
+            QApplication::processEvents();
+        }
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 2);
+        REQUIRE(canvas->builderStagedPieces().isEmpty());
+        REQUIRE(tb->resultTextItem().text == QStringLiteral("(también escrita"));
+        tb->findChild<QPushButton*>(QStringLiteral("btnBuilderCancel"))->click();
+        QApplication::processEvents();
+
+        // Two selected TableItems also open separately (via selectedTablesCopy).
+        TableItem tbl1 = TableRenderer::makeDefaultTable(2, 2, QPointF(60.0, 220.0), QColor(18, 22, 32), 12.0, QStringLiteral("Coming Soon"));
+        tbl1.id = nextItemId();
+        tbl1.cells[0].text = QStringLiteral("T1");
+        TableItem tbl2 = TableRenderer::makeDefaultTable(2, 2, QPointF(260.0, 220.0), QColor(18, 22, 32), 12.0, QStringLiteral("Coming Soon"));
+        tbl2.id = nextItemId();
+        tbl2.cells[0].text = QStringLiteral("T2");
+        canvas->notebook()->pages[0].tables.push_back(tbl1);
+        canvas->notebook()->pages[0].tables.push_back(tbl2);
+        canvas->selectAllOnCurrentPage();
+        QApplication::processEvents();
+        actEditAny->trigger();
+        QApplication::processEvents();
+        REQUIRE(win.activeBuilderModeInt() == 4);  // First Table active
+        REQUIRE(canvas->builderStagedPieces().size() == 5);  // 2nd Table + 2 Texts + 2 Maths
+        int stagedTables = 0;
+        for (const auto& sp : canvas->builderStagedPieces()) {
+            if (sp.kind == CanvasWidget::BuilderOverlayPiece::Kind::Table) ++stagedTables;
+        }
+        REQUIRE(stagedTables == 1);
+        win.tableBuilderBar()->findChild<QPushButton*>(QStringLiteral("btnBuilderAccept"))->click();
+        QApplication::processEvents();
+        REQUIRE(canvas->notebook()->pages[0].tables.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].texts.size() == 2);
+        REQUIRE(canvas->notebook()->pages[0].maths.size() == 2);
+
+        std::cout << "[PASS] testEditSelectedMixedPiecesSeparately\n";
     }
 
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));

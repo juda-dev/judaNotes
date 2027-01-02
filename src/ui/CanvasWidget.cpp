@@ -5649,6 +5649,24 @@ bool CanvasWidget::selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const
     return false;
 }
 
+bool CanvasWidget::selectedPlanesCopy(int& pageIdxOut, QVector<PlaneItem>& planesOut) const {
+    planesOut.clear();
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedPlaneIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& pl : pg.planes) {
+        if (m_selectedPlaneIds.contains(pl.id)) {
+            planesOut.push_back(pl);
+        }
+    }
+    if (planesOut.isEmpty()) {
+        return false;
+    }
+    pageIdxOut = m_selectionPage;
+    return true;
+}
+
 bool CanvasWidget::hasSelectedTable() const {
     return !m_selectedTableIds.isEmpty();
 }
@@ -5666,6 +5684,24 @@ bool CanvasWidget::selectedTableCopy(int& pageIdxOut, TableItem& tableOut) const
         }
     }
     return false;
+}
+
+bool CanvasWidget::selectedTablesCopy(int& pageIdxOut, QVector<TableItem>& tablesOut) const {
+    tablesOut.clear();
+    if (!m_notebook || m_selectionPage < 0 || m_selectionPage >= m_notebook->pages.size() || m_selectedTableIds.isEmpty()) {
+        return false;
+    }
+    const Page& pg = m_notebook->pages[m_selectionPage];
+    for (const auto& tbl : pg.tables) {
+        if (m_selectedTableIds.contains(tbl.id)) {
+            tablesOut.push_back(tbl);
+        }
+    }
+    if (tablesOut.isEmpty()) {
+        return false;
+    }
+    pageIdxOut = m_selectionPage;
+    return true;
 }
 
 void CanvasWidget::insertCartesian2D() {

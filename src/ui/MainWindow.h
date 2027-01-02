@@ -253,6 +253,11 @@ private:
     void enterTableBuilderMode(bool editMode = false,
                                int editPage = -1,
                                uint64_t replaceTableId = 0);
+    void enterMultiPieceEditMode(int pageIdx,
+                                 const QVector<TextItem>& texts,
+                                 const QVector<MathItem>& maths,
+                                 const QVector<TableItem>& tables,
+                                 const QVector<PlaneItem>& planes);
     void toggleBuilderDrawer(QWidget* content, const QString& title);
     void closeBuilderDrawer();
     void commitAndNewBuilderPiece();

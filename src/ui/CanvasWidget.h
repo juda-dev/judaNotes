@@ -182,8 +182,10 @@ public:
     bool selectedTextsCopy(int& pageIdxOut, QVector<TextItem>& itemsOut) const;
     bool hasSelectedPlane() const;
     bool selectedPlaneCopy(int& pageIdxOut, PlaneItem& planeOut) const;
+    bool selectedPlanesCopy(int& pageIdxOut, QVector<PlaneItem>& planesOut) const;
     bool hasSelectedTable() const;
     bool selectedTableCopy(int& pageIdxOut, TableItem& tableOut) const;
+    bool selectedTablesCopy(int& pageIdxOut, QVector<TableItem>& tablesOut) const;
     QPointF suggestedNewPlaneOrigin(int& pageIdxOut) const;
     QRectF pageRectToWidgetRect(int pageIdx, const QRectF& pageRect) const;
     QRectF cachedSelectionBounds(int pageIdx) const;

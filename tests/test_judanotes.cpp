@@ -8840,6 +8840,124 @@ int main(int argc, char* argv[]) {
         std::cout << "[PASS] testBuilderRulerGuidesAndFlushOneCmBox\n";
     }
 
+    // 65) Huion Button 5 (Ctrl+Shift+C / F17 / Launch8) cleanly opens and closes ColorPaletteDialog
+    //     on notebook sheets AND inside Text, Formula, and Table constructors without shortcut ambiguity.
+    {
+        QTemporaryDir dir;
+        REQUIRE(dir.isValid());
+        const QString nbPath = dir.filePath(QStringLiteral("btn5_toggle.jdnote"));
+        Notebook nb;
+        nb.title = QStringLiteral("Btn5Toggle");
+        nb.pages.push_back(Page{});
+        QString err;
+        REQUIRE(NotebookIO::saveNotebook(nbPath, nb, &err));
+
+        MainWindow win(nbPath);
+        win.resize(1366, 768);
+        win.show();
+        QApplication::processEvents();
+        auto* canvas = win.findChild<CanvasWidget*>();
+        REQUIRE(canvas != nullptr);
+
+        QAction* actCycleColor = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            if (a->objectName() == QStringLiteral("actCycleColor")) {
+                actCycleColor = a;
+                break;
+            }
+        }
+        REQUIRE(actCycleColor != nullptr);
+
+        auto verifyToggleWithKey = [&](int qtKey, Qt::KeyboardModifiers mods, const char* label) {
+            const QColor beforeCol = canvas->color();
+            bool sawOpen = false;
+            bool stillVisibleAfterRepeat = false;
+            bool closedCleanly = false;
+            QTimer::singleShot(30, [&]() {
+                auto* dlg = win.findChild<QDialog*>(QStringLiteral("ColorPaletteDialog"));
+                if (!dlg || !dlg->isVisible()) return;
+                sawOpen = true;
+                // Auto-repeat KeyPress must NOT close dialog.
+                QKeyEvent repEv(QEvent::KeyPress, qtKey, mods, QString(), true);
+                QApplication::sendEvent(dlg, &repEv);
+                stillVisibleAfterRepeat = dlg->isVisible();
+                // Real ShortcutOverride + KeyPress must close dialog without changing color.
+                QKeyEvent soEv(QEvent::ShortcutOverride, qtKey, mods);
+                QApplication::sendEvent(dlg, &soEv);
+                QKeyEvent kpEv(QEvent::KeyPress, qtKey, mods);
+                QApplication::sendEvent(dlg, &kpEv);
+                closedCleanly = !dlg->isVisible();
+            });
+            actCycleColor->trigger();
+            if (!(sawOpen && stillVisibleAfterRepeat && closedCleanly)) {
+                std::cerr << "FAIL btn5 toggle context=" << label
+                          << " sawOpen=" << sawOpen
+                          << " repKept=" << stillVisibleAfterRepeat
+                          << " closed=" << closedCleanly << "\n";
+            }
+            REQUIRE(sawOpen);
+            REQUIRE(stillVisibleAfterRepeat);
+            REQUIRE(closedCleanly);
+            REQUIRE(canvas->color() == beforeCol);
+        };
+
+        // 1) Main notebook sheet: test Ctrl+Shift+C (exact OpenTabletDriver Huion Button 5 binding!), F17, Launch8.
+        verifyToggleWithKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, "sheet-ctrl-shift-c");
+        verifyToggleWithKey(Qt::Key_F17, Qt::NoModifier, "sheet-f17");
+        verifyToggleWithKey(Qt::Key_Launch8, Qt::NoModifier, "sheet-launch8");
+
+        // Button 6 (Ctrl+0) selects Negro tinta and closes cleanly from non-black color.
+        canvas->setColor(QColor(168, 50, 45));
+        bool sawBtn6Close = false;
+        QTimer::singleShot(30, [&]() {
+            auto* dlg = win.findChild<QDialog*>(QStringLiteral("ColorPaletteDialog"));
+            if (!dlg || !dlg->isVisible()) return;
+            QKeyEvent kp0(QEvent::KeyPress, Qt::Key_0, Qt::ControlModifier);
+            QApplication::sendEvent(dlg, &kp0);
+            sawBtn6Close = !dlg->isVisible();
+        });
+        actCycleColor->trigger();
+        REQUIRE(sawBtn6Close);
+        REQUIRE(canvas->color() == QColor(18, 22, 32));
+
+        // 2) Inside Text, Formula, and Table constructors: Ctrl+Shift+C toggles open & closed cleanly!
+        QAction* actCtor = nullptr;
+        for (QAction* a : win.findChildren<QAction*>()) {
+            if (a->text().contains(QStringLiteral("Constructor"))) {
+                actCtor = a;
+                break;
+            }
+        }
+        REQUIRE(actCtor != nullptr);
+        actCtor->trigger();
+        QApplication::processEvents();
+        verifyToggleWithKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, "text-builder");
+
+        QToolButton* btnModeFormula = nullptr;
+        QToolButton* btnModeTable = nullptr;
+        for (auto* b : win.findChildren<QToolButton*>()) {
+            if (b->text().contains(QStringLiteral("Fórmula")) && b->isCheckable() &&
+                b->objectName() != QStringLiteral("btnTbCellModeMath")) {
+                btnModeFormula = b;
+            } else if (b->text().contains(QStringLiteral("Tabla")) && b->isCheckable()) {
+                btnModeTable = b;
+            }
+        }
+        REQUIRE(btnModeFormula && btnModeTable);
+        btnModeFormula->click();
+        QApplication::processEvents();
+        verifyToggleWithKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, "formula-builder");
+
+        btnModeTable->click();
+        QApplication::processEvents();
+        verifyToggleWithKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, "table-builder");
+
+        // Re-opening after closing works cleanly every time.
+        verifyToggleWithKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, "table-builder-reopen");
+
+        std::cout << "[PASS] testHuionButton5TogglesColorDialogEverywhere\n";
+    }
+
     QSettings restoreSettings(QStringLiteral("JuDaNotes"), QStringLiteral("JuDaNotes"));
     if (origLastFile.isValid()) {
         restoreSettings.setValue(QStringLiteral("lastFile"), origLastFile);

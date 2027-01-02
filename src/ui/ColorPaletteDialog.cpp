@@ -1,15 +1,19 @@
 #include "ui/ColorPaletteDialog.h"
 
+#include <QApplication>
 #include <QColorDialog>
+#include <QDialog>
+#include <QEvent>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
-#include <QShortcut>
 #include <QVBoxLayout>
+#include <functional>
 
 namespace judanotes {
 
@@ -68,6 +72,60 @@ protected:
         p.setPen(QColor(194, 109, 45));
         p.drawText(QRectF(ax0, ay - 16, ax1 - ax0, 12), Qt::AlignCenter, QStringLiteral("F2"));
     }
+};
+
+/// Scoped application-level key filter active only while ColorPaletteDialog is the active modal dialog.
+/// Intercepts Huion Button 5 (Ctrl+Shift+C / F17 / Launch8) and Button 6 (Ctrl+0 / F18 / Launch9) on both
+/// ShortcutOverride and KeyPress so competing parent-window QActions never cause Qt shortcut ambiguity
+/// or leave the dialog stuck open when all buttons use NoFocus.
+class ColorPaletteToggleFilter final : public QObject {
+public:
+    ColorPaletteToggleFilter(QDialog* dlg,
+                             std::function<void()> onClose,
+                             std::function<void()> onBlack)
+        : QObject(dlg), m_dlg(dlg), m_onClose(std::move(onClose)), m_onBlack(std::move(onBlack)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (!m_dlg || !m_dlg->isVisible() || !event || m_handledClose) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (QApplication::activeModalWidget() != m_dlg) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            const Qt::KeyboardModifiers mods =
+                ke->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier);
+            const bool isBtn5 = (ke->key() == Qt::Key_F17 || ke->key() == Qt::Key_Launch8 ||
+                                 (ke->key() == Qt::Key_C && mods == (Qt::ControlModifier | Qt::ShiftModifier)));
+            const bool isBtn6 = (ke->key() == Qt::Key_F18 || ke->key() == Qt::Key_Launch9 ||
+                                 (ke->key() == Qt::Key_0 && mods == Qt::ControlModifier));
+            if (isBtn5) {
+                event->accept();
+                if (event->type() == QEvent::KeyPress && !ke->isAutoRepeat()) {
+                    m_handledClose = true;
+                    m_onClose();
+                }
+                return true;
+            }
+            if (isBtn6) {
+                event->accept();
+                if (event->type() == QEvent::KeyPress && !ke->isAutoRepeat()) {
+                    m_handledClose = true;
+                    m_onBlack();
+                }
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QPointer<QDialog> m_dlg;
+    std::function<void()> m_onClose;
+    std::function<void()> m_onBlack;
+    bool m_handledClose = false;
 };
 
 }  // namespace
@@ -137,6 +195,7 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
     dlg.setObjectName(QStringLiteral("ColorPaletteDialog"));
     dlg.setWindowTitle(QStringLiteral("Paleta armónica y guía de uso — JuDa Notes"));
     dlg.setWindowModality(Qt::WindowModal);
+    dlg.setFocusPolicy(Qt::StrongFocus);
     dlg.setMinimumWidth(980);
     dlg.setStyleSheet(QStringLiteral("QDialog { background: #141923; color: #f1f5f9; }"));
 
@@ -407,30 +466,31 @@ bool execHarmonicColorPaletteDialog(QWidget* parent,
     footer->addWidget(btnClose);
     root->addLayout(footer);
 
-    // Huion Button 5 closes the color guide dialog cleanly if pressed again while open
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F17), QKeySequence(Qt::Key_Launch8), QKeySequence(QStringLiteral("Ctrl+Shift+C"))}) {
-        auto* sc = new QShortcut(seq, &dlg);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(sc, &QShortcut::activated, &dlg, &QDialog::reject);
-    }
-    // Huion Button 6 picks black ink immediately and closes cleanly
-    for (const QKeySequence& seq : {QKeySequence(Qt::Key_F18), QKeySequence(Qt::Key_Launch9), QKeySequence(QStringLiteral("Ctrl+0"))}) {
-        auto* sc = new QShortcut(seq, &dlg);
-        sc->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(sc, &QShortcut::activated, &dlg, [&]() {
+    // Scoped event filter avoids QShortcut ambiguity with MainWindow's actCycleColor/actBlackColor
+    // and works reliably on X11, Wayland, and offscreen even when child cards use Qt::NoFocus.
+    ColorPaletteToggleFilter toggleFilter(
+        &dlg,
+        [&]() { dlg.reject(); },
+        [&]() {
             chosenColorOut = QColor(18, 22, 32);
             if (chosenNameOut) *chosenNameOut = QStringLiteral("Negro tinta");
             if (chosenHintOut) *chosenHintOut = QStringLiteral("Tinta base");
             acceptedChoice = true;
             dlg.accept();
         });
+    if (qApp) {
+        qApp->installEventFilter(&toggleFilter);
     }
 
     dlg.adjustSize();
     if (parent && !QGuiApplication::platformName().contains(QStringLiteral("wayland"), Qt::CaseInsensitive)) {
         dlg.move(parent->window()->geometry().center() - QPoint(dlg.width() / 2, dlg.height() / 2));
     }
+    dlg.setFocus();
     dlg.exec();
+    if (qApp) {
+        qApp->removeEventFilter(&toggleFilter);
+    }
     if (openTracker) {
         *openTracker = nullptr;
     }

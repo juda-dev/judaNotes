@@ -998,6 +998,61 @@ QRectF Beautifier::richTextItemBounds(const TextItem& t, const QFont& font, cons
     return br;
 }
 
+double Beautifier::richTextItemLastBaselineOffset(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW) {
+    const QFontMetricsF fm(font, device);
+    if (t.text.isEmpty()) {
+        return fm.ascent();
+    }
+    const double lineSpacing = fm.lineSpacing();
+    double totalH = 0.0;
+    double lastBaseline = fm.ascent();
+    bool sawLine = false;
+    QTextOption opt;
+    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    int offset = 0;
+    for (const QString& para : t.text.split(QLatin1Char('\n'))) {
+        const int paraLen = para.size();
+        if (paraLen > 0) {
+            QTextLayout layout(para, font, device);
+            layout.setTextOption(opt);
+            if (!t.boldSpans.isEmpty()) {
+                QList<QTextLayout::FormatRange> formats;
+                for (const auto& br : t.boldSpans) {
+                    if (br.length <= 0) continue;
+                    const int s0 = std::max(offset, br.start);
+                    const int s1 = std::min(offset + paraLen, br.start + br.length);
+                    if (s1 > s0) {
+                        QTextLayout::FormatRange fr;
+                        fr.start = s0 - offset;
+                        fr.length = s1 - s0;
+                        fr.format.setFontWeight(QFont::Bold);
+                        formats.push_back(fr);
+                    }
+                }
+                if (!formats.isEmpty()) {
+                    layout.setFormats(formats);
+                }
+            }
+            layout.beginLayout();
+            while (true) {
+                QTextLine line = layout.createLine();
+                if (!line.isValid()) break;
+                line.setLineWidth(maxW);
+                line.setPosition(QPointF(0.0, totalH));
+                lastBaseline = totalH + line.ascent();
+                sawLine = true;
+                totalH += std::max(lineSpacing, line.height());
+            }
+            layout.endLayout();
+        } else {
+            lastBaseline = totalH + fm.ascent();
+            totalH += lineSpacing;
+        }
+        offset += paraLen + 1;
+    }
+    return sawLine ? lastBaseline : fm.ascent();
+}
+
 QPointF Beautifier::snapPointToGrid(QPointF pt, double gridSize) {
     if (gridSize <= 1.0) {
         return pt;

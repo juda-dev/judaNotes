@@ -36,6 +36,9 @@ public:
     /// Measures exact 2D bounding box of `item` in 72-DPI page coordinates.
     static QRectF bounds(const MathItem& item);
 
+    /// Distance from `item.pos.y()` down to its typographic baseline (bottom of main-row letters) in 72-DPI page coords.
+    static double baselineOffset(const MathItem& item);
+
     /// Renders `item` cleanly onto `p` (supports screen QPixmap, thumbnails, and 72-DPI QPdfWriter).
     static void render(QPainter& p, const MathItem& item, bool showSlots = true);
 

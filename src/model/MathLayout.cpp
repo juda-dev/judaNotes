@@ -1985,6 +1985,14 @@ QRectF MathLayout::bounds(const MathItem& item) {
                   std::max(12.0, cached.ascent + cached.descent));
 }
 
+double MathLayout::baselineOffset(const MathItem& item) {
+    const auto& cached = getCachedMathLayout(item);
+    if (cached.norm.isEmpty() || !cached.root) {
+        return item.fontSize * 0.8;
+    }
+    return cached.ascent;
+}
+
 void MathLayout::render(QPainter& p, const MathItem& item, bool showSlots) {
     const auto& cached = getCachedMathLayout(item);
     if (cached.norm.isEmpty() || !cached.root) {

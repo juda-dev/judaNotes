@@ -9109,33 +9109,112 @@ int main(int argc, char* argv[]) {
         QImage dpi72(1, 1, QImage::Format_RGB32);
         dpi72.setDotsPerMeterX(2835);
         dpi72.setDotsPerMeterY(2835);
-        auto bText72 = [&](const TextItem& t) {
+        auto baseText72 = [&](const TextItem& t) {
             QFont f(t.fontFamily);
             f.setPointSizeF(t.fontSize);
             f.setWeight(QFont::Light);
-            return Beautifier::richTextItemBounds(t, f, &dpi72, kLetterWidthPt - t.pos.x() - 16.0);
+            return t.pos.y() + Beautifier::richTextItemLastBaselineOffset(
+                                   t, f, &dpi72, kLetterWidthPt - t.pos.x() - 16.0);
         };
-        const QRectF r2Box = bText72(row2Left.textItem);
-        const QRectF r3Box = bText72(committedRow3);
-        const QRectF mRel = MathLayout::bounds(smallM);
-        const double mRelBottom = mRel.bottom() - smallM.pos.y();
+        const double r2Base = baseText72(row2Left.textItem);
+        const double r3Base = baseText72(committedRow3);
+        const double mRelBase = MathLayout::baselineOffset(smallM);
 
-        // 1) Drag small formula so its bottom is 3.5 pt above Row 2 left neighbor's bottom -> MUST snap to exact bottom!
-        dragActiveTo(QPointF(210.0, (r2Box.bottom() - 3.5) - mRelBottom));
-        const double snappedBottomR2 = canvas.builderOverlayAnchor().y() + mRelBottom;
-        REQUIRE(std::abs(snappedBottomR2 - r2Box.bottom()) < 0.15);
-        // Smaller formula MUST sit lower at its top edge than the taller 15 pt neighbor (bottom-aligned, NOT centered!).
+        // 1) Drag small formula so its typographic baseline is 3.5 pt above Row 2's baseline -> MUST snap to exact baseline!
+        dragActiveTo(QPointF(210.0, (r2Base - 3.5) - mRelBase));
+        const double snappedBaseR2 = canvas.builderOverlayAnchor().y() + mRelBase;
+        REQUIRE(std::abs(snappedBaseR2 - r2Base) < 0.15);
+        // Smaller formula MUST sit lower at its top edge than the taller 15 pt neighbor (baseline-aligned, NOT centered!).
         REQUIRE(canvas.builderOverlayAnchor().y() > row2Left.textItem.pos.y() + 1.0);
 
-        // 2) Drag into open vertical space (175 pt, > 6 pt from Row 2 and Row 3) -> MUST NOT snap!
-        const double freeAnchorY = 200.0 - mRelBottom;
+        // 2) Drag into open vertical space (200 pt, > 6 pt from Row 2 and Row 3) -> MUST NOT snap!
+        const double freeAnchorY = 200.0 - mRelBase;
         dragActiveTo(QPointF(210.0, freeAnchorY));
         REQUIRE(std::abs(canvas.builderOverlayAnchor().y() - freeAnchorY) < 0.5);
 
-        // 3) Drag within 3.5 pt of committed Row 3 bottom -> MUST snap to Row 3 (NOT pull upward to Row 2 or Row 1!).
-        dragActiveTo(QPointF(210.0, (r3Box.bottom() - 3.5) - mRelBottom));
-        const double snappedBottomR3 = canvas.builderOverlayAnchor().y() + mRelBottom;
-        REQUIRE(std::abs(snappedBottomR3 - r3Box.bottom()) < 0.15);
+        // 3) Drag within 3.5 pt of committed Row 3 baseline -> MUST snap to Row 3 (NOT pull upward to Row 2 or Row 1!).
+        dragActiveTo(QPointF(210.0, (r3Base - 3.5) - mRelBase));
+        const double snappedBaseR3 = canvas.builderOverlayAnchor().y() + mRelBase;
+        REQUIRE(std::abs(snappedBaseR3 - r3Base) < 0.15);
+
+        // 4) Exact screenshot parity: "Velocidad: v(t) =" (15 pt Text) + "r'(t)" (15 pt Math) + "(vector)" (15 pt Text).
+        TextItem tVel{nextItemId(), QPointF(40.0, 320.0), QStringLiteral("Velocidad: v(t) ="),
+                      QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        const double velBase = baseText72(tVel);
+        CanvasWidget::BuilderOverlayPiece velPiece;
+        velPiece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
+        velPiece.hasContent = true;
+        velPiece.textItem = tVel;
+        canvas.setBuilderStagedPieces({velPiece});
+
+        MathItem mRt;
+        mRt.pos = QPointF(200.0, 320.0);
+        mRt.latex = QStringLiteral("r'(t)");
+        mRt.color = QColor(168, 50, 45);
+        mRt.fontSize = 15.0;
+        mRt.fontFamily = QStringLiteral("Coming Soon");
+        const double rtBaseOff = MathLayout::baselineOffset(mRt);
+        CanvasWidget::BuilderOverlayPiece rtPiece;
+        rtPiece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Math;
+        rtPiece.hasContent = true;
+        rtPiece.mathItem = mRt;
+        canvas.setBuilderActivePiece(rtPiece);
+        canvas.setBuilderOverlayAnchor(0, QPointF(200.0, velBase - rtBaseOff + 3.0));
+        dragActiveTo(QPointF(200.0, velBase - rtBaseOff + 2.5));
+        mRt.pos = canvas.builderOverlayAnchor();
+        REQUIRE(std::abs((mRt.pos.y() + rtBaseOff) - velBase) < 0.15);
+
+        TextItem tVec{nextItemId(), QPointF(255.0, 320.0), QStringLiteral("(vector)"),
+                      QColor(18, 22, 32), 15.0, QStringLiteral("Coming Soon")};
+        const double vecBaseOff = Beautifier::richTextItemLastBaselineOffset(
+            tVec, [&]() { QFont f(tVec.fontFamily); f.setPointSizeF(tVec.fontSize); f.setWeight(QFont::Light); return f; }(),
+            &dpi72, kLetterWidthPt - tVec.pos.x() - 16.0);
+        CanvasWidget::BuilderOverlayPiece vecPiece;
+        vecPiece.kind = CanvasWidget::BuilderOverlayPiece::Kind::Text;
+        vecPiece.hasContent = true;
+        vecPiece.textItem = tVec;
+        canvas.setBuilderActivePiece(vecPiece);
+        canvas.setBuilderOverlayAnchor(0, QPointF(255.0, velBase - vecBaseOff - 2.0));
+        dragActiveTo(QPointF(255.0, velBase - vecBaseOff - 2.5));
+        tVec.pos = canvas.builderOverlayAnchor();
+        REQUIRE(std::abs((tVec.pos.y() + vecBaseOff) - velBase) < 0.15);
+
+        // Render all 3 at 2x scale (same as ~200% zoom) and verify actual rendered ink bottoms match within <= 1 px!
+        QImage renderImg(760, 120, QImage::Format_RGB32);
+        renderImg.setDotsPerMeterX(2835);
+        renderImg.setDotsPerMeterY(2835);
+        renderImg.fill(Qt::white);
+        {
+            QPainter p(&renderImg);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            p.translate(0.0, -305.0 * 2.0);
+            p.scale(2.0, 2.0);
+            QFont f15(QStringLiteral("Coming Soon"));
+            f15.setPointSizeF(15.0);
+            f15.setWeight(QFont::Light);
+            Beautifier::renderRichTextItem(p, tVel, f15, 500.0);
+            MathLayout::render(p, mRt, false);
+            Beautifier::renderRichTextItem(p, tVec, f15, 500.0);
+        }
+        auto maxInkY = [&](int x0, int x1) {
+            int maxY = -1;
+            for (int y = 0; y < renderImg.height(); ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    const QColor c = renderImg.pixelColor(x, y);
+                    if (c.red() < 200 || c.green() < 200 || c.blue() < 200) {
+                        maxY = y;
+                    }
+                }
+            }
+            return maxY;
+        };
+        const int velBotPx = maxInkY(80, 320);
+        const int rtBotPx = maxInkY(395, 495);
+        const int vecBotPx = maxInkY(505, 680);
+        REQUIRE(velBotPx > 0 && rtBotPx > 0 && vecBotPx > 0);
+        REQUIRE(std::abs(rtBotPx - velBotPx) <= 1);
+        REQUIRE(std::abs(vecBotPx - velBotPx) <= 1);
 
         std::cout << "[PASS] testBuilderBottomEdgeMagneticSnap\n";
     }

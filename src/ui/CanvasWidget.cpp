@@ -7029,11 +7029,7 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
     const double curAnchorX = (piece.kind == BuilderOverlayPiece::Kind::Text)
                                   ? piece.textItem.pos.x()
                                   : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.x() : piece.mathItem.pos.x());
-    const double curAnchorY = (piece.kind == BuilderOverlayPiece::Kind::Text)
-                                  ? piece.textItem.pos.y()
-                                  : (piece.kind == BuilderOverlayPiece::Kind::Table ? piece.tableItem.pos.y() : piece.mathItem.pos.y());
     const double relLeft = b.left() - curAnchorX;
-    const double relBottom = b.bottom() - curAnchorY;
     const double minX = kLeftBindingMarginPt + kBuilderBoxLeftClearancePt - relLeft;
     const double w = std::max(24.0, b.width());
     const double maxX = std::max(minX, pg.width - w - 6.0 - relLeft - kBuilderBoxPadX);
@@ -7048,31 +7044,49 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
         if (snapOut) snapOut->center = true;
     }
 
-    // Calibrated bottom-edge vertical magnet for Text & Math blocks during drag.
-    // Snaps strictly within 6.0 pt so separate rows below/above never pull pieces away,
-    // and strongly prefers the nearest neighbor on the LEFT so mixed-size parts align cleanly by bottom edge.
-    const bool isTextOrMath = (piece.kind == BuilderOverlayPiece::Kind::Text ||
+    // Calibrated typographic-baseline vertical magnet for Text & Math blocks during drag.
+    // Aligns the actual bottom of the letters/main math row (ignoring font descent padding,
+    // subscripts, or box padding) strictly within 6.0 pt so separate rows never pull pieces away,
+    // and prefers the nearest neighbor on the LEFT.
+    const bool isTextOrMath = piece.hasContent &&
+                              (piece.kind == BuilderOverlayPiece::Kind::Text ||
                                piece.kind == BuilderOverlayPiece::Kind::Math);
     if (snapOut && isTextOrMath) {
-        constexpr double kSnapBottomTolPt = 6.0;
+        auto textBaselineOffset = [&](const TextItem& t) -> double {
+            const double maxW = std::max(40.0, pg.width - t.pos.x() - 16.0);
+            const QString fam = t.fontFamily.isEmpty() ? m_textFontFamily : t.fontFamily;
+            return Beautifier::richTextItemLastBaselineOffset(
+                t, makeFontInPageCoords(fam, t.fontSize), &dpi72ReferenceDevice(), maxW);
+        };
+        auto pieceBaselineOffset = [&](const BuilderOverlayPiece& bp) -> double {
+            if (bp.kind == BuilderOverlayPiece::Kind::Text) {
+                return textBaselineOffset(bp.textItem);
+            }
+            MathItem tmp = bp.mathItem;
+            if (tmp.fontFamily.isEmpty()) tmp.fontFamily = m_textFontFamily;
+            return MathLayout::baselineOffset(tmp);
+        };
+
+        constexpr double kSnapBaselineTolPt = 6.0;
         constexpr double kMaxHorizGapPt = 360.0;
+        const double relBaseline = pieceBaselineOffset(piece);
         const double desiredLeft = desiredPos.x() + relLeft;
         const double desiredRight = desiredLeft + b.width();
         const double desiredCenterX = 0.5 * (desiredLeft + desiredRight);
-        const double desiredBottom = desiredPos.y() + relBottom;
+        const double desiredBaselineY = desiredPos.y() + relBaseline;
 
         bool found = false;
         double bestScore = 1e9;
         double bestTargetY = desiredPos.y();
-        double bestBottom = desiredBottom;
+        double bestBaselineY = desiredBaselineY;
         QRectF bestCandBox;
 
-        auto considerCandidate = [&](const QRectF& candBox) {
+        auto considerCandidate = [&](const QRectF& candBox, double candBaselineY) {
             if (candBox.isEmpty()) {
                 return;
             }
-            const double distY = std::abs(desiredBottom - candBox.bottom());
-            if (distY > kSnapBottomTolPt) {
+            const double distY = std::abs(desiredBaselineY - candBaselineY);
+            if (distY > kSnapBaselineTolPt) {
                 return;
             }
             const bool isLeft = (candBox.center().x() < desiredCenterX);
@@ -7081,7 +7095,7 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
             if (horizGap > kMaxHorizGapPt) {
                 return;
             }
-            const double snappedY = candBox.bottom() - relBottom;
+            const double snappedY = candBaselineY - relBaseline;
             if (snappedY < minY - 0.01 || snappedY > maxY + 0.01) {
                 return;
             }
@@ -7090,7 +7104,7 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
                 found = true;
                 bestScore = score;
                 bestTargetY = std::clamp(snappedY, minY, maxY);
-                bestBottom = candBox.bottom();
+                bestBaselineY = candBaselineY;
                 bestCandBox = candBox;
             }
         };
@@ -7100,34 +7114,41 @@ QPointF CanvasWidget::clampBuilderPiecePos(int pageIdx, const BuilderOverlayPiec
                 continue;
             }
             const auto& sp = m_builderStaged[i];
-            if (sp.kind == BuilderOverlayPiece::Kind::Text || sp.kind == BuilderOverlayPiece::Kind::Math) {
-                considerCandidate(builderPieceBounds(pageIdx, sp));
+            if (sp.hasContent &&
+                (sp.kind == BuilderOverlayPiece::Kind::Text || sp.kind == BuilderOverlayPiece::Kind::Math)) {
+                const double baseY = (sp.kind == BuilderOverlayPiece::Kind::Text ? sp.textItem.pos.y() : sp.mathItem.pos.y()) +
+                                     pieceBaselineOffset(sp);
+                considerCandidate(builderPieceBounds(pageIdx, sp), baseY);
             }
         }
         if (ignoreStagedIdx >= 0 && m_builderActivePiece.hasContent &&
             (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Text ||
              m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Math)) {
-            considerCandidate(builderPieceBounds(pageIdx, m_builderActivePiece));
+            const double baseY = (m_builderActivePiece.kind == BuilderOverlayPiece::Kind::Text
+                                      ? m_builderActivePiece.textItem.pos.y()
+                                      : m_builderActivePiece.mathItem.pos.y()) +
+                                 pieceBaselineOffset(m_builderActivePiece);
+            considerCandidate(builderPieceBounds(pageIdx, m_builderActivePiece), baseY);
         }
         for (const auto& t : pg.texts) {
             if (!m_builderExcludedItemIds.contains(t.id)) {
                 TextItem tmp = t;
                 if (tmp.fontFamily.isEmpty()) tmp.fontFamily = m_textFontFamily;
-                considerCandidate(textItemBounds(tmp, pg.width));
+                considerCandidate(textItemBounds(tmp, pg.width), tmp.pos.y() + textBaselineOffset(tmp));
             }
         }
         for (const auto& m : pg.maths) {
             if (!m_builderExcludedItemIds.contains(m.id)) {
                 MathItem tmp = m;
                 if (tmp.fontFamily.isEmpty()) tmp.fontFamily = m_textFontFamily;
-                considerCandidate(MathLayout::bounds(tmp));
+                considerCandidate(MathLayout::bounds(tmp), tmp.pos.y() + MathLayout::baselineOffset(tmp));
             }
         }
 
         if (found) {
             desiredPos.setY(bestTargetY);
             snapOut->bottom = true;
-            snapOut->bottomY = bestBottom;
+            snapOut->bottomY = bestBaselineY;
             snapOut->bottomX0 = std::min(bestCandBox.left(), desiredLeft);
             snapOut->bottomX1 = std::max(bestCandBox.right(), desiredRight);
         }
@@ -7197,8 +7218,8 @@ void CanvasWidget::drawBuilderOverlay(QPainter& p, int pageIdx, const QRectF& pa
         p.drawLine(QPointF(midX, 0.0), QPointF(midX, pg.height));
     }
     if (m_builderSnappedBottom) {
-        // Draw directly along the aligned box bottom edges (padding bottom = +3.0 pt).
-        const double guideY = m_builderSnapBottomY + 3.0;
+        // Draw directly along the aligned typographic baseline (bottom of letters / main math row).
+        const double guideY = m_builderSnapBottomY;
         const double x0 = std::max(kLeftBindingMarginPt, m_builderSnapBottomX0 - 6.0);
         const double x1 = std::min(pg.width - 4.0, m_builderSnapBottomX1 + 6.0);
         p.setPen(QPen(QColor(14, 165, 233, 235), 1.35 / m_zoom, Qt::DashLine));

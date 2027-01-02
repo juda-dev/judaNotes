@@ -59,6 +59,8 @@ public:
     /// Renders and measures a TextItem, honoring optional per-range TextColorSpans and boldSpans with clean word wrap.
     static void renderRichTextItem(QPainter& p, const TextItem& t, const QFont& font, double maxW);
     static QRectF richTextItemBounds(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW);
+    /// Distance from `t.pos.y()` down to the typographic baseline of the bottom-most rendered line.
+    static double richTextItemLastBaselineOffset(const TextItem& t, const QFont& font, const QPaintDevice* device, double maxW);
     static QVector<TextColorSpan> sliceColorSpans(const QVector<TextColorSpan>& spans, int start, int length);
     static QVector<TextRange> sliceTextRanges(const QVector<TextRange>& spans, int start, int length);
 
